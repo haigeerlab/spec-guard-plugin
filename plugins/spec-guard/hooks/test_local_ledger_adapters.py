@@ -246,6 +246,49 @@ class LocalLedgerAdapterTests(unittest.TestCase):
         self.assertIn("local-ledger adapter unavailable", errors.getvalue())
         self.assertNotIn("Traceback", errors.getvalue())
 
+    def test_agy_cli_prints_mcp_config_fragment_without_modifying_files(self):
+        output = io.StringIO()
+        with patch("local_ledger_adapters.node_status", return_value={
+            "state": "ready", "path": "/opt/node", "version": "20.0.0",
+        }), redirect_stdout(output):
+            self.assertEqual(local_ledger_adapters.main([
+                "agy", "--runtime-dir", str(self.runtime_dir),
+            ]), 0)
+        parsed = json.loads(output.getvalue())
+        entry = parsed["mcpServers"][local_ledger_adapters.MCP_SERVER_NAME]
+        self.assertEqual(entry["command"], "/bin/sh")
+        self.assertIn("umask 077", " ".join(entry["args"]))
+        self.assertIn(str(self.runtime_dir / "node_modules" / "epiq" / "dist" / "mcp.js"), entry["args"])
+
+    def test_agy_install_merges_atomically_and_refuses_conflicts_or_symlinks(self):
+        config = Path(self.tmp.name) / "gemini" / "mcp_config.json"
+        output = io.StringIO()
+        with patch("local_ledger_adapters.node_status", return_value={
+            "state": "ready", "path": "/opt/node", "version": "20.0.0",
+        }), redirect_stdout(output):
+            self.assertEqual(local_ledger_adapters.main([
+                "install-agy", "--runtime-dir", str(self.runtime_dir),
+                "--agy-config", str(config),
+            ]), 1)
+        self.assertFalse(config.exists())
+        self.assertIn("configuration-confirmation-required", output.getvalue())
+
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8")
+        local_ledger_adapters.install_agy_config(config, self.runtime_dir, "/opt/node")
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        self.assertIn("other", saved["mcpServers"])
+        self.assertIn(local_ledger_adapters.MCP_SERVER_NAME, saved["mcpServers"])
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            local_ledger_adapters.install_agy_config(config, self.runtime_dir, "/opt/node")
+
+        target = Path(self.tmp.name) / "real-mcp.json"
+        target.write_text("{}", encoding="utf-8")
+        link = Path(self.tmp.name) / "link-mcp.json"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "non-symlink"):
+            local_ledger_adapters.install_agy_config(link, self.runtime_dir, "/opt/node")
+
 
 if __name__ == "__main__":
     unittest.main()

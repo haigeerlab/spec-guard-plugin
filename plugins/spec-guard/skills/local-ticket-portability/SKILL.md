@@ -9,7 +9,7 @@ Use the current project's pinned Epiq runtime and the CLI in
 `hooks/local_ticket_portability.py`. Read `references/local-ticket-portability.md` for
 commands, outputs, and failure states before a restore or hosted handoff.
 
-Resolve the installed plugin root first (`ROOT`: in Codex, `spec-guard-ops`'s 解析环境 block; in Claude, the
+Resolve the installed plugin root first (`ROOT`: in Codex/AGY, `spec-guard-ops`'s 解析环境 block — in AGY pass `PLUGIN_ROOT` from `agy plugin list --json` or `~/.gemini/config/plugins/spec-guard`; in Claude, the
 substituted `ROOT="${CLAUDE_PLUGIN_ROOT}"` — the Bash environment has no such variable). Pass as `--project` the path this prints (in Claude Code pass `"$CLAUDE_CODE_SESSION_ID"` as `--session` instead):
 
 ```bash

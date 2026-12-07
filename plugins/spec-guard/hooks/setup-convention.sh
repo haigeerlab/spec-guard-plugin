@@ -15,6 +15,7 @@ for arg in "$@"; do
       exit 2
       ;;
     --host=codex) HOST=codex ;;
+    --host=agy) HOST=agy ;;
     --dry-run) DRY=true ;;
     --replace) REPLACE=true ;;
     --accept-removals) ACCEPT_REMOVALS=true ;;
@@ -22,7 +23,7 @@ for arg in "$@"; do
       echo "${arg}: the build-task-dispatch rule was retired; no files were changed." >&2
       exit 2
       ;;
-    *) echo "usage: setup-convention.sh [local] [--host=codex] [--dry-run] [--replace [--accept-removals]]" >&2; exit 2 ;;
+    *) echo "usage: setup-convention.sh [local] [--host=codex|--host=agy] [--dry-run] [--replace [--accept-removals]]" >&2; exit 2 ;;
   esac
 done
 if [ "$ACCEPT_REMOVALS" = true ] && [ "$REPLACE" != true ]; then
@@ -34,7 +35,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cd "$PROJECT"
 ROOT="$(cd "$HERE/.." && pwd)"
-if [ "$HOST" = codex ]; then
+if [ "$HOST" = codex ] || [ "$HOST" = agy ]; then
   TARGET=AGENTS.md
   TEMPLATE="$ROOT/templates/codex-block-local.md"
   RULE="$ROOT/templates/codex-dispatch-rule.md"
@@ -161,8 +162,10 @@ if [ "$REPLACE" = true ] && [ "$HAS_BLOCK" != true ]; then
   fi
   if [ "$OTHER_MARKERS" -gt 0 ] && [ "$HOST" = codex ]; then
     HINT='约定块在 CLAUDE.md：去掉 --host=codex（Claude 侧 /spec-guard:setup-convention --replace）'
+  elif [ "$OTHER_MARKERS" -gt 0 ] && [ "$HOST" = agy ]; then
+    HINT='约定块在 CLAUDE.md：去掉 --host=agy（Claude 侧 /spec-guard:setup-convention --replace）'
   elif [ "$OTHER_MARKERS" -gt 0 ]; then
-    HINT='约定块在 AGENTS.md：改用 --host=codex（Claude 侧 /spec-guard:setup-convention --replace --host=codex，Codex 侧 spec-guard-ops 的 setup-convention 一节）'
+    HINT='约定块在 AGENTS.md：改用 --host=codex（或 --host=agy）（Claude 侧 /spec-guard:setup-convention --replace --host=codex，Codex/AGY 侧 spec-guard-ops 的 setup 一节）'
   else
     HINT='要新建约定块，去掉 --replace 再运行'
   fi

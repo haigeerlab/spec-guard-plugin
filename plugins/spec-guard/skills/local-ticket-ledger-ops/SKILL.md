@@ -15,13 +15,13 @@ neither system may automatically create, update, route, or require the other.
 
 For ordinary listing, reading, creating, commenting, or closing an already enabled ticket, use the
 `ticket` skill. This operations skill handles status, explicit installation, initialization, and
-Claude/Codex MCP connection.
+Claude/Codex/AGY MCP connection.
 
 The ledger is not a local GitHub/GitLab replacement. Do not introduce project groups, participant
 topology, role locks, assignments, scheduling, automatic claiming, routing rules, or automatic
 remote synchronization. Ticket fields are voluntary collaboration context, not access control.
 
-Resolve the installed plugin root first (`ROOT`: in Codex, `spec-guard-ops`'s 解析环境 block; in Claude, the
+Resolve the installed plugin root first (`ROOT`: in Codex/AGY, `spec-guard-ops`'s 解析环境 block — in AGY pass `PLUGIN_ROOT` from `agy plugin list --json` or `~/.gemini/config/plugins/spec-guard`; in Claude, the
 substituted `ROOT="${CLAUDE_PLUGIN_ROOT}"` — the Bash environment has no such variable), then run only the
 side-effect-free status operation:
 
@@ -99,11 +99,12 @@ python3 -B "$ROOT/hooks/local_ledger_runtime.py" initialize --project-dir "$PROJ
 # Omit each flag the machine already has; with all three set: initialize --local-only --confirm-initialize --format json
 ```
 
-Adapter inspection is read-only and available for either host:
+Adapter inspection is read-only and available for each host:
 
 ```bash
 python3 -B "$ROOT/hooks/local_ledger_adapters.py" codex
 python3 -B "$ROOT/hooks/local_ledger_adapters.py" claude
+python3 -B "$ROOT/hooks/local_ledger_adapters.py" agy
 ```
 
 Configuration writes are separate one-time, user-scoped actions and require both an explicit user
@@ -119,6 +120,16 @@ For Claude Code:
 python3 -B "$ROOT/hooks/local_ledger_adapters.py" install-claude --confirm-install \
   --claude-bin "$(command -v claude)"
 ```
+
+For Antigravity (AGY):
+
+```bash
+python3 -B "$ROOT/hooks/local_ledger_adapters.py" install-agy --confirm-install
+```
+
+Note that AGY's `mcp_config.json` does not support host-level `enabled_tools` filtering or per-tool
+`permissions.ask` rules; gated tools (`GATED_TOOLS`) in AGY still rely on the `ticket` skill's
+per-call user confirmation requirement.
 
 They store no ledger secret, use a stdio command only, refuse a same-name managed entry, and
 require the selected client to restart. Never configure a managed Codex app-server mode or alter
@@ -148,6 +159,8 @@ removed:
 - Claude Code: `claude mcp remove --scope user spec-guard-local-ledger`, then delete the 10 rules
   starting with `mcp__spec-guard-local-ledger__` from `permissions.ask` in `~/.claude/settings.json`
   (`mcp remove` does not touch them).
+- Antigravity (AGY): delete the `spec-guard-local-ledger` entry under `mcpServers` in
+  `~/.gemini/config/mcp_config.json`; other entries are kept.
 - When the ledger is no longer used, the managed runtime `~/.spec-guard/local-ticket-ledger/runtime`
   (under `SPEC_GUARD_STATE_DIR` when set) may be deleted.
 

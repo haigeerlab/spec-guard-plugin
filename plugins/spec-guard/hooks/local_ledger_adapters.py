@@ -1,4 +1,4 @@
-"""Generate explicit, no-secret Claude Code and Codex stdio MCP ledger adapters."""
+"""Generate explicit, no-secret Claude Code, Codex, and Antigravity (AGY) stdio MCP ledger adapters."""
 import argparse
 import json
 import os
@@ -123,6 +123,54 @@ def install_codex_config(codex_config: Path, runtime_dir: Path, node_executable:
     temporary.replace(codex_config)
 
 
+def agy_config_fragment(runtime_dir: Path, node_executable: str) -> dict:
+    command = mcp_command(runtime_dir, node_executable)
+    return {
+        "mcpServers": {
+            MCP_SERVER_NAME: {
+                "command": command[0],
+                "args": command[1:],
+            }
+        }
+    }
+
+
+def install_agy_config(agy_config: Path, runtime_dir: Path, node_executable: str) -> None:
+    """Merge the managed server into AGY's mcp_config.json without overwriting existing entries."""
+    agy_config = Path(agy_config)
+    entry = agy_config_fragment(runtime_dir, node_executable)["mcpServers"][MCP_SERVER_NAME]
+    if agy_config.exists() or agy_config.is_symlink():
+        metadata = agy_config.lstat()
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("AGY mcp_config.json must be a non-symlink regular file")
+        current = agy_config.read_text(encoding="utf-8")
+        mode = stat.S_IMODE(metadata.st_mode)
+    else:
+        agy_config.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        current, mode = "", 0o600
+    try:
+        value = json.loads(current) if current.strip() else {}
+    except json.JSONDecodeError as error:
+        raise ValueError("AGY mcp_config.json must be valid JSON") from error
+    if not isinstance(value, dict):
+        raise ValueError("AGY mcp_config.json must be a JSON object")
+    servers = value.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("AGY mcpServers must be a JSON object")
+    if MCP_SERVER_NAME in servers:
+        raise ValueError("AGY local-ledger MCP entry already exists; refusing to overwrite it")
+    servers[MCP_SERVER_NAME] = entry
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="mcp-config-", suffix=".tmp",
+                                     dir=agy_config.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        handle.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+    try:
+        os.chmod(temporary, mode)
+        temporary.replace(agy_config)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def install_claude_config(claude_bin: str, runtime_dir: Path, node_executable: str,
                           settings: Path) -> None:
     """Install ask rules, then add an explicit user-scoped stdio server; never touch project files."""
@@ -141,10 +189,12 @@ def _node_path() -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=("claude", "codex", "install-claude", "install-codex",
+    parser.add_argument("host", choices=("claude", "codex", "agy",
+                                         "install-claude", "install-codex", "install-agy",
                                          "install-claude-guard"))
     parser.add_argument("--runtime-dir", type=Path, default=default_runtime_dir())
     parser.add_argument("--codex-config", type=Path, default=Path.home() / ".codex" / "config.toml")
+    parser.add_argument("--agy-config", type=Path, default=Path.home() / ".gemini" / "config" / "mcp_config.json")
     parser.add_argument("--claude-bin", default="claude")
     parser.add_argument("--claude-settings", type=Path, default=Path.home() / ".claude" / "settings.json")
     parser.add_argument("--confirm-install", action="store_true",
@@ -154,6 +204,8 @@ def main(argv=None) -> int:
         node_path = "" if args.host == "install-claude-guard" else _node_path()
         if args.host == "codex":
             print(codex_toml_fragment(args.runtime_dir, node_path), end="")
+        elif args.host == "agy":
+            print(json.dumps(agy_config_fragment(args.runtime_dir, node_path), indent=2))
         elif args.host == "claude":
             command = mcp_command(args.runtime_dir, node_path)
             print(json.dumps({"command": command[0], "args": command[1:],
@@ -167,6 +219,9 @@ def main(argv=None) -> int:
         elif args.host == "install-codex":
             install_codex_config(args.codex_config, args.runtime_dir, node_path)
             print("Codex local-ledger MCP configuration installed (no secret stored).")
+        elif args.host == "install-agy":
+            install_agy_config(args.agy_config, args.runtime_dir, node_path)
+            print("AGY local-ledger MCP configuration installed (no secret stored).")
         else:
             install_claude_config(args.claude_bin, args.runtime_dir, node_path, args.claude_settings)
             print("Claude local-ledger ask rules and MCP configuration installed (no secret stored).")

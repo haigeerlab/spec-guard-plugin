@@ -1862,6 +1862,21 @@ COMMANDS["codex"] = {
     "map": "`$spec-guard-ops` map",
     "doc-verify": "`$spec-guard-ops` documentation verification for `%s`",
 }
+COMMANDS["agy"] = {
+    "add-module": "`spec-guard-ops` add-module",
+    "verify": "`spec-guard-ops` verify-artifacts",
+    "verify-quoted": "`spec-guard-ops` verify-artifacts",
+    "config": "`spec-guard-ops` config",
+    "resume": "`spec-guard-ops` module-suspend --resume %s",
+    "review-mark": "`spec-guard-ops` review-mark",
+    "milestone-mark": "`spec-guard-ops` milestone-mark",
+    "plan": "`planning-and-task-breakdown`",
+    "build": "`incremental-implementation`",
+    "delegate-review": "`delegate:delegate-routing` (whether it can run is decided by delegate's own doctor check)",
+    "checkout-role": "`spec-guard-ops` checkout-role",
+    "map": "`spec-guard-ops` map",
+    "doc-verify": "`spec-guard-ops` documentation verification for `%s`",
+}
 
 # hint-language-follow: the same entries with Chinese prose, used only when hint_language is zh-CN.  Commands,
 # skill names and paths are unchanged; only the words around them are translated.
@@ -1877,11 +1892,16 @@ COMMANDS_ZH["codex"] = dict(COMMANDS["codex"], **{
     "doc-verify": "`$spec-guard-ops` 的 documentation 核验（模块 `%s`）",
     "delegate-review": "`delegate:delegate-routing`（能不能运行以 delegate 自己的体检为准）",
 })
+COMMANDS_ZH["agy"] = dict(COMMANDS["agy"], **{
+    "doc-verify": "`spec-guard-ops` 的 documentation 核验（模块 `%s`）",
+    "delegate-review": "`delegate:delegate-routing`（能不能运行以 delegate 自己的体检为准）",
+})
 
 
 # design-review: the delegate review command names the host the design was written in.
 for _table in (COMMANDS, COMMANDS_ZH):
-    for _host, _name in ((None, "<claude-code|codex>"), ("claude", "claude-code"), ("codex", "codex")):
+    for _host, _name in ((None, "<claude-code|codex>"), ("claude", "claude-code"), ("codex", "codex"),
+                         ("agy", "<claude-code|codex>")):
         _table[_host]["author-host"] = _name
 
 
@@ -3474,7 +3494,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("root", nargs="?", default=".")
-    parser.add_argument("--host", choices=["claude", "codex"])
+    parser.add_argument("--host", choices=["claude", "codex", "agy"])
     # phase-hint-gaps: IDLE and MAP_ONLY are answered by phase-guard.sh itself; it asks for the project-config lines
     # here so they come from the one implementation.
     parser.add_argument("--config-lines", action="store_true")

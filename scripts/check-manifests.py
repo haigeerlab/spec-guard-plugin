@@ -5,6 +5,12 @@ import os
 import sys
 
 
+AGY_ALLOWED_FIELDS = frozenset({
+    "name", "displayName", "version", "description", "author",
+    "homepage", "repository", "logo", "suggestedPrompts", "disabled",
+})
+
+
 def load_manifest(src: str, host: str):
     manifest = os.path.join(src, f".{host}-plugin", "plugin.json")
     if not os.path.exists(manifest):
@@ -58,6 +64,19 @@ def main() -> int:
 
             if codex.get("hooks") != "./hooks/hooks.json":
                 print(f"  ❌ {name}: Codex hooks 必须是 ./hooks/hooks.json")
+                ok = False
+
+        agy = load_manifest(src, "antigravity")
+        if agy is not None:
+            if agy.get("name") != pj.get("name"):
+                print(f"  ❌ AGY 名称不一致: Claude={pj.get('name')} AGY={agy.get('name')}")
+                ok = False
+            if agy.get("version") != pj.get("version"):
+                print(f"  ❌ AGY 版本不一致: Claude={pj.get('version')} AGY={agy.get('version')}")
+                ok = False
+            unknown = sorted(set(agy) - AGY_ALLOWED_FIELDS)
+            if unknown:
+                print(f"  ❌ {name}: AGY manifest 含未知顶层字段: {', '.join(unknown)}")
                 ok = False
 
         # 目录存在性（有则校验，无则跳过——都是可选目录）

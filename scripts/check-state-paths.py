@@ -20,7 +20,7 @@ import re
 import sys
 
 HOME_USE = re.compile(r"Path\.home\(\)|expanduser\(|[\"']~/")
-ALLOWED = ('".claude"', '".codex"', '".epiq-global"', '".autopilot"')
+ALLOWED = ('".claude"', '".codex"', '".gemini"', '".epiq-global"', '".autopilot"')
 OWNER = "state_paths.py"
 
 

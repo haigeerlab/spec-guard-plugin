@@ -839,4 +839,15 @@ host_run --replace
 $OUT"
 ok "拼成单行后删掉整条规则或改一个词：预览列出增删，改动的行照旧要接受"
 
+project agy
+printf '# Agents\n' > "$P/AGENTS.md"
+cp "$P/AGENTS.md" "$WORK/agy-agents-original"
+run setup-convention.sh local --host=agy
+[ "$RC" -eq 0 ] && grep -Fx '<!-- BEGIN:spec-guard-codex-convention -->' "$P/AGENTS.md" >/dev/null || fail "AGY setup 应写入 AGENTS.md
+$OUT"
+run teardown-convention.sh --host=agy
+[ "$RC" -eq 0 ] && cmp -s "$P/AGENTS.md" "$WORK/agy-agents-original" || fail "AGY 往返后 AGENTS.md 应逐字节还原
+$OUT"
+ok "AGY 主机的 setup 与 teardown 往返"
+
 echo "setup/teardown regression passed (${PASS} cases)"

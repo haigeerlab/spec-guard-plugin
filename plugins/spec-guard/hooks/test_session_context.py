@@ -100,6 +100,8 @@ class HookInput(unittest.TestCase):
     def test_reads_transcript_path(self):
         self.assertEqual(transcript_path_from_hook_input(
             json.dumps({"session_id": "s", "transcript_path": "/x/y.jsonl", "prompt": "p"})), "/x/y.jsonl")
+        self.assertEqual(transcript_path_from_hook_input(
+            json.dumps({"conversationId": "c", "transcriptPath": "/x/agy.jsonl"})), "/x/agy.jsonl")
 
     def test_unusable_input(self):
         for text in ("", "not json", "[]", json.dumps({"prompt": "p"}),
@@ -328,6 +330,11 @@ class RootFromHookInput(unittest.TestCase):
 
     def test_cwd_in_a_subdirectory_resolves_to_the_repository_root(self):
         self.assertEqual(self.root({"cwd": str(self.main / "src")}), str(self.main))
+
+    def test_workspace_paths_fallback_when_cwd_is_missing_or_unusable(self):
+        self.assertEqual(self.root({"workspacePaths": [str(self.linked)]}), str(self.linked))
+        self.assertEqual(self.root({"cwd": str(self.main / "missing"), "workspacePaths": [str(self.main / "src")]}),
+                         str(self.main))
 
     def test_unusable_cwd_keeps_the_fallback(self):
         for payload in ("", "not json", "null", {}, {"cwd": None}, {"cwd": ""}, {"cwd": 3},
