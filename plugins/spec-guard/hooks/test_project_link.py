@@ -484,6 +484,14 @@ class Follow(unittest.TestCase):
         self.dirs.link({"version": 1, "project": str(self.dirs.project)})
         self.assertEqual(self.follow(), (0, "%s\n" % self.dirs.session, ""))
 
+    def test_agy_camel_case_conversation_id_and_transcript_path_resolve(self):
+        import project_link
+        ids = project_link.session_ids_from_hook_input(json.dumps({
+            "conversationId": "conv-123",
+            "transcriptPath": "/tmp/sub/rollout-456.jsonl",
+        }))
+        self.assertEqual(ids, ["conv-123", "rollout-456"])
+
 
 PLUGIN = Path(__file__).resolve().parent.parent
 SKILLS = ("spec-guard-ops", "ticket", "local-ticket-ledger-ops", "local-ticket-portability")

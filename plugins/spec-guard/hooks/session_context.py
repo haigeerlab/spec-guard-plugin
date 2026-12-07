@@ -137,7 +137,11 @@ def transcript_path_from_hook_input(text) -> str | None:
         data = json.loads(text)
     except (TypeError, ValueError):
         return None
-    path = data.get("transcript_path") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    path = data.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        path = data.get("transcriptPath")
     return path if isinstance(path, str) and path else None
 
 
@@ -150,7 +154,7 @@ def _git(root, *args) -> str | None:
 
 
 def root_from_hook_input(text, fallback: str) -> str:
-    """Git root of the hook input's `cwd`, else `fallback`.
+    """Git root of the hook input's `cwd` (or `workspacePaths[0]`), else `fallback`.
 
     A desktop worktree session can hand the hook a project directory that is the main checkout while the
     conversation runs in a linked worktree; the input's `cwd` is where the session actually is.
@@ -159,8 +163,18 @@ def root_from_hook_input(text, fallback: str) -> str:
         data = json.loads(text)
     except (TypeError, ValueError):
         return fallback
-    cwd = data.get("cwd") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return fallback
+    cwd = data.get("cwd")
     if not isinstance(cwd, str) or not cwd or not os.path.isdir(cwd):
+        cwd = None
+        wps = data.get("workspacePaths")
+        if isinstance(wps, list):
+            for wp in wps:
+                if isinstance(wp, str) and wp and os.path.isdir(wp):
+                    cwd = wp
+                    break
+    if not cwd:
         return fallback
     return _git(cwd, "rev-parse", "--show-toplevel") or fallback
 

@@ -102,17 +102,19 @@ def session_ids_from_hook_input(text: str) -> list:
     if not isinstance(data, dict):
         return []
     found = []
-    session_id = data.get("session_id")
-    if isinstance(session_id, str):
-        found.append(session_id)
-    transcript = data.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        stem = Path(transcript).name
-        stem = stem[:-len(".jsonl")] if stem.endswith(".jsonl") else stem
-        found.append(stem)
-        tail = _TRAILING_UUID.search(stem)
-        if tail:
-            found.append(tail.group(0))
+    for key in ("session_id", "conversationId"):
+        session_id = data.get(key)
+        if isinstance(session_id, str):
+            found.append(session_id)
+    for key in ("transcript_path", "transcriptPath"):
+        transcript = data.get(key)
+        if isinstance(transcript, str) and transcript:
+            stem = Path(transcript).name
+            stem = stem[:-len(".jsonl")] if stem.endswith(".jsonl") else stem
+            found.append(stem)
+            tail = _TRAILING_UUID.search(stem)
+            if tail:
+                found.append(tail.group(0))
     return [value for value in dict.fromkeys(found) if SESSION_ID.fullmatch(value)]
 
 

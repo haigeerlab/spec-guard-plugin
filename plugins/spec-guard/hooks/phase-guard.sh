@@ -313,7 +313,7 @@ case "$LAST" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
 # Claude Code 给 hook 设 CLAUDE_PROJECT_DIR，Codex 只设 PLUGIN_ROOT（两边都设的 CLAUDE_PLUGIN_ROOT 不能用）。
 # 都判断不了时 HOST 为空，输出与改前逐字相同。
 case "${SPEC_GUARD_HOST:-}" in
-  codex|claude) HOST="$SPEC_GUARD_HOST" ;;
+  codex|claude|agy) HOST="$SPEC_GUARD_HOST" ;;
   *)
     case "$FACT_HOST" in
       codex) HOST=codex ;;
@@ -322,7 +322,9 @@ case "${SPEC_GUARD_HOST:-}" in
          else HOST=""; fi ;;
     esac ;;
 esac
-if [ "$HOST" = codex ]; then VERIFY_CMD='`$spec-guard-ops` verify-artifacts'; else VERIFY_CMD='`/spec-guard:verify-artifacts`'; fi
+if [ "$HOST" = codex ]; then VERIFY_CMD='`$spec-guard-ops` verify-artifacts'
+elif [ "$HOST" = agy ]; then VERIFY_CMD='`spec-guard-ops` verify-artifacts'
+else VERIFY_CMD='`/spec-guard:verify-artifacts`'; fi
 # 位置行放在标题与阶段行（“当前阶段”／“Current stage”）之间，所有阶段都带；不在 git 仓库里时没有这一行。
 HEADER="## spec-guard local workflow"
 [ -z "$LOCATION" ] || HEADER="${HEADER}

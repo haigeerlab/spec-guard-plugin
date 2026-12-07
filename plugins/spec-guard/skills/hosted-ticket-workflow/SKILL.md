@@ -11,7 +11,7 @@ description: 在明确选用 GitHub 或 GitLab 普通 Issue 时，逐项查重�
 目标。Local 继续使用 `ticket` skill 的 Epiq 路径；没有明确托管目标时先补目标，
 只读审查到报告为止。
 
-从当前启用的插件解析 `ROOT`（Codex 采用 `spec-guard-ops` 的解析环境；Claude
+从当前启用的插件解析 `ROOT`（Codex／AGY 采用 `spec-guard-ops` 的解析环境 — AGY 可先传入 `PLUGIN_ROOT`；Claude
 使用加载时代入的 `ROOT="${CLAUDE_PLUGIN_ROOT}"`，Bash 环境里没有这个变量）。以下脚本均在 `$ROOT/hooks/`，命令里的编号和目标
 须替换为本次事实，不能从示例照抄。
 

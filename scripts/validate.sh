@@ -208,6 +208,7 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B plugins/spec-guard/hooks/test_python_compat.py' \
   --section '═══ Hook 入口命令回归 ═══' \
   '/bin/bash plugins/spec-guard/hooks/test-hook-entry.sh' \
+  '/bin/bash plugins/spec-guard/hooks/test-agy-hook-entry.sh' \
   --section '═══ Setup/teardown regression ═══' \
   '/bin/bash plugins/spec-guard/hooks/test-setup-teardown.sh' \
   --section '═══ History verification regression ═══' \

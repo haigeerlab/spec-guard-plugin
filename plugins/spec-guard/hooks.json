@@ -1,0 +1,16 @@
+{
+  "spec-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/agy-phase-guard.sh"
+      }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/agy-phase-guard.sh SessionStart fresh"
+      }
+    ]
+  }
+}

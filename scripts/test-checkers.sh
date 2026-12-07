@@ -144,6 +144,27 @@ mkcodex "$TMP/codex-good" spec-guard 1.0.0 ./skills/ ./hooks/hooks.json
 want pass "codex manifest: 名称和版本一致 → 放行" \
   bash -c "cd '$TMP/codex-good' && python3 '$ROOT/scripts/check-manifests.py'"
 
+mkagy() { # $1=目录 $2=json 内容
+  mkdir -p "$1/plugins/spec-guard/.antigravity-plugin"
+  printf '%s\n' "$2" > "$1/plugins/spec-guard/.antigravity-plugin/plugin.json"
+}
+mkspecguard "$TMP/agy-name-bad"
+mkagy "$TMP/agy-name-bad" '{"name":"wrong-name","version":"1.0.0","description":"d"}'
+want fail "agy manifest: 名称漂移 → 报错" \
+  bash -c "cd '$TMP/agy-name-bad' && python3 '$ROOT/scripts/check-manifests.py'"
+mkspecguard "$TMP/agy-version-bad"
+mkagy "$TMP/agy-version-bad" '{"name":"spec-guard","version":"0.0.0","description":"d"}'
+want fail "agy manifest: 版本漂移 → 报错" \
+  bash -c "cd '$TMP/agy-version-bad' && python3 '$ROOT/scripts/check-manifests.py'"
+mkspecguard "$TMP/agy-field-bad"
+mkagy "$TMP/agy-field-bad" '{"name":"spec-guard","version":"1.0.0","description":"d","keywords":["x"]}'
+want fail "agy manifest: 含未知顶层字段 → 报错" \
+  bash -c "cd '$TMP/agy-field-bad' && python3 '$ROOT/scripts/check-manifests.py'"
+mkspecguard "$TMP/agy-good"
+mkagy "$TMP/agy-good" '{"name":"spec-guard","displayName":"Spec Guard","version":"1.0.0","description":"d"}'
+want pass "agy manifest: 名称、版本与允许字段一致 → 放行" \
+  bash -c "cd '$TMP/agy-good' && python3 '$ROOT/scripts/check-manifests.py'"
+
 
 # ── check-acceptance-immutable.py ──
 ACC="$TMP/acc"
@@ -627,6 +648,7 @@ mkstate() {  # $1=目录
   printf '%s\n' 'from pathlib import Path' 'def state_root(): return Path.home() / ".spec-guard"' \
     > "$1/plugins/spec-guard/hooks/state_paths.py"
   printf '%s\n' 'from pathlib import Path' 'CLAUDE = Path.home() / ".claude" / "settings.json"' \
+    'GEMINI = Path.home() / ".gemini" / "config" / "mcp_config.json"' \
     'import os' 'G = os.path.join(os.path.expanduser("~"), ".epiq-global")' > "$1/plugins/spec-guard/hooks/reader.py"
   printf '%s\n' 'from pathlib import Path' 'X = Path.home() / ".anything"' > "$1/plugins/spec-guard/hooks/test_reader.py"
 }

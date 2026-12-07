@@ -35,7 +35,8 @@ for a in "$@"; do
     --accept-removals) ACCEPT=true ;;
     --host=claude) [ "$HOST_SET" = false ] || { echo "host 只能指定一次" >&2; exit 2; }; HOST=claude; HOST_SET=true ;;
     --host=codex)  [ "$HOST_SET" = false ] || { echo "host 只能指定一次" >&2; exit 2; }; HOST=codex; HOST_SET=true ;;
-    --host=*)      echo "host 必须是 claude 或 codex"; exit 2 ;;
+    --host=agy)    [ "$HOST_SET" = false ] || { echo "host 只能指定一次" >&2; exit 2; }; HOST=agy; HOST_SET=true ;;
+    --host=*)      echo "host 必须是 claude、codex 或 agy"; exit 2 ;;
     *)             echo "未知参数: $a" >&2; exit 2 ;;
   esac
 done
@@ -61,7 +62,7 @@ case "$HOST" in
     OTHER_INSTRUCTIONS=AGENTS.md
     OTHER_MARK_B="<!-- BEGIN:spec-guard-codex-convention -->"
     ;;
-  codex)
+  codex|agy)
     TEMPLATE="$HERE/../templates/codex-block-local.md"
     RULE="$HERE/../templates/codex-dispatch-rule.md"
     INSTRUCTIONS=AGENTS.md
