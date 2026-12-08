@@ -3,5 +3,5 @@
   "artifactLanguage": "zh-CN",
   "reviewCadence": "separate",
   "moduleConcurrency": "on",
-  "takeover": "plan"
+  "takeover": "autopilot"
 }

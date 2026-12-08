@@ -1,0 +1,12 @@
+# .github/autopr/risk-tiers.yml：继承中心的 plugin 类别模板，并补充 spec-guard 自身的高风险路径。
+# 本文件是 T4：由用户在对话里决定合并（规范 F3），永不自动合并。
+extends: plugin
+
+T4:
+  - "scripts/validate.sh"
+  - "scripts/check-*.py"
+  - "scripts/release*.py"
+  - "scripts/autopilot_release.py"
+
+T3:
+  - "plugins/spec-guard/hooks/**"

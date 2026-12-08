@@ -108,6 +108,7 @@ DOC_REGRESSIONS=(
   'python3 -B plugins/spec-guard/hooks/test_sg_design_outline.py'
   'python3 -B plugins/spec-guard/hooks/test_sg_skill_map.py'
   '/bin/bash plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh'
+  'python3 -B scripts/test_autopilot_release.py'
 )
 echo "═══ 读仓库文档的回归 ═══"
 for step in "${DOC_REGRESSIONS[@]}"; do
