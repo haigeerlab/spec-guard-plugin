@@ -2,8 +2,8 @@
 
 [简体中文](README.md) | English
 
-spec-guard is a companion plugin for [agent-skills](https://github.com/addyosmani/agent-skills), for Claude Code and
-Codex. agent-skills' `/spec` can already split a requirement into a capability map and one Spec per module, but `/plan`
+spec-guard is a companion plugin for [agent-skills](https://github.com/addyosmani/agent-skills), for Claude Code,
+Codex, and Antigravity (AGY). agent-skills' `/spec` can already split a requirement into a capability map and one Spec per module, but `/plan`
 always writes the same `tasks/plan.md` and `todo.md`, so modules overwrite each other and the next turn does not know how
 far the work has got. spec-guard gives each module its own Spec, Plan and todo, and tells the agent at the start of
 every turn which module to work on and how far it has got.
@@ -52,31 +52,32 @@ Terms and design reasons: [concepts](docs/concepts.md) (Chinese).
   - Claude Code: `/plugin marketplace add addyosmani/agent-skills`, then `/plugin install agent-skills@addy-agent-skills`;
   - Codex: `codex plugin marketplace add addyosmani/agent-skills`, then `codex plugin add agent-skills@agent-skills`. Codex has no such slash
     commands; call the matching skill with `@`, for example `@spec-driven-development`;
+  - Antigravity (AGY): likewise has no slash commands; install or enable the matching `agent-skills` skills (or use the equivalent AGY workflow);
 - `bash`, `git`, `python3` (3.9 or later; the one that ships with macOS is fine);
-- A host: Claude Code, or Codex (CLI or desktop app);
+- A host: Claude Code, Codex (CLI or desktop app), or Antigravity (AGY);
 - Optional: `gh` (GitHub) or `glab` (GitLab) logged in for the Proposal flow or hosted tickets; macOS and Node.js for
-  the local ticket ledger.
+  the local ticket ledger (in AGY, connect the `epiq` MCP via `local-ticket-ledger-ops`).
 
 ## Quick start
 
 **1. Install the plugin**
 
-| Claude Code | Codex |
-|---|---|
-| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.102.0` |
-| `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` |
-| Open a new session and review and trust spec-guard's `UserPromptSubmit` hook and its two `SessionStart` hooks under `/hooks` | From Codex 0.164: approve spec-guard's 3 hooks under `/hooks` in the command-line `codex`, then open a new session (see [Update and uninstall](#update-and-uninstall)); on earlier versions, just open a new session |
+| Claude Code | Codex | Antigravity (AGY) |
+|---|---|---|
+| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.102.0` | `agy plugin install <local-clone>/plugins/spec-guard` (or link/copy `plugins/spec-guard` to `~/.gemini/config/plugins/spec-guard`) |
+| `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | Natively loads `plugins/spec-guard/.antigravity-plugin/plugin.json`, `skills/`, and root `hooks.json` |
+| Open a new session and review and trust spec-guard's `UserPromptSubmit` hook and its two `SessionStart` hooks under `/hooks` | From Codex 0.164: approve spec-guard's 3 hooks under `/hooks` in the command-line `codex`, then open a new session (see [Update and uninstall](#update-and-uninstall)); on earlier versions, just open a new session | Open a new session; `PreInvocation` and `SessionStart` automatically inject stage hints via `./hooks/agy-phase-guard.sh`. For the local ticket ledger, connect the `epiq` MCP via `local-ticket-ledger-ops` (`install-agy`) |
 
 For Codex, use the version of the [latest release](https://github.com/haigeerlab/spec-guard-plugin/releases) as `--ref`.
 
 **2. Enable it in a project**
 
-| Claude Code | Codex |
-|---|---|
-| Run `/spec-guard:setup-convention`, read the preview, confirm to write | Ask the agent to "install the convention in this project with spec-guard-ops", read the preview, confirm to write |
+| Claude Code | Codex | Antigravity (AGY) |
+|---|---|---|
+| Run `/spec-guard:setup-convention`, read the preview, confirm to write | Ask the agent to "install the convention in this project with spec-guard-ops", read the preview, confirm to write | Ask the agent to "install the convention in this project with spec-guard-ops", read the preview, confirm to write (`--host=agy`) |
 
 Setup creates `spec/` and `tasks/`, and writes a [convention block](docs/convention-block.md) into `CLAUDE.md`
-(`AGENTS.md` for Codex).
+(`AGENTS.md` for Codex and AGY).
 
 **3. Start a multi-module project**
 
@@ -115,7 +116,7 @@ acceptance, with the stage hint the agent sees at every step, a table of what yo
 | | `/spec-guard:cost-report` | Tokens of the main agent and subagents and main-session turns, per task |
 | Several modules at once | `/spec-guard:checkout-role` | Label each checkout's role when the switch is on |
 
-Codex does not load slash commands; say one sentence to the agent instead, for example "use spec-guard-ops to show the stage".
+Codex and Antigravity (AGY) do not load slash commands; say one sentence to the agent instead, for example "use spec-guard-ops to show the stage".
 Arguments and output of every command, and what to say in Codex: [command reference](docs/commands.md) (Chinese).
 
 ## What it looks like, and a self-check
@@ -144,10 +145,10 @@ Self-check:
 
 **Update**
 
-| Claude Code | Codex |
-|---|---|
-| `claude plugin marketplace update spec-guard-marketplace` | Change the `ref` of `[marketplaces.spec-guard-marketplace]` in `~/.codex/config.toml` to the new version |
-| `claude plugin update spec-guard@spec-guard-marketplace`, then reopen the session | `codex plugin marketplace upgrade`, then open a new session |
+| Claude Code | Codex | Antigravity (AGY) |
+|---|---|---|
+| `claude plugin marketplace update spec-guard-marketplace` | Change the `ref` of `[marketplaces.spec-guard-marketplace]` in `~/.codex/config.toml` to the new version | After updating the local clone, run `agy plugin install <local-clone>/plugins/spec-guard` to refresh `~/.gemini/config/plugins/spec-guard` |
+| `claude plugin update spec-guard@spec-guard-marketplace`, then reopen the session | `codex plugin marketplace upgrade`, then open a new session | Open a new session (if symlinked, opening a new session takes effect directly) |
 
 Claude Code fixes the plugin directory when a session starts: without reopening, commands in an already open session
 keep calling the old version's scripts while the hook may already be the new one, so two versions mix.
@@ -169,7 +170,7 @@ from 0.60.x or earlier, the one injected after compaction; coming from 0.68.x or
 and clear.
 
 In a project with an older convention block, preview `/spec-guard:setup-convention --replace --dry-run` after updating,
-and replace once you have confirmed. Run it on the side that holds the block: add `--host=codex` when the block is in `AGENTS.md`,
+and replace once you have confirmed. Run it on the side that holds the block: add `--host=codex` (or `--host=agy`) when the block is in `AGENTS.md`,
 and run it once per side when both `CLAUDE.md` and `AGENTS.md` have one; with no block in the target file `--replace` refuses
 and names the side to use instead of creating one. Keep your own rules inside the block's local section
 (`<!-- BEGIN:spec-guard-local -->` … `<!-- END:spec-guard-local -->`); replacing keeps it.
@@ -184,6 +185,7 @@ and names the side to use instead of creating one. Keep your own rules inside th
      `mcp__spec-guard-local-ledger__` from `permissions.ask` in `~/.claude/settings.json`;
    - Codex: run `codex mcp remove spec_guard_local_ledger` (or delete the whole `[mcp_servers.spec_guard_local_ledger]`
      table from `~/.codex/config.toml` by hand);
+   - Antigravity (AGY): delete the `spec-guard-local-ledger` entry under `mcpServers` in `~/.gemini/config/mcp_config.json`;
    - if you no longer use the ledger, you can delete the managed runtime `~/.spec-guard/local-ticket-ledger/runtime`
      (under `SPEC_GUARD_STATE_DIR` when that is set).
 
@@ -191,7 +193,8 @@ and names the side to use instead of creating one. Keep your own rules inside th
    does not need to be deleted; to take it elsewhere, archive it with `local-ticket-portability` first.
 3. Then remove the plugin: `claude plugin uninstall spec-guard@spec-guard-marketplace` for Claude Code;
    `codex plugin remove spec-guard@spec-guard-marketplace` for Codex, and
-   `codex plugin marketplace remove spec-guard-marketplace` once you no longer need the source.
+   `codex plugin marketplace remove spec-guard-marketplace` once you no longer need the source;
+   `agy plugin uninstall spec-guard` for Antigravity (AGY).
 
 ## Requirements that span several modules: usage drafts and milestone stops
 
@@ -315,10 +318,10 @@ Details: [design and architecture](docs/design.md) (Chinese).
 
 | Symptom | Check first |
 |---|---|
-| No stage hint appears | Has setup been run in this project? In Claude Code, is the hook trusted under `/hooks`? From Codex 0.164, did you approve the hooks again under `/hooks` in the command-line `codex` after upgrading? Did you open a new session after installing? |
+| No stage hint appears | Has setup been run in this project? In Claude Code, is the hook trusted under `/hooks`? From Codex 0.164, did you approve the hooks again under `/hooks` in the command-line `codex` after upgrading? In AGY, is the root `hooks.json` loaded with the plugin and did you open a new session? |
 | The stage is `MAP_INVALID` | Run `/spec-guard:verify-artifacts`; it points at what is wrong in the map, e.g. the header line of every module table when there is more than one |
 | The hint says python3 is unavailable or cannot run | Check that `python3 --version` is 3.9 or later and on the PATH the host starts with; the hint returns on the next turn once fixed |
-| spec-guard is missing in Codex | Run `codex plugin list` and check spec-guard is installed and enabled; after changing `ref`, run `codex plugin marketplace upgrade` |
+| spec-guard is missing in Codex / AGY | In Codex, run `codex plugin list` and check spec-guard is installed and enabled (after changing `ref`, run `codex plugin marketplace upgrade`); in AGY, run `agy plugin list` and check `~/.gemini/config/plugins/spec-guard` |
 
 More cases (what `UNKNOWN`, `Paused`, `Suspended` and other hints mean): [troubleshooting](docs/troubleshooting.md)
 (Chinese).

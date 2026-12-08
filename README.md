@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-spec-guard 是 [agent-skills](https://github.com/addyosmani/agent-skills) 的配套插件，支持 Claude Code 和 Codex。
+spec-guard 是 [agent-skills](https://github.com/addyosmani/agent-skills) 的配套插件，支持 Claude Code、Codex 与 Antigravity（AGY）。
 agent-skills 的 `/spec` 已能把需求拆成能力图和每个模块的 Spec，但 `/plan` 每次都写同一份 `tasks/plan.md`／`todo.md`，
 模块之间会互相覆盖，下一轮也不知道做到了哪。spec-guard 让每个模块各有自己的 Spec、Plan 和 todo，并在每轮对话开头
 告诉 agent 现在该做哪个模块、做到了哪一步。
@@ -53,30 +53,31 @@ spec-guard 只做一件事，分三层：
   - Claude Code：`/plugin marketplace add addyosmani/agent-skills`，再 `/plugin install agent-skills@addy-agent-skills`；
   - Codex：`codex plugin marketplace add addyosmani/agent-skills`，再 `codex plugin add agent-skills@agent-skills`。Codex 里没有这些斜杠命令，
     用 `@spec-driven-development` 这类写法调用对应的 skill；
+  - Antigravity（AGY）：同样没有斜杠命令，可直接安装或启用 `agent-skills` 对应 skill（或按等效 AGY 工作流使用）；
 - `bash`、`git`、`python3`（3.9 及以上，macOS 自带的即可）；
-- 宿主：Claude Code，或 Codex（CLI 或桌面 App）；
+- 宿主：Claude Code、Codex（CLI 或桌面 App）或 Antigravity（AGY）；
 - 可选：用 Proposal 或托管日常事项时需要登录 `gh`（GitHub）或 `glab`（GitLab）；用本地事项账本时需要 macOS 和
-  Node.js。
+  Node.js（AGY 通过 `local-ticket-ledger-ops` 接入 `epiq` MCP）。
 
 ## 快速开始
 
 **1. 安装插件**
 
-| Claude Code | Codex |
-|---|---|
-| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.102.0` |
-| `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` |
-| 开新会话，在 `/hooks` 里查看并信任 spec-guard 的 `UserPromptSubmit` 与两项 `SessionStart` hook | Codex 0.164 起：在命令行版 `codex` 的 `/hooks` 里批准 spec-guard 的 3 个 hook，再开新会话（见[更新与卸载](#更新与卸载)）；更早的版本开新会话即可 |
+| Claude Code | Codex | Antigravity（AGY） |
+|---|---|---|
+| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.102.0` | `agy plugin install <本地克隆>/plugins/spec-guard`（或将 `plugins/spec-guard` 链接／复制到 `~/.gemini/config/plugins/spec-guard`） |
+| `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | 原生加载 `plugins/spec-guard/.antigravity-plugin/plugin.json`、`skills/` 与根级 `hooks.json` |
+| 开新会话，在 `/hooks` 里查看并信任 spec-guard 的 `UserPromptSubmit` 与两项 `SessionStart` hook | Codex 0.164 起：在命令行版 `codex` 的 `/hooks` 里批准 spec-guard 的 3 个 hook，再开新会话（见[更新与卸载](#更新与卸载)）；更早的版本开新会话即可 | 开新会话即可；`PreInvocation` 与 `SessionStart` 经 `./hooks/agy-phase-guard.sh` 自动注入阶段提示。若用本地事项账本，用 `local-ticket-ledger-ops`（`install-agy`）接入 `epiq` MCP |
 
 Codex 的 `--ref` 填[最新发布版](https://github.com/haigeerlab/spec-guard-plugin/releases)的版本号。
 
 **2. 在项目里启用**
 
-| Claude Code | Codex |
-|---|---|
-| 运行 `/spec-guard:setup-convention`，看预览，确认后写入 | 对 agent 说“用 spec-guard-ops 在这个项目里安装约定”，看预览，确认后写入 |
+| Claude Code | Codex | Antigravity（AGY） |
+|---|---|---|
+| 运行 `/spec-guard:setup-convention`，看预览，确认后写入 | 对 agent 说“用 spec-guard-ops 在这个项目里安装约定”，看预览，确认后写入 | 对 agent 说“用 spec-guard-ops 在这个项目里安装约定”，看预览，确认后写入（`--host=agy`） |
 
-setup 会建 `spec/`、`tasks/`，并在 `CLAUDE.md`（Codex 是 `AGENTS.md`）里写入一段[约定块](docs/convention-block.md)。
+setup 会建 `spec/`、`tasks/`，并在 `CLAUDE.md`（Codex 与 AGY 是 `AGENTS.md`）里写入一段[约定块](docs/convention-block.md)。
 
 **3. 开始一个多模块项目**
 
@@ -113,7 +114,7 @@ setup 会建 `spec/`、`tasks/`，并在 `CLAUDE.md`（Codex 是 `AGENTS.md`）�
 | | `/spec-guard:cost-report` | 按 task 统计主代理与子代理的 token 与主会话轮次 |
 | 多模块并行 | `/spec-guard:checkout-role` | 并行开关打开时给每个 checkout 标角色 |
 
-Codex 不加载斜杠命令，对 agent 说一句话即可，例如「用 spec-guard-ops 查看阶段」。每条命令的参数、输出和 Codex 里怎么说，
+Codex 与 Antigravity（AGY）不加载斜杠命令，对 agent 说一句话即可，例如「用 spec-guard-ops 查看阶段」。每条命令的参数、输出和 Codex 里怎么说，
 见[命令参考](docs/commands.md)。
 
 ## 运行效果与自检
@@ -142,10 +143,10 @@ Suggested next step: create `tasks/billing/plan.md` and `tasks/billing/todo.md` 
 
 **更新**
 
-| Claude Code | Codex |
-|---|---|
-| `claude plugin marketplace update spec-guard-marketplace` | 把 `~/.codex/config.toml` 里 `[marketplaces.spec-guard-marketplace]` 的 `ref` 改成新版本 |
-| `claude plugin update spec-guard@spec-guard-marketplace`，然后重开会话 | `codex plugin marketplace upgrade`，然后开新会话 |
+| Claude Code | Codex | Antigravity（AGY） |
+|---|---|---|
+| `claude plugin marketplace update spec-guard-marketplace` | 把 `~/.codex/config.toml` 里 `[marketplaces.spec-guard-marketplace]` 的 `ref` 改成新版本 | 同步本地仓库后，重新运行 `agy plugin install <本地克隆>/plugins/spec-guard` 刷新 `~/.gemini/config/plugins/spec-guard` |
+| `claude plugin update spec-guard@spec-guard-marketplace`，然后重开会话 | `codex plugin marketplace upgrade`，然后开新会话 | 重开新会话（若使用目录软链，重开新会话即生效） |
 
 Claude Code 在会话开始时就定下了插件目录：不重开会话，已开着的会话里命令仍调用旧版本的脚本，钩子却可能已是新版本，
 两个版本混用。
@@ -164,7 +165,7 @@ Codex 0.164 之前，只有新增的 `SessionStart` hook 要信任一次并重�
 是压缩后注入的那一项；从 0.68.x 或更早升级的，还有会话开始与清空后的那一项。
 
 已经装过旧版约定块的项目，更新插件后先预览 `/spec-guard:setup-convention --replace --dry-run`，确认后再替换。
-在约定块所在的那一侧运行：块在 `AGENTS.md` 就加 `--host=codex`，`CLAUDE.md` 与 `AGENTS.md` 都有块就两边各跑一次；
+在约定块所在的那一侧运行：块在 `AGENTS.md` 就加 `--host=codex`（或 `--host=agy`），`CLAUDE.md` 与 `AGENTS.md` 都有块就两边各跑一次；
 目标文件里没有块时 `--replace` 会拒绝并提示该用哪一侧，不会新建。
 块里自己写的规则放进本地段（`<!-- BEGIN:spec-guard-local -->` … `<!-- END:spec-guard-local -->`），替换时会保留。
 
@@ -177,13 +178,14 @@ Codex 0.164 之前，只有新增的 `SessionStart` hook 要信任一次并重�
      `permissions.ask` 里删掉以 `mcp__spec-guard-local-ledger__` 开头的 10 条规则；
    - Codex：运行 `codex mcp remove spec_guard_local_ledger`（或手动删掉 `~/.codex/config.toml` 里
      `[mcp_servers.spec_guard_local_ledger]` 那一整张表）；
+   - Antigravity（AGY）：从 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 下删掉 `spec-guard-local-ledger` 条目；
    - 不再用账本时，可以删掉受管运行时 `~/.spec-guard/local-ticket-ledger/runtime`（设了 `SPEC_GUARD_STATE_DIR` 时在那下面）。
 
    账本数据（项目里的 `.epiq/`、`__epiq_state__` 状态 worktree、`~/.epiq-global`）是你的记录，卸载不需要删；要带走先用
    `local-ticket-portability` 归档。
 3. 再卸载插件：Claude Code 用 `claude plugin uninstall spec-guard@spec-guard-marketplace`；Codex 用
    `codex plugin remove spec-guard@spec-guard-marketplace`，不再需要这个来源时再
-   `codex plugin marketplace remove spec-guard-marketplace`。
+   `codex plugin marketplace remove spec-guard-marketplace`；Antigravity（AGY）用 `agy plugin uninstall spec-guard`。
 
 ## 多模块需求：用法草案与里程碑停点
 
@@ -277,10 +279,10 @@ Plan 写完即自动批准，越界、碰 T4 路径、不可逆操作照旧停�
 
 | 现象 | 先检查 |
 |---|---|
-| 阶段提示没有出现 | 这个项目运行过 setup 吗？Claude Code 里在 `/hooks` 信任 hook 了吗？Codex 0.164 起升级后在命令行版 `codex` 的 `/hooks` 重新批准了吗？装好插件后开新会话了吗？ |
+| 阶段提示没有出现 | 这个项目运行过 setup 吗？Claude Code 里在 `/hooks` 信任 hook 了吗？Codex 0.164 起升级后在命令行版 `codex` 的 `/hooks` 重新批准了吗？AGY 里根级 `hooks.json` 已随插件加载且开了新会话吗？ |
 | 阶段是 `MAP_INVALID` | 运行 `/spec-guard:verify-artifacts`，它会指出能力图哪里不对，例如模块表多于一张时列出每张表头的行号 |
 | 提示说“python3 不可用”或“python3 无法运行” | 确认 `python3 --version` 是 3.9 以上，且宿主启动时的 PATH 里能找到它；修好后下一轮自动恢复 |
-| Codex 里没有 spec-guard | 运行 `codex plugin list`，确认 spec-guard 已安装且启用；改了 `ref` 后要 `codex plugin marketplace upgrade` |
+| Codex / AGY 里没有 spec-guard | Codex 运行 `codex plugin list` 确认已安装且启用（改了 `ref` 后要 `codex plugin marketplace upgrade`）；AGY 运行 `agy plugin list` 并检查 `~/.gemini/config/plugins/spec-guard` |
 
 更多情况（`UNKNOWN`、`Paused`、`Suspended` 等提示的含义）见[故障排查](docs/troubleshooting.md)。
 

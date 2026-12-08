@@ -34,6 +34,8 @@ spec-guard 为 `addyosmani/agent-skills` 提供：
 plugins/spec-guard/
 ├── .claude-plugin/plugin.json          ← Claude 清单
 ├── .codex-plugin/plugin.json           ← Codex 清单（版本必须一致）
+├── .antigravity-plugin/plugin.json     ← Antigravity（AGY）清单（版本必须一致）
+├── hooks.json                           ← AGY 根级 hook 入口（PreInvocation / SessionStart）
 ├── commands/                            ← slash 命令
 ├── hooks/                               ← hook、共享脚本与回归测试
 ├── skills/                              ← tracker / 本地操作技能
