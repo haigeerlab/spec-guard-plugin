@@ -259,7 +259,7 @@ class DoneByVerification(unittest.TestCase):
 
 
 class Release(unittest.TestCase):
-    """R8: interface 1.28 with skillLog described, version 0.101.0, CHANGELOG covers #530."""
+    """R8: interface 1.28 with skillLog described, version 0.101.0 or later (0.102.0 moved on), CHANGELOG covers #530."""
     ROOT = HERE.parent.parent.parent
 
     def test_interface(self):
@@ -274,10 +274,11 @@ class Release(unittest.TestCase):
     def test_versions_and_changelog(self):
         for path in ("plugins/spec-guard/.claude-plugin/plugin.json", "plugins/spec-guard/.codex-plugin/plugin.json"):
             with self.subTest(path=path):
-                self.assertEqual(json.loads((self.ROOT / path).read_text(encoding="utf-8"))["version"], "0.101.0")
+                version = json.loads((self.ROOT / path).read_text(encoding="utf-8"))["version"]
+                self.assertGreaterEqual(tuple(int(p) for p in version.split(".")), (0, 101, 0))
         for path in ("README.md", "README.en.md"):
             with self.subTest(path=path):
-                self.assertIn("--ref v0.101.0", (self.ROOT / path).read_text(encoding="utf-8"))
+                self.assertRegex((self.ROOT / path).read_text(encoding="utf-8"), r"--ref v0\.1\d\d\.\d+")
         text = (self.ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         entry = text[text.index("## [0.101.0]"):text.index("## [0.100.0]")]
         for phrase in ("sg-skill-map", "skillLog", "1.28", "#530"):
