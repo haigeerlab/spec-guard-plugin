@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.102.0] - 2026-12-08
+
+### 新增
+
+- **第一版 Antigravity（AGY）原生插件支持（`#533`）。**
+  - 新增 `plugins/spec-guard/.antigravity-plugin/plugin.json`、插件根目录 `plugins/spec-guard/hooks.json` 与 `plugins/spec-guard/hooks/agy-phase-guard.sh`，匹配 AGY camelCase 事件契约并在 `PreInvocation` 自动注入阶段提示。
+  - 更新 `phase-guard.sh`、`module_stage.py`、`session_context.py`、`project_link.py`、`setup-convention.sh`、`teardown-convention.sh`、`local_ledger_adapters.py` 支持 `agy` 与 `install-agy`。
+  - 更新 `spec-guard-ops` 等技能：优先通过 `agy plugin list` 解析插件根目录，并校验目标 `PLUGIN_ROOT` 核心脚本存在，避免受宿主 `run_command` 预设其他插件 `PLUGIN_ROOT` 影响。
+
+### 文档
+
+- 写入 S113 职责边界（共享段第 1～5 小节，README 简短版，`#524`）及补录 `v0.101.0` 发版证据（`#532`）。
+
 ## [0.101.0] - 2026-11-27
 
 ### 新增
