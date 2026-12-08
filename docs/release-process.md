@@ -25,12 +25,15 @@
 
 ## 发布前
 
-1. 确认 Claude 与 Codex manifest 的版本一致，并把中英两份 README（`README.md`、`README.en.md`）里 Codex 安装命令
-   的 `--ref` 改成新版本；`check-readme-sync.py` 会拦下不一致。
+1. 确认 Claude、Codex 与 Antigravity（AGY）三份 manifest（`plugins/spec-guard/.claude-plugin/plugin.json`、
+   `plugins/spec-guard/.codex-plugin/plugin.json`、`plugins/spec-guard/.antigravity-plugin/plugin.json`）的版本一致
+   （且 AGY manifest 仅包含规范允许的顶层字段），并把中英两份 README（`README.md`、`README.en.md`）里 Codex 安装命令
+   的 `--ref` 改成新版本；`check-manifests.py` 与 `check-readme-sync.py` 会拦下不一致。
 2. 按用户影响更新 `CHANGELOG.md`。
 3. 若存在破坏性行为变更，先在 `docs/migrations/` 提供迁移指南。
-4. 运行 `/bin/bash scripts/validate.sh` 与受改动面影响的聚焦测试。
-5. 若修改 Codex manifest、hook 或技能，运行 `/bin/bash evals/codex-plugin-smoke.sh --selftest`。
+4. 运行 `/bin/bash scripts/validate.sh` 与受改动面影响的聚焦测试，并确认 `agy plugin validate --json ./plugins/spec-guard` 返回 0 个错误。
+5. 若修改 Codex 或 AGY manifest、hook 或技能，运行 `/bin/bash evals/codex-plugin-smoke.sh --selftest` 与
+   `/bin/bash plugins/spec-guard/hooks/test-agy-hook-entry.sh`。
 6. 最终待发布提交还须在 macOS 用系统 `/bin/bash` 跑上述完整校验，以及
    `plugins/spec-guard/hooks/test-phase-guard.sh` 和
    `plugins/spec-guard/hooks/test-verify-artifacts.sh`。记录运行主机与结果；
@@ -48,7 +51,7 @@
 | 2 | `python3 -B scripts/release.py prepare --version <版本>` | 只在本机：从合并提交 `git archive` 打包，写 `ARTIFACT-MANIFEST.json`，打包前与解压后各跑一次 `release-package.py validate`，确认没有 `._*`；从 CHANGELOG 截出 Release 说明 | 无需（autopilot 可调用） |
 | 3 | `python3 -B scripts/release.py publish --version <版本> --confirm` | 打附注 tag 并推送、发 Release、回下载核对 sha256、确认是 latest。不带 `--confirm` 只打印将执行的命令 | 用户原话 |
 | 4 | 通知 ecosystem-lead | Release 一发出就发通知（不等后面的步骤）；走信箱，不在命令里 | — |
-| 5 | `python3 -B scripts/release.py install --version <版本> --confirm` | Claude：marketplace update 与 plugin update；Codex：先备份 `~/.codex/config.toml`，只替换 `[marketplaces.spec-guard-marketplace]` 一节里的 `ref` 那一行，再 upgrade。两侧都与发布包逐文件比对，报出安装时间。不带 `--confirm` 只预览 | 用户原话（升级会影响本机所有会话） |
+| 5 | `python3 -B scripts/release.py install --version <版本> --confirm` | Claude：marketplace update 与 plugin update；Codex：先备份 `~/.codex/config.toml`，只替换 `[marketplaces.spec-guard-marketplace]` 一节里的 `ref` 那一行，再 upgrade。两侧都与发布包逐文件比对，报出安装时间。不带 `--confirm` 只预览；AGY 本机升级在全部宿主核对时单独执行 `agy plugin install <本地克隆>/plugins/spec-guard` 更新 `~/.gemini/config/plugins/spec-guard` 并运行 `agy plugin validate --json ./plugins/spec-guard` 核验 | 用户原话（升级会影响本机所有会话） |
 | 6 | 用户在桌面上做 | 新开终端启动命令行 `codex`，在 `/hooks` 里批准 spec-guard 的 hook（Codex 0.164 起每次升级后都会失效）；⌘Q 退出 ChatGPT 再打开（已开的 Codex 会话不会换到新版） | 用户本人 |
 | 7 | `python3 -B scripts/release.py smoke --version <版本>` | 跑真实 Codex smoke。hook 没重新批准时返回 `waiting-on-user`（退出码 3），做完第 6 步再跑；同时比较 ChatGPT 主进程启动时间与安装时间，报已重开／未重开／查不到 | 无需 |
 | 8 | `python3 -B scripts/release.py evidence --version <版本> [--note <文字>]...` | 写 `docs/releases/v<版本>-{source,package,claude,codex}.json` 并逐份 `release-evidence.py validate`；smoke 没成功时 codex 那份如实写 `not-verified`。只写文件，不提交 | 无需 |
