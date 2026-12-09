@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.103.0] - 2026-12-09
+
+### 新增
+
+- **`workflow: lite` 无阻塞极简模式与跨工作区 `lite_cli.py`（`#539`）。** 接口保持 **1.28** 不变。
+  - 在 `.agent/config.json` 新增 `workflow` 配置项（`strict` | `lite`，默认 `strict` 保持原有严格检查点、里程碑阻塞与 `state_key` 不变）。
+  - 启用 `workflow: lite` 时保留能力图、`spec/<id>.md` 与 `tasks/<id>/todo.md` 断点续跑资产，将中间批准、里程碑与越界等停点降级为非阻塞留痕，并屏蔽矛盾的交审/等待批准提示。
+  - 新增不依赖单目录 Hook 的多工作区 CLI `plugins/spec-guard/hooks/lite_cli.py`（`status` / `delivery-check --project <dir>`），支持 5 层代码资产分类汇总、`active_module` / `MODULE_ID` 安全校验与 `--base` 参数注入防护。
+
+### 文档
+
+- 完成多宿主项目约定文件瘦身及单人发版、AI 红线验收规则接入（`#538`）。
+
 ## [0.102.0] - 2026-12-08
 
 ### 新增
