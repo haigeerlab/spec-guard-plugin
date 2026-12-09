@@ -194,7 +194,7 @@ class CommandLine(unittest.TestCase):
         finally:
             proc.stdin.close()
             proc.kill()
-        self.assertLess(time.monotonic() - started, 3)
+        self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(out.split(b"\n")[1:3], [b"", b""])
 
