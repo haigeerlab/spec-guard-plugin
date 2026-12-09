@@ -2854,8 +2854,16 @@ def describe(root: Path, host: str | None = None,
     return brief_line(root, info["stage"], info["module"], info["open"], code, info["zh"])
 
 
+def _lite_workflow(root: Path) -> bool:
+    """Return True when the project explicitly enables non-blocking `workflow: lite`."""
+    from project_config import load
+    return load(root)[0].get("workflow") == "lite"
+
+
 def milestone_blocking(root: Path, modules) -> bool:
     """sg-gate-flow (rules 9-11): False only when every module of the milestone names the autopilot preset."""
+    if _lite_workflow(root):
+        return False
     from project_config import module_preset  # late: project_config is imported by callers of this module
     return not modules or any(module_preset(root, module) != "autopilot" for module in modules)
 
@@ -3253,7 +3261,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     suspended_ids = tuple(s["id"] for s in suspended)
     if stage == "DONE":
         # requirement-confirm-gate: a finished v2 module whose requirement was never confirmed still waits.
-        waiting = next(((m, w) for m in order for w in (requirement_wait(root, m),) if w), None)
+        waiting = None if _lite_workflow(root) else next(((m, w) for m in order for w in (requirement_wait(root, m),) if w), None)
         info.update(facts=["DONE", current["id"] if current else None, zh, static_notes, role_facts, suspended_ids,
                            bool(unmerged and unmerged[0] > 0), deferred, waiting] + ([ms_fact] if ms_fact else []),
                     stage="DONE", module=None, open=None, zh=zh)
@@ -3347,29 +3355,30 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     else:
         module_done = ("`%s` is done; next unfinished module in Build order is `%s` (%s). "
                        "Set activeModule to it before building." % (module, pending["id"], pending["stage"]))
+    lite_mode = _lite_workflow(root)
     review_line, review_step, spec_review, plan_review = review_hint(root, module, stage, cmd, zh)
-    if review_line and role_kind != "module":
+    if review_line and not lite_mode and role_kind != "module":
         counts += "\n" + review_line
     tier_line = flow_tier_line(root, module, zh)
     if tier_line:
         counts += "\n" + tier_line
     external_line = (external_review_hint(root, module, stage, spec_review, plan_review, host, zh)
-                     if role_kind != "module" else "")
+                     if (not lite_mode and role_kind != "module") else "")
     if external_line:
         counts += "\n" + external_line
     next_step = {
-        "NEEDS_SPEC": "写 `spec/%s.md` 并交审。" % module,
+        "NEEDS_SPEC": "写 `spec/%s.md`（workflow=lite：写完即可推进，不停下交审）。" % module if lite_mode else "写 `spec/%s.md` 并交审。" % module,
         "NEEDS_DESIGN": doc_step(module, "NEEDS_DESIGN", True) + "。",
         "NEEDS_REGRESSION": doc_step(module, "NEEDS_REGRESSION", True) + "。",
         "NEEDS_PLAN": (doc_step(module, "NEEDS_PLAN", True) + "（例如用 %s）。Plan 写完即自动批准，不交审，接着用 %s 开始构建。" % (
             cmd["plan"], cmd["build"])) if _v2(root, module) else
         "写 `tasks/%s/plan.md` 和 `tasks/%s/todo.md`（例如用 %s）%s。" % (
-            module, module, cmd["plan"], "；前提是用户已批准 Spec" if spec_review == "none" else ""),
+            module, module, cmd["plan"], "；前提是用户已批准 Spec" if (not lite_mode and spec_review == "none") else ""),
         "BUILDING": "继续用 %s 构建 `%s`：`tasks/%s/todo.md` 里还有 %d 个未勾选项。" % (cmd["build"], module, module,
                                                                                      current["open"]),
         "MODULE_DONE": push_first + module_done,
     }[stage] if zh else {
-        "NEEDS_SPEC": "write and review `spec/%s.md`." % module,
+        "NEEDS_SPEC": "write `spec/%s.md` (workflow=lite: proceed without review stop)." % module if lite_mode else "write and review `spec/%s.md`." % module,
         # No marker says nothing about approval either way, so the suggestion names the condition.
         "NEEDS_DESIGN": doc_step(module, "NEEDS_DESIGN", False) + ".",
         "NEEDS_REGRESSION": doc_step(module, "NEEDS_REGRESSION", False) + ".",
@@ -3377,7 +3386,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                        "once written and is not reviewed; then start the build with %s." % (cmd["plan"], cmd["build"]))
         if _v2(root, module) else
         "create `tasks/%s/plan.md` and `tasks/%s/todo.md` (for example with %s)%s." % (
-            module, module, cmd["plan"], " once the Spec is approved by the user" if spec_review == "none" else ""),
+            module, module, cmd["plan"], " once the Spec is approved by the user" if (not lite_mode and spec_review == "none") else ""),
         "BUILDING": "continue %s on `%s`: %d unchecked item(s) in `tasks/%s/todo.md`." % (cmd["build"], module,
                                                                                          current["open"], module),
         "MODULE_DONE": push_first + module_done,
@@ -3392,7 +3401,11 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
         gate = next_gate(root, module)
         # A Plan with no marker may still be waiting for the user, so only an approved one is told to keep going.
         auto = plan_review == "approved" and codex_route(root, module, "plan") == "auto"  # plan-auto-approve
-        if gate and auto and zh:
+        if gate and lite_mode and zh:
+            counts += "\n- 下一个门禁项: %s — workflow=lite 模式不停下，完成并勾选 `todo.md` 后继续。" % gate
+        elif gate and lite_mode:
+            counts += "\n- Next checkpoint: %s — workflow=lite is non-blocking; update `todo.md` and continue." % gate
+        elif gate and auto and zh:
             counts += "\n- 下一个 gate: %s — Plan 已自动批准；一直做到它为止，`report` 检查点记进 todo 后直接通过，不停下。" % gate
         elif gate and auto:
             counts += ("\n- Next gate: %s — Plan approved automatically; keep going until it, a `report` checkpoint is "
@@ -3408,6 +3421,11 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
         elif gate and plan_review == "none":
             counts += ("\n- Next gate: %s — the first unchecked `gate` checkpoint in the todo. The Plan has no review "
                        "marker: if the user has not approved it yet, wait for that approval before building." % gate)
+    if lite_mode:
+        review_step = ""
+        notes.append("- 工作流模式: workflow=lite（中间检查点非阻塞，按 todo.md 推进；交付前执行 AI 红线终检与 `lite_cli.py delivery-check`）"
+                     if zh else
+                     "- Workflow mode: workflow=lite (mid-stage gates are non-blocking; update `todo.md` and run `lite_cli.py delivery-check` before delivery)")
     if not review_step and (stage == "NEEDS_SPEC" or (stage in ("NEEDS_DESIGN", "NEEDS_REGRESSION") and _v2(root, module))):
         next_step += sections_sentence(root, stage, zh)  # project-sections
     next_step = review_step or next_step
@@ -3415,19 +3433,19 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
         role_lines, next_step = role_view(root, role_kind, role_id, by_id, cmd, review_step, zh)
         notes = notes + role_lines
     # rules-at-nodes: a serial project at a node gets that node's stop rules; role views follow the collaboration plugin.
-    node = stop_node(root, module, stage, spec_review, plan_review)
+    node = None if lite_mode else stop_node(root, module, stage, spec_review, plan_review)
     if ms_line:
         counts += "\n" + ms_line
-    if ms_step and role_kind not in ("module", "coordinator"):
+    if ms_step and not lite_mode and role_kind not in ("module", "coordinator"):
         # milestone-stop: the stop comes before whatever the current module would do next.
         node, next_step = "milestone-stop", ms_step
     ac_fact, ac_step = acceptance_step(root, module, stage, cmd, zh)
-    if ac_step and node == "final-gate" and role_kind not in ("module", "coordinator"):
+    if ac_step and node == "final-gate" and not lite_mode and role_kind not in ("module", "coordinator"):
         next_step = ac_step
     sc_fact, sc_line, sc_step = scope_overreach(root, module, stage, zh)
     if sc_line:
         counts += "\n" + sc_line
-    if sc_step and not ms_step and not requirement_wait(root, module) and role_kind not in ("module", "coordinator"):
+    if sc_step and not lite_mode and not ms_step and not requirement_wait(root, module) and role_kind not in ("module", "coordinator"):
         # takeover-scope-check: a change outside the declared scope is a decision the Spec does not cover.
         node, next_step = "mid-gate", sc_step
     dg_fact, dg_line, dg_step = draft_gate(root, states, module, stage, zh)
@@ -3454,7 +3472,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     vf_fact, vf_line = verification_line(root, module, stage, zh)
     if vf_line:
         counts += "\n" + vf_line
-    if dg_step and not ms_step and role_kind not in ("module", "coordinator"):
+    if dg_step and not lite_mode and not ms_step and role_kind not in ("module", "coordinator"):
         # usage-draft-gate: a multi-module batch reviews its usage draft before its first Spec.
         node, next_step = "map-review", dg_step
     if (node is None and not review_step and stage in ("NEEDS_REGRESSION", "NEEDS_PLAN", "BUILDING")
