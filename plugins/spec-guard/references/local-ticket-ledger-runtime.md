@@ -261,8 +261,12 @@ python3 -B "$ROOT/hooks/local_ledger_adapters.py" codex
 
 迁移后重启对应客户端。升级 Epiq 版本时必须重新核对 `local_ledger_adapters.py` 中的工具清单。
 
-卸载 spec-guard 或不再在某个宿主里用账本时，按 `commands/local-ticket-ledger.md`「移除宿主配置」一节（Codex：
-`local-ticket-ledger-ops` 技能同名一节）由用户自己移除 MCP 条目、ask 规则与 Codex 表；`claude mcp remove` 不删 ask 规则。
+卸载 spec-guard 或不再在某个宿主里用账本时，把下面的宿主配置移除步骤原样交给用户，由用户自己运行（不代为执行；先移除再卸插件，插件卸掉后脚本也不在了）：
+
+- **Claude Code**：`claude mcp remove --scope user spec-guard-local-ledger`；再从 `~/.claude/settings.json` 的 `permissions.ask` 里删掉以 `mcp__spec-guard-local-ledger__` 开头的 10 条规则（`claude mcp remove` 不会删它们）。
+- **Codex**：`codex mcp remove spec_guard_local_ledger`，或手动删掉 `~/.codex/config.toml` 里 `[mcp_servers.spec_guard_local_ledger]` 那一整张表。
+- **AGY（Antigravity）**：删除对应 user-scoped MCP 配置中的 `spec_guard_local_ledger` 条目。
+- **不再使用受管运行时**：可删 `~/.spec-guard/local-ticket-ledger/runtime`（设了 `SPEC_GUARD_STATE_DIR` 时在其目录下）；账本数据（`.epiq/`、`__epiq_state__`、`~/.epiq-global`）无需删，要迁移先用 `local-ticket-portability` 归档，改完重启对应客户端。
 
 本阶段没有自动或手动的账本移除命令。不得把移除 MCP 配置理解为删除事项，也不得删除 `.epiq/`、
 `__epiq_state__` 或受管运行时来“重置”项目；这些路径可能承载其他 worktree 的持久记录，任何移除能力都必须

@@ -42,6 +42,10 @@ echo "═══ 本机用户名路径 ═══"
 python3 scripts/check-local-paths.py || F=1
 
 echo ""
+echo "═══ CLAUDE.md ↔ AGENTS.md 共享段一致 ═══"
+python3 -B scripts/check-shared-sections.py || F=1
+
+echo ""
 echo "═══ 公开安装元数据 ═══"
 /bin/bash evals/test-public-metadata.sh || F=1
 
@@ -235,9 +239,36 @@ python3 scripts/check-readme-sync.py || F=1
 echo ""
 
 echo "═══ 命令 frontmatter ═══"
-while IFS= read -r c; do
-  grep -q -- "---" <<<"$(head -1 "$c")" && say "✅" "$c" || { say "❌" "$c 缺 frontmatter"; F=1; }
-done < <(find plugins/*/commands -name "*.md" 2>/dev/null)
+python3 -B - <<'PY' || F=1
+from pathlib import Path
+import re
+import sys
+
+bad = 0
+for path in sorted(Path("plugins").glob("*/commands/*.md")):
+    text = path.read_text(encoding="utf-8")
+    match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", text, re.S)
+    if not match or not re.search(r"^description:\s*\S", match.group(1), re.MULTILINE):
+        print(f"  ❌ {path} 缺有效 frontmatter 或 description")
+        bad = 1
+    else:
+        print(f"  ✅ {path}")
+for path in sorted(Path("plugins").glob("*/skills/*/SKILL.md")):
+    text = path.read_text(encoding="utf-8")
+    match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", text, re.S)
+    if not match:
+        print(f"  ❌ {path} 缺有效 frontmatter")
+        bad = 1
+        continue
+    header = match.group(1)
+    missing = [k for k in ("name", "description") if not re.search(rf"^{k}:\s*\S", header, re.MULTILINE)]
+    if missing:
+        print(f"  ❌ {path} 缺必填字段: {', '.join(missing)}")
+        bad = 1
+    else:
+        print(f"  ✅ {path}")
+sys.exit(bad)
+PY
 
 echo ""
 [ "$F" -eq 0 ] && echo "校验通过 ✅" || echo "校验失败 ❌"

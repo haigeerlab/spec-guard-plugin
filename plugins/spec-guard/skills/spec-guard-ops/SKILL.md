@@ -167,6 +167,7 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 - 出事收窄：`project_config.py narrow --source <autopilot|module-crew|user> --reason <一行> [--module <id>] [--confirm]`。
 - 接管模块越界检查：`module_scope.py check --module <id> --format json`。
 - `autonomyTier`、`moduleAutonomy`：已退役，只可 `unset`。
+- `workflow`：`strict`（默认）或 `lite`（无阻塞轻量模式）；轻量状态快照与交付检查：`python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json`、`python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json`。
 
 设置或取消先预览，确认后才加 `--confirm`（详细规则与兼容性见详表）：
 
