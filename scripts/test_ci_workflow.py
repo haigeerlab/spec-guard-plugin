@@ -55,7 +55,10 @@ class WorkflowTest(unittest.TestCase):
                         self.assertIsNotNone(allowed, "%s: %s is not a known hub caller" % (name, caller))
                         self.assertEqual(permissions, allowed, "%s: permissions %r" % (name, permissions))
                         continue
-                    self.assertIn(permissions, ({}, {"contents": "read"}), "%s: permissions %r" % (name, permissions))
+                    allowed_perms = ({}, {"contents": "read"})
+                    if path.name == "release-tag.yml" and name == "publish-release":
+                        allowed_perms = ({"contents": "write"},)
+                    self.assertIn(permissions, allowed_perms, "%s: permissions %r" % (name, permissions))
                     for step in job.get("steps", []):
                         uses = step.get("uses")
                         if not uses:

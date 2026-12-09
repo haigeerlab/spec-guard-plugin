@@ -1,0 +1,258 @@
+# Checks every pushed release tag (plugin standard v1.5, B5), builds the verified spec-guard release package,
+# and creates the GitHub Release at hub baseline 638fe07. Changing this file is T4.
+name: release-tag
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: spec-guard-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-tag:
+    if: github.repository == 'haigeerlab/spec-guard-plugin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag-object: ${{ steps.verify.outputs.tag-object }}
+      asset-name: ${{ steps.verify.outputs.asset-name }}
+      asset-sha256: ${{ steps.verify.outputs.asset-sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Check out autopilot-hub at the pinned SHA (scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: haigeerlab/autopilot-hub
+          ref: 638fe07eecd5a7683b2bf6480595fdf214ea7b6d
+          path: .hub
+          persist-credentials: false
+      - name: Tag check (B5), package build, and release notes extraction
+        id: verify
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          tag_ref="refs/tags/${TAG}"
+          # the push may carry a lightweight tag that checkout re-created; read the real object from the remote
+          git fetch --force origin "${tag_ref}:${tag_ref}"
+          python3 -B .hub/rules/release_tag.py --repo . --tag "${TAG}" --default-branch "${DEFAULT_BRANCH}" --no-fetch
+          tag_object="$(git rev-parse --verify "${tag_ref}")"
+          target_sha="$(git rev-parse --verify "${tag_ref}^{commit}")"
+          TARGET_SHA="${target_sha}" python3 -B - <<'PY'
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tarfile
+          import tempfile
+
+          REQUIRED = (
+              ".claude-plugin/marketplace.json",
+              "plugins/spec-guard/.claude-plugin/plugin.json",
+              "plugins/spec-guard/.codex-plugin/plugin.json",
+          )
+
+          def extract_safe(archive, destination):
+              root = destination.resolve()
+              for member in archive.getmembers():
+                  targets = [destination / member.name]
+                  if member.issym():
+                      targets.append(destination / Path(member.name).parent / member.linkname)
+                  if member.islnk():
+                      targets.append(destination / member.linkname)
+                  if member.isdev() or any(not t.resolve().is_relative_to(root) for t in targets):
+                      sys.exit(f"Unsafe archive member: {member.name}")
+                  archive.extract(member, destination)
+
+          tag = os.environ["TAG"]
+          version = tag[1:]
+          target_sha = os.environ["TARGET_SHA"]
+          pkg_name = f"spec-guard-v{version}"
+          artifacts = Path("release-artifacts")
+          artifacts.mkdir(parents=True, exist_ok=True)
+
+          changelog = subprocess.check_output(
+              ["git", "show", f"{target_sha}:CHANGELOG.md"],
+              text=True,
+              encoding="utf-8",
+          )
+          heading = re.compile(r"^## \[" + re.escape(version) + r"\](?:\s.*)?$")
+          lines = changelog.splitlines()
+          start = next((idx for idx, line in enumerate(lines) if heading.match(line)), None)
+          if start is None:
+              sys.exit(f"CHANGELOG.md missing section for {version}")
+          collected = [lines[start]]
+          for line in lines[start + 1:]:
+              if line.startswith("## ["):
+                  break
+              collected.append(line)
+          while collected and not collected[-1].strip():
+              collected.pop()
+          if not any(line.strip() for line in collected[1:]):
+              sys.exit(f"CHANGELOG.md section for {version} has no notes body")
+          (artifacts / "release-notes.md").write_text("\n".join(collected) + "\n", encoding="utf-8")
+
+          with tempfile.TemporaryDirectory(prefix="sg-pkg-build-") as build_tmp:
+              build_root = Path(build_tmp)
+              source = build_root / pkg_name
+              raw_tar = subprocess.check_output(
+                  ["git", "archive", "--format=tar", f"--prefix={pkg_name}/",
+                   target_sha, ".claude-plugin", "plugins/spec-guard"],
+              )
+              with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:") as archive:
+                  extract_safe(archive, build_root)
+              manifest = {
+                  "schemaVersion": 1,
+                  "artifactKind": "spec-guard-plugin",
+                  "version": version,
+                  "files": list(REQUIRED),
+              }
+              (source / "ARTIFACT-MANIFEST.json").write_text(
+                  json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+              )
+              subprocess.run(
+                  [sys.executable, "-B", "scripts/release-package.py", "validate", str(source), version],
+                  check=True,
+              )
+              asset_name = f"{pkg_name}.tar.gz"
+              asset_path = artifacts / asset_name
+              with tarfile.open(asset_path, "w:gz") as archive:
+                  for path in [source] + sorted(source.rglob("*")):
+                      archive.add(path, arcname=path.relative_to(build_root).as_posix(), recursive=False)
+              with tempfile.TemporaryDirectory(prefix="sg-pkg-verify-") as verify_tmp:
+                  verify_root = Path(verify_tmp)
+                  with tarfile.open(asset_path, "r:gz") as archive:
+                      if any(Path(m.name).name.startswith("._") for m in archive.getmembers()):
+                          sys.exit("Archive contains AppleDouble ._* entry")
+                      extract_safe(archive, verify_root)
+                  subprocess.run(
+                      [sys.executable, "-B", "scripts/release-package.py", "validate",
+                       str(verify_root / pkg_name), version],
+                      check=True,
+                  )
+              digest = hashlib.sha256(asset_path.read_bytes()).hexdigest()
+              (artifacts / f"{asset_name}.sha256").write_text(f"{digest}  {asset_name}\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"asset-name={asset_name}\n")
+              fh.write(f"asset-sha256={digest}\n")
+          PY
+          printf 'tag-object=%s\n' "${tag_object}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: spec-guard-release-${{ github.run_attempt }}
+          path: release-artifacts
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    needs: release-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-tag.outputs.artifact-id }}
+          path: release-artifacts
+      - name: Create or verify GitHub Release with release archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: "1"
+          RELEASE_TAG: ${{ github.ref_name }}
+          TAG_OBJECT: ${{ needs.release-tag.outputs.tag-object }}
+          ASSET_NAME: ${{ needs.release-tag.outputs.asset-name }}
+          ASSET_SHA256: ${{ needs.release-tag.outputs.asset-sha256 }}
+        run: |
+          tag_ref="refs/tags/${RELEASE_TAG}"
+          remote="$(git ls-remote --refs "https://github.com/${GITHUB_REPOSITORY}.git" "${tag_ref}")"
+          if [ -z "${TAG_OBJECT}" ] || [ "${remote}" != "${TAG_OBJECT}"$'\t'"${tag_ref}" ]; then
+            echo "The remote tag differs from the validated tag" >&2
+            exit 1
+          fi
+          test -s release-artifacts/release-notes.md
+          test -s "release-artifacts/${ASSET_NAME}"
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          version = tag[1:]
+          asset_name = os.environ["ASSET_NAME"]
+          expected_sha256 = os.environ["ASSET_SHA256"]
+          asset_path = Path("release-artifacts") / asset_name
+          sha_file = Path("release-artifacts") / f"{asset_name}.sha256"
+
+          actual_sha256 = hashlib.sha256(asset_path.read_bytes()).hexdigest()
+          if actual_sha256 != expected_sha256:
+              sys.exit(f"Downloaded artifact sha256 {actual_sha256} != {expected_sha256}")
+
+          def run_gh(*args):
+              proc = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+              if proc.returncode != 0:
+                  sys.stderr.write(proc.stderr or proc.stdout)
+                  sys.exit(1)
+              return proc.stdout
+
+          rows_raw = run_gh("api", f"repos/{repo}/releases?per_page=100", "--paginate", "--jq", ".[]")
+          matches = [json.loads(line) for line in rows_raw.splitlines() if line.strip()]
+          existing = [row for row in matches if row.get("tag_name") == tag]
+          if len(existing) > 1:
+              sys.exit(f"Multiple releases found for {tag}")
+          if existing:
+              rel = existing[0]
+              if rel.get("draft") is True:
+                  sys.exit(f"Draft release already exists for {tag}")
+              if rel.get("prerelease") is True:
+                  sys.exit(f"Unexpected prerelease flag for {tag}")
+              if version not in (rel.get("name") or "") or not rel.get("html_url"):
+                  sys.exit(f"Existing release metadata mismatch for {tag}")
+              print(f"Reusing existing release: {rel['html_url']}")
+              sys.exit(0)
+
+          run_gh(
+              "release", "create", tag,
+              "--repo", repo,
+              "--verify-tag",
+              "--title", tag,
+              "--notes-file", "release-artifacts/release-notes.md",
+              str(asset_path),
+              str(sha_file),
+          )
+          with tempfile.TemporaryDirectory(prefix="sg-dl-verify-") as dl_tmp:
+              run_gh("release", "download", tag, "--repo", repo, "-p", asset_name, "-D", dl_tmp)
+              dl_sha = hashlib.sha256((Path(dl_tmp) / asset_name).read_bytes()).hexdigest()
+              if dl_sha != expected_sha256:
+                  sys.exit(f"Published release asset sha256 {dl_sha} != {expected_sha256}")
+          created = json.loads(run_gh("api", f"repos/{repo}/releases/tags/{tag}"))
+          if (created.get("tag_name") != tag or created.get("draft") is not False
+                  or created.get("prerelease") is not False or not created.get("html_url")):
+              sys.exit(f"Created release verification failed for {tag}")
+          print(f"Created release: {created['html_url']}")
+          PY
