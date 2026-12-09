@@ -66,6 +66,15 @@ fi
 `$FROM` 是会话目录，`$PROJECT` 是要操作的项目：会话目录有指向（`.agent/spec-guard-link.json`）时 `follow` 跟随到被指向的项目，
 stderr 写明「本次操作的是被指向的项目」，回复用户时照原文转述这一句。下面各节的命令都用 `$PROJECT`。
 
+### 极简无阻塞模式（`workflow: lite`）与多工作区 CLI
+
+可在 `.agent/config.json` 设置 `"workflow": "lite"`，保留能力图、`spec/<id>.md` 与 `tasks/<id>/todo.md` 断点续跑资产的同时将所有中间批准/里程碑停点降级为非阻塞留痕（默认 `"strict"` 保持原有严格行为不变）。多目录统筹场景下不依赖单 `cwd` Hook，直接用显式 `--project` 查询状态与 5 层交付资产对照：
+
+```bash
+python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json
+python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --json
+```
+
 ## setup
 
 只安装本地多模块目录约定；先用 `--dry-run` 预览。用户确认后才省略它（AGY 宿主可用 `--host=agy`，同样写入 `AGENTS.md`）：

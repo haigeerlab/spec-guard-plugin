@@ -196,8 +196,9 @@ class Summary(unittest.TestCase):
             items = {item["key"]: item for item in summary(project.root)}
         self.assertEqual(set(items), {"artifactLanguage", "reviewCadence", "moduleConcurrency",
                                       "takeover", "moduleTakeover", "takeoverNarrowed",
-                                      "projectSections", "designReview", "trackerDefault"})
+                                      "projectSections", "designReview", "workflow", "trackerDefault"})
         self.assertEqual((items["designReview"]["value"], items["designReview"]["source"]), ("off", "default"))
+        self.assertEqual((items["workflow"]["value"], items["workflow"]["source"]), ("strict", "default"))
         self.assertEqual((items["artifactLanguage"]["value"], items["artifactLanguage"]["source"]),
                          ("zh-CN", ".agent/config.json"))
         self.assertEqual((items["reviewCadence"]["value"], items["reviewCadence"]["source"]),

@@ -31,6 +31,7 @@ RELATIVE_PATH = Path(".agent") / "config.json"
 VERSION = 1
 LANGUAGE_TAG = re.compile(r"[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?\Z")
 CADENCES = ("separate", "combined")
+WORKFLOWS = ("strict", "lite")
 CONCURRENCY = ("off", "on")
 # autonomy-tier: what each tier allows is defined by module-crew; spec-guard only stores, reads and reports it.
 TIERS = ("strict", "standard", "relaxed")
@@ -65,7 +66,7 @@ RELEASE_LIMITS = ("note: the four pipeline plugins (spec-guard, module-crew, del
 # belongs to one key and leaves the rest of the file in effect.
 STRUCTURAL = ("unreadable", "not-json", "not-an-object", "version-invalid")
 DEFAULTS = {"reviewCadence": "separate", "moduleConcurrency": "off", "takeover": "none", "moduleTakeover": {},
-            "takeoverNarrowed": {}, "projectSections": {}, "designReview": "off"}
+            "takeoverNarrowed": {}, "projectSections": {}, "designReview": "off", "workflow": "strict"}
 # project-sections: which flow v2 documents a project may extend, and the limits on one section name.
 SECTION_DOCS = {"requirement": ("requirement", "small", "bug"), "design": ("design",), "regression": ("regression",)}
 SECTION_LIMIT, SECTION_COUNT = 40, 10
@@ -204,6 +205,7 @@ VALIDATORS = {
     "projectSections": valid_sections,
     # design-review: whether a normal flow v2 module's design goes to a second reviewer (old logic and cross-module always do).
     "designReview": lambda value: value in CONCURRENCY,
+    "workflow": lambda value: value in WORKFLOWS,
 }
 MANAGED = ("takeoverNarrowed",)
 # takeover-config: retired keys (S101, "autonomyTier 退役吧"), not mapped to takeover.  A file that still has them is

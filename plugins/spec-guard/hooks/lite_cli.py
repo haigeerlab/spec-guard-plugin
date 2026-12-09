@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Multi-workspace lite CLI for spec-guard (`status` and `delivery-check`).
+
+Allows explicit `--project <dir>` inspection without relying on single-cwd host hooks.
+Uses Python 3.9+ standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from capability_map import MODULE_ID, MapError, parse_map
+import module_stage
+import project_config
+
+CHECKBOX_DONE_RE = re.compile(r"^\s*-\s*\[[xX]\]\s+(.+)$")
+CHECKBOX_OPEN_RE = re.compile(r"^\s*-\s*\[\s\]\s+(.+)$")
+HEADING_RE = re.compile(r"^#{1,3}\s+(.+)$")
+MILESTONE_HEADING_RE = re.compile(r"^#{2,4}\s+.*(M\d+|里程碑|Milestone).*", re.I)
+
+ASSET_BUCKETS = (
+    "依赖与配置",
+    "接口与契约",
+    "状态与核心逻辑",
+    "视图与页面",
+    "测试与文档",
+)
+
+
+def classify_asset_layer(path: str) -> str:
+    """Map a repository-relative path into the 5-layer anti-black-box taxonomy."""
+    lower = path.lower().replace("\\", "/")
+    name = lower.rsplit("/", 1)[-1]
+    parts = lower.split("/")
+
+    if (
+        name in ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+                 "pyproject.toml", "requirements.txt", "go.mod", "cargo.toml", "tsconfig.json")
+        or name.endswith((".yml", ".yaml", ".toml", ".ini", ".env", ".config.js", ".config.ts", ".config.mjs"))
+        or parts[0] in (".github", ".agent", ".epiq")
+        or name == "validate.sh"
+    ):
+        return "依赖与配置"
+
+    if (
+        "test" in name
+        or name.startswith("test_")
+        or parts[0] in ("docs", "spec", "tasks", "evals")
+        or lower.endswith((".md", ".txt"))
+    ):
+        return "测试与文档"
+
+    if (
+        any(seg in parts for seg in ("api", "apis", "protocol", "protocols", "schema", "schemas", "types", "contracts", "events"))
+        or name in ("interface.json", "interfaces.ts", "protocol.ts", "api.ts")
+        or name.endswith((".proto", ".graphql"))
+    ):
+        return "接口与契约"
+
+    if (
+        any(seg in parts for seg in ("pages", "views", "components", "screens", "ui", "styles", "commands", "skills"))
+        or lower.endswith((".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html"))
+    ):
+        return "视图与页面"
+
+    return "状态与核心逻辑"
+
+
+def parse_todo_counts(todo_path: Path) -> dict:
+    """Count completed vs open checklist items in a module's `todo.md`."""
+    if not todo_path.is_file():
+        return {"present": False, "done": 0, "open": 0, "openItems": []}
+    try:
+        content = todo_path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, UnicodeError):
+        return {"present": False, "done": 0, "open": 0, "openItems": []}
+    done, open_items = 0, []
+    for line in content.splitlines():
+        if CHECKBOX_DONE_RE.match(line):
+            done += 1
+        else:
+            matched = CHECKBOX_OPEN_RE.match(line)
+            if matched:
+                open_items.append(matched.group(1).strip())
+    return {"present": True, "done": done, "open": len(open_items), "openItems": open_items}
+
+
+def _extract_milestones(map_path: Path) -> list[str]:
+    if not map_path.is_file():
+        return []
+    try:
+        content = map_path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, UnicodeError):
+        return []
+    milestones = []
+    for line in content.splitlines():
+        clean = line.strip()
+        if MILESTONE_HEADING_RE.match(clean):
+            milestones.append(re.sub(r"^#+\s*", "", clean))
+    return milestones
+
+
+def project_status(root: Path) -> dict:
+    """Collect a hook-independent snapshot of workflow, active module, map & module todos."""
+    resolved = root.resolve()
+    values, problems = project_config.load(resolved)
+    workflow = values.get("workflow", project_config.DEFAULTS["workflow"])
+
+    active_module = module_stage.active_module(resolved)
+
+    map_path = resolved / "spec" / "CAPABILITY-MAP.md"
+    modules = []
+    map_status = "absent"
+    map_error = None
+    if map_path.is_file():
+        try:
+            parsed = parse_map(map_path)
+            map_status = "present"
+            for row in parsed.rows:
+                todo_info = parse_todo_counts(resolved / "tasks" / row.module_id / "todo.md")
+                spec_present = (resolved / "spec" / f"{row.module_id}.md").is_file()
+                modules.append({
+                    "id": row.module_id,
+                    "responsibility": row.responsibility,
+                    "dependsOn": list(row.depends_on),
+                    "spec": spec_present,
+                    "todo": todo_info,
+                })
+        except (OSError, MapError, UnicodeError) as error:
+            map_status = "invalid"
+            map_error = str(error)
+
+    return {
+        "project": str(resolved),
+        "workflow": workflow,
+        "configProblems": problems,
+        "activeModule": active_module,
+        "mapStatus": map_status,
+        "mapError": map_error,
+        "milestones": _extract_milestones(map_path),
+        "modules": modules,
+    }
+
+
+def _git_changed_files(root: Path, base: str | None) -> tuple[list[str], str | None]:
+    """Return sorted changed relative paths against `--base` (or working tree vs HEAD)."""
+    if not root.is_dir():
+        return [], "not-a-git-repo"
+    if base is not None:
+        if not base or base.startswith("-") or any(ch in base for ch in ("\x00", "\n", "\r")):
+            return [], "invalid-base"
+    try:
+        check = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+                               capture_output=True, text=True)
+    except OSError as error:
+        return [], str(error)
+    if check.returncode != 0:
+        return [], "not-a-git-repo"
+    if base:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "diff", "--name-only", base, "--"],
+            capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            return [], (proc.stderr or "git diff failed").strip()
+        files = sorted({line.strip() for line in proc.stdout.splitlines() if line.strip()})
+        return files, None
+    tracked = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-uall"],
+                             capture_output=True, text=True)
+    if tracked.returncode != 0:
+        return [], "git status failed"
+    paths = []
+    for raw in tracked.stdout.splitlines():
+        if len(raw) > 3:
+            entry = raw[3:].strip()
+            if " -> " in entry:
+                entry = entry.split(" -> ", 1)[1].strip()
+            if entry:
+                paths.append(entry)
+    return sorted(set(paths)), None
+
+
+def delivery_check(root: Path, *, module: str | None = None, base: str | None = None) -> dict:
+    """Summarize contract criteria, open todo items, and 5-layer code asset changes."""
+    status = project_status(root)
+    warnings = []
+    target_module = status.get("activeModule")
+    if module is not None:
+        if isinstance(module, str) and MODULE_ID.fullmatch(module):
+            target_module = module
+        else:
+            target_module = None
+            warnings.append(f"无效模块名：{module}")
+    resolved = Path(status["project"])
+
+    criteria = []
+    spec_headings = []
+    if target_module:
+        spec_file = resolved / "spec" / f"{target_module}.md"
+        if spec_file.is_file():
+            try:
+                spec_text = spec_file.read_text(encoding="utf-8", errors="replace")
+            except (OSError, UnicodeError) as error:
+                spec_text = ""
+                warnings.append(f"Spec 读取失败：{error}")
+            for line in spec_text.splitlines():
+                h = HEADING_RE.match(line)
+                if h:
+                    spec_headings.append(h.group(1).strip())
+                m = re.match(r"^\s*(?:[-*]|\d+\.)\s+(S\d+\b.*)$", line)
+                if m:
+                    criteria.append(m.group(1).strip())
+        todo_info = parse_todo_counts(resolved / "tasks" / target_module / "todo.md")
+    else:
+        todo_info = {"present": False, "done": 0, "open": 0, "openItems": []}
+
+    changed, git_note = _git_changed_files(resolved, base)
+    layers = {bucket: [] for bucket in ASSET_BUCKETS}
+    for path in changed:
+        layers[classify_asset_layer(path)].append(path)
+
+    if todo_info["open"] > 0:
+        warnings.append(f"模块 `{target_module}` 仍有 {todo_info['open']} 项未勾选 todo")
+    if layers["依赖与配置"]:
+        warnings.append(f"触及依赖或配置：{', '.join(layers['依赖与配置'][:5])}")
+    if layers["接口与契约"]:
+        warnings.append(f"触及接口或契约：{', '.join(layers['接口与契约'][:5])}")
+    if git_note:
+        warnings.append(f"Git 变更未读取：{git_note}")
+
+    return {
+        "project": status["project"],
+        "workflow": status["workflow"],
+        "module": target_module,
+        "specHeadings": spec_headings,
+        "acceptanceCriteria": criteria,
+        "todo": todo_info,
+        "changedCount": len(changed),
+        "layers": layers,
+        "warnings": warnings,
+    }
+
+
+def _print_status(data: dict) -> None:
+    print(f"project: {data['project']} (workflow={data['workflow']}, map={data['mapStatus']})")
+    if data["activeModule"]:
+        print(f"activeModule: {data['activeModule']}")
+    if data["milestones"]:
+        print("milestones: " + " · ".join(data["milestones"]))
+    for mod in data["modules"]:
+        t = mod["todo"]
+        todo_text = f"{t['done']}/{t['done'] + t['open']} done" if t["present"] else "no todo"
+        print(f"  - {mod['id']} ({todo_text}): {mod['responsibility']}")
+
+
+def _print_delivery(data: dict) -> None:
+    print(f"delivery-check: {data['project']} (workflow={data['workflow']}, module={data['module'] or '-'})")
+    print(f"changed files: {data['changedCount']} · todo open: {data['todo']['open']}")
+    for bucket in ASSET_BUCKETS:
+        items = data["layers"][bucket]
+        if items:
+            print(f"  [{bucket}] {', '.join(items)}")
+    for w in data["warnings"]:
+        print(f"  [!] {w}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Spec Guard multi-workspace lite CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    st = sub.add_parser("status", help="Inspect workflow mode, capability map and module progress")
+    st.add_argument("--project", default=".", help="Target project root")
+    st.add_argument("--json", action="store_true")
+
+    dc = sub.add_parser("delivery-check", help="Summarize 5-layer changed assets and contract/todo gaps")
+    dc.add_argument("--project", default=".", help="Target project root")
+    dc.add_argument("--module", help="Module id (defaults to activeModule)")
+    dc.add_argument("--base", help="Git ref/commit to diff against (defaults to working tree)")
+    dc.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "status":
+        data = project_status(Path(args.project))
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            _print_status(data)
+        return 0 if data["mapStatus"] != "invalid" else 1
+
+    data = delivery_check(Path(args.project), module=args.module, base=args.base)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        _print_delivery(data)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
