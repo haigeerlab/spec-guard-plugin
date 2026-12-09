@@ -99,7 +99,7 @@ acceptance, with the stage hint the agent sees at every step, a table of what yo
 | | `/spec-guard:teardown-convention` | Remove the convention and keep your Specs and plans |
 | | `/spec-guard:phase` | Show the current stage and the suggested next step |
 | | `/spec-guard:verify-artifacts` | Check the capability map, module Specs, review markers, usage drafts and other artifacts |
-| | `/spec-guard:config` | View or set project config (artifact language, review cadence and more; every key is in the command reference) |
+| | `/spec-guard:config` | View or set project config (artifact language, review cadence, `workflow: strict \| lite` and more; every key is in the command reference) |
 | | `/spec-guard:review-mark` | Record whether a Spec or Plan is approved; the agent runs it after you approve |
 | | `/spec-guard:milestone-mark` | Record that a milestone of a usage draft is confirmed; the agent runs it after you pass it |
 | | `/spec-guard:module-suspend` | Suspend or resume a module that is waiting on something outside |

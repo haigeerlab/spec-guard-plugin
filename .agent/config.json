@@ -3,5 +3,6 @@
   "artifactLanguage": "zh-CN",
   "reviewCadence": "separate",
   "moduleConcurrency": "on",
-  "takeover": "autopilot"
+  "takeover": "autopilot",
+  "workflow": "lite"
 }

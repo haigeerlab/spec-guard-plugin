@@ -106,8 +106,9 @@ spec-guard 在 Claude Code 里以斜杠命令提供下列功能。Codex 不加�
 | `takeover` | 预设 `none`／`design`／`merge`／`autopilot`，或自定义三项（可带 `preset`） | `none` |
 | `moduleTakeover` | 模块 id → 同 `takeover` 的值 | 未设置 |
 | `projectSections` | 文档 → 追加章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置 |
+| `workflow` | `strict`／`lite` | `strict` |
 
-`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
+`workflow` 设为 `lite` 时启用无阻塞轻量模式（中间阶段不触发门禁阻断，多工作区与交付检查可用 `hooks/lite_cli.py` 的 `status` / `delivery-check` 子命令）；`strict` 保持完整门禁。`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
 `none` 全由你做（每份技术方案都由你批，不需要审的也一样），`design` 让第二审查者审过即放行技术方案（重要需求也一样），`merge` 再加审查通过后自动合并；
 `autopilot` 在 `merge` 之上再把发布设为 `auto-confirm`：需求确认时会问你「做完自动发版吗？」，答是就记成提前授权；它不是出厂默认，要写明才生效，
 装了 autopilot 的项目才用得上。其余发布取值用自定义打开（`human`／`prepare`／`auto-confirm`／`auto`）；自定义对象可带 `"preset"` 从某个预设起改，

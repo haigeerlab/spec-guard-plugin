@@ -50,10 +50,8 @@
 <!-- END:spec-guard-codex-convention -->
 
 <!-- shared:begin -->
+## autopilot 授权与职责边界（WORKFLOW-LITE）
 
-
-## autopilot 授权与职责边界
-
-本仓库的自动驾驶长期授权与完整职责边界正文见 [docs/boundaries-and-auth.md](docs/boundaries-and-auth.md)（未获得额外授权时仍按上方「先问」红线执行）。
-
+- 低风险 PR（已过本机全量测试与独立红线终检 0 阻断、不改 `.github/` / 权限 / 密钥 / 发版版本号、无需人工 UI 验收）开完 PR 直接执行 `gh pr merge <PR#> --auto --squash --delete-branch`（CI 已绿则直接 `--squash --delete-branch`）。
+- 现行轻量工作流、T4 人工边界及历史授权正文见 [docs/boundaries-and-auth.md](docs/boundaries-and-auth.md)。
 <!-- shared:end -->

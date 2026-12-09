@@ -928,6 +928,16 @@ printf '%s\n' '#!/usr/bin/env bash' 'DOC_REGRESSIONS=(' \
   "  # 'python3 -B plugins/spec-guard/hooks/test_listed.py'" ')' > "$TMP/doccomment/scripts/validate.sh"
 want fail "doc-regressions: 清单里被注释掉的条目不算列入 → 报错" python3 "$DOC" "$TMP/doccomment"
 
+# ── check-shared-sections.py ──
+SH="$ROOT/scripts/check-shared-sections.py"
+mkdir -p "$TMP/shok" "$TMP/shbad"
+printf '%s\n' '# C' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shok/CLAUDE.md"
+printf '%s\n' '# A' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shok/AGENTS.md"
+want pass "shared-sections: 共享段逐字一致 → 放行" python3 -B "$SH" "$TMP/shok"
+printf '%s\n' '# C' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shbad/CLAUDE.md"
+printf '%s\n' '# A' '<!-- shared:begin -->' 'diff' '<!-- shared:end -->' > "$TMP/shbad/AGENTS.md"
+want fail "shared-sections: 共享段不一致 → 报错" python3 -B "$SH" "$TMP/shbad"
+
 mkdoc "$TMP/docnolist"
 printf '%s\n' '#!/usr/bin/env bash' 'echo no list' > "$TMP/docnolist/scripts/validate.sh"
 want fail "doc-regressions: validate.sh 里没有 DOC_REGRESSIONS → 报错" python3 "$DOC" "$TMP/docnolist"
