@@ -111,11 +111,68 @@ def codex_plugin_enabled(plugin):
     return codex_plugin_cache(plugin) is not None
 
 
+def _agy_manifest(plugin_dir):
+    for rel in (".antigravity-plugin/plugin.json", "plugin.json"):
+        candidate = plugin_dir / rel
+        if candidate.is_file():
+            return read_json(candidate)
+    return None
+
+
+def _agy_disabled(plugin_dir, plugin, config):
+    plugins_cfg = config.get("plugins") if isinstance(config, dict) else None
+    if isinstance(plugins_cfg, dict):
+        for key in (plugin_dir.name, plugin):
+            entry = plugins_cfg.get(key)
+            if isinstance(entry, dict) and isinstance(entry.get("enabled"), bool):
+                return not entry["enabled"]
+    return None
+
+
+def agy_plugin_root(plugin):
+    """Plugin root of an enabled `plugin` in Antigravity, or None; RecordError when unreadable."""
+    home = Path(os.environ.get("ANTIGRAVITY_CONFIG_DIR") or Path.home() / ".gemini" / "config")
+    plugins_dir = home / "plugins"
+    if not plugins_dir.is_dir():
+        return None
+    config = read_json(home / "config.json")
+    if config is not None and not isinstance(config, dict):
+        raise RecordError("config.json is not a JSON object")
+    candidates = []
+    direct = plugins_dir / plugin
+    if direct.is_dir():
+        candidates.append(direct)
+    try:
+        for entry in sorted(plugins_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_dir() and entry != direct:
+                candidates.append(entry)
+    except OSError as exc:
+        raise RecordError(f"cannot list {plugins_dir}: {exc}") from exc
+    for candidate in candidates:
+        manifest = _agy_manifest(candidate)
+        if manifest is None:
+            continue
+        if not isinstance(manifest, dict):
+            raise RecordError(f"{candidate} plugin.json is not a JSON object")
+        declared_name = manifest.get("name") or candidate.name
+        if declared_name != plugin:
+            continue
+        disabled_override = _agy_disabled(candidate, plugin, config)
+        if disabled_override is True:
+            continue
+        if disabled_override is None and manifest.get("disabled") is True:
+            continue
+        return candidate
+    return None
+
+
 def delegate_enabled(project, host):
     """Whether delegate is installed and enabled for this host; False when it cannot tell."""
     try:
         if host == "codex":
             return codex_plugin_enabled("delegate")
+        if host == "agy":
+            return agy_plugin_root("delegate") is not None
         # The phase hint runs every prompt, so the main checkout is found from files, not by running git.
         return claude_plugin_root(Path(project), "delegate", main_checkout_local_settings_from_files) is not None
     except Exception:  # noqa: BLE001 -- a hint is optional; any failure means no hint
@@ -128,8 +185,17 @@ _DELEGATE_COMMAND = re.compile(r"/delegate:[a-z][a-z-]*")
 _INTERFACE = re.compile(r"(\d+)\.(\d+)")
 
 
+def _semver_key(name):
+    parts = []
+    for part in name.lstrip("vV").split("."):
+        if not part.isascii() or not part.isdigit():
+            return None
+        parts.append(int(part))
+    return tuple(parts) if parts else None
+
+
 def _delegate_root(project, host):
-    """(enabled, plugin root or None).  Codex: the one version directory in the cache, else None."""
+    """(enabled, plugin root or None).  Codex: highest SemVer directory in the cache; conservative if unparseable."""
     if host == "codex":
         cache = codex_plugin_cache("delegate")
         if cache is None:
@@ -137,7 +203,19 @@ def _delegate_root(project, host):
         versions = [path for path in cache.iterdir() if path.is_dir()]
         if not versions:
             return False, None
-        return True, versions[0] if len(versions) == 1 else None
+        if len(versions) == 1:
+            return True, versions[0]
+        parsed = []
+        for path in versions:
+            key = _semver_key(path.name)
+            if key is not None:
+                parsed.append((key, path))
+        if len(parsed) != len(versions):
+            return False, None
+        return True, max(parsed, key=lambda item: (item[0], item[1].name))[1]
+    if host == "agy":
+        root = agy_plugin_root("delegate")
+        return root is not None, root
     root = claude_plugin_root(Path(project), "delegate", main_checkout_local_settings_from_files)
     return root is not None, root
 

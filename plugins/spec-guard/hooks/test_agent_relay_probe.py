@@ -18,10 +18,11 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.home = self.tmp / "claude"
+        self.agy_home = self.tmp / "agy"
         self.project = self.tmp / "project"
         self.plugin = self.tmp / "agent-relay"
         self.bin = self.tmp / "bin"
-        for path in (self.home / "plugins", self.project, self.plugin, self.bin):
+        for path in (self.home / "plugins", self.agy_home / "plugins", self.project, self.plugin, self.bin):
             path.mkdir(parents=True)
 
     # ── fixtures ──
@@ -50,8 +51,16 @@ class ProbeTests(unittest.TestCase):
         payload.write_text(json.dumps({"installed": plugins, "available": []}), encoding="utf-8")
         self.fake_codex(f"cat '{payload}'")
 
+    def install_agy(self, enabled=True):
+        root = self.agy_home / "plugins" / "agent-relay"
+        self.write_json(root / ".antigravity-plugin" / "plugin.json", {"name": "agent-relay", "version": "0.12.0"})
+        if not enabled:
+            self.write_json(self.agy_home / "config.json", {"plugins": {"agent-relay": {"enabled": False}}})
+        return root
+
     def run_probe(self, host="claude"):
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home),
+                   ANTIGRAVITY_CONFIG_DIR=str(self.agy_home),
                    PATH=f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin")
         env.pop("CLAUDE_PROJECT_DIR", None)
         done = subprocess.run([sys.executable, "-B", str(PROBE), "--host", host, "--project",
@@ -223,6 +232,23 @@ class ProbeTests(unittest.TestCase):
 
     def test_codex_missing_binary_is_unknown(self):
         self.assertEqual(self.run_probe("codex")["state"], "unknown")
+
+    # ── Antigravity (AGY) ──
+    def test_agy_ready_and_not_installed(self):
+        self.assertEqual(self.run_probe("agy")["state"], "not-installed")
+        root = self.install_agy()
+        self.write_json(root / "interface.json", {"interface": "2.14"})
+        report = self.run_probe("agy")
+        self.assertEqual((report["state"], report["interface"]), ("ready", "2.14"))
+
+    def test_agy_disabled_is_not_installed(self):
+        root = self.install_agy(enabled=False)
+        self.write_json(root / "interface.json", {"interface": "2.14"})
+        self.assertEqual(self.run_probe("agy")["state"], "not-installed")
+
+    def test_agy_corrupt_config_is_unknown(self):
+        (self.agy_home / "config.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.run_probe("agy")["state"], "unknown")
 
     # ── read-only ──
     def test_probe_writes_nothing(self):

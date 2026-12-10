@@ -19,10 +19,15 @@ class Fixture(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.claude = self.tmp / "claude"
         self.codex = self.tmp / "codex"
+        self.agy = self.tmp / "agy"
         self.project = self.tmp / "project"
-        for path in (self.claude, self.codex, self.project):
+        for path in (self.claude, self.codex, self.agy, self.project):
             path.mkdir()
-        env = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude), "CODEX_HOME": str(self.codex)})
+        env = mock.patch.dict(os.environ, {
+            "CLAUDE_CONFIG_DIR": str(self.claude),
+            "CODEX_HOME": str(self.codex),
+            "ANTIGRAVITY_CONFIG_DIR": str(self.agy),
+        })
         env.start()
         self.addCleanup(env.stop)
 
@@ -41,6 +46,14 @@ class Fixture(unittest.TestCase):
         (self.codex / "config.toml").write_text(text, encoding="utf-8")
         if cache:
             (self.codex / "plugins" / "cache" / market / "delegate").mkdir(parents=True)
+
+    def install_agy(self, folder="delegate", manifest=None, config=None, legacy_manifest=False):
+        root = self.agy / "plugins" / folder
+        rel = "plugin.json" if legacy_manifest else ".antigravity-plugin/plugin.json"
+        self.write_json(root / rel, manifest if manifest is not None else {"name": "delegate", "version": "0.17.0"})
+        if config is not None:
+            self.write_json(self.agy / "config.json", config)
+        return root
 
 
 class DelegateEnabledTests(Fixture):
@@ -99,6 +112,30 @@ class DelegateEnabledTests(Fixture):
     def test_codex_unreadable_config(self):
         (self.codex / "config.toml").mkdir()
         self.assertFalse(sibling_plugins.delegate_enabled(self.project, "codex"))
+
+    # ── Antigravity (AGY) ──
+    def test_agy_installed_and_enabled(self):
+        self.install_agy()
+        self.assertTrue(sibling_plugins.delegate_enabled(self.project, "agy"))
+
+    def test_agy_claude_record_does_not_count_on_agy(self):
+        self.install_claude()
+        self.assertFalse(sibling_plugins.delegate_enabled(self.project, "agy"))
+
+    def test_agy_disabled_in_config_json(self):
+        self.install_agy(config={"plugins": {"delegate": {"enabled": False}}})
+        self.assertFalse(sibling_plugins.delegate_enabled(self.project, "agy"))
+
+    def test_agy_disabled_in_manifest_unless_user_enabled(self):
+        self.install_agy(manifest={"name": "delegate", "disabled": True})
+        self.assertFalse(sibling_plugins.delegate_enabled(self.project, "agy"))
+        self.install_agy(manifest={"name": "delegate", "disabled": True},
+                         config={"plugins": {"delegate": {"enabled": True}}})
+        self.assertTrue(sibling_plugins.delegate_enabled(self.project, "agy"))
+
+    def test_agy_catalog_id_dir_matched_by_manifest_name(self):
+        self.install_agy(folder="-1870732469773246571", legacy_manifest=True)
+        self.assertTrue(sibling_plugins.delegate_enabled(self.project, "agy"))
 
 
 
@@ -181,13 +218,39 @@ class DelegateReviewEntryTests(Fixture):
         self.codex_enabled({"0.6.0": self.declared("2.0")})
         self.assertIsNone(self.entry("codex"))
 
-    def test_codex_several_versions_keep_the_defaults(self):
+    def test_codex_several_versions_use_highest_semver(self):
+        self.codex_enabled({"0.5.2": self.declared("1.0", review="/delegate:old"),
+                            "0.5.3": self.declared("1.0", review="/delegate:new")})
+        self.assertEqual(self.entry("codex")["review"], "/delegate:new")
+
+    def test_codex_several_versions_highest_incompatible_returns_none(self):
         self.codex_enabled({"0.5.2": None, "0.5.3": self.declared("2.0")})
-        self.assertEqual(self.entry("codex"), self.DEFAULT)
+        self.assertIsNone(self.entry("codex"))
+
+    def test_codex_several_unparseable_versions_conservative_none(self):
+        self.codex_enabled({"alpha": self.declared("1.0"), "0.5.3": self.declared("1.0")})
+        self.assertIsNone(self.entry("codex"))
 
     def test_codex_no_version_directory(self):
         self.codex_enabled({})
         self.assertIsNone(self.entry("codex"))
+
+    # ── Antigravity (AGY) ──
+    def test_agy_compatible_takes_the_commands(self):
+        root = self.install_agy()
+        self.interface(root, self.declared(review="/delegate:review-two", doctor="/delegate:check"))
+        self.assertEqual(self.entry("agy"), {"review": "/delegate:review-two", "doctor": "/delegate:check",
+                                             "source": "interface"})
+
+    def test_agy_other_major_version_gives_no_hint(self):
+        root = self.install_agy()
+        self.interface(root, self.declared("2.0"))
+        self.assertIsNone(self.entry("agy"))
+
+    def test_agy_disabled_gives_no_hint(self):
+        root = self.install_agy(config={"plugins": {"delegate": {"enabled": False}}})
+        self.interface(root, self.declared())
+        self.assertIsNone(self.entry("agy"))
 
 
 if __name__ == "__main__":
