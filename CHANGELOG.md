@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.103.1] - 2026-12-10
+
+### 修复与工具链
+
+- 为 `sibling_plugins.py` 与 `agent_relay_probe.py` 补齐 Antigravity（AGY）宿主支持，并修复 Codex 多版本缓存目录保守判定（`#543`）。
+- 精简本地账本技能、新增 `scripts/check-shared-sections.py` 与 Skill frontmatter 校验，放宽 `test_session_context` 并发防抖（`#541`、`#542`）。
+- 升钉 `autopilot-hub` 至 `6c715d4` 并接入 `ubuntu-24.04` 静态门禁（`ruff` + `bash32` + `frontmatter`）与源码导入净修（`#544`）。
+
 ## [0.103.0] - 2026-12-09
 
 ### 新增
