@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from capability_map import parse_map
-from proposal_contract import Change, compute, compute_revision
+from proposal_contract import Change, compute_revision
 from proposal_publication import (
     FETCH_FAILED, HEAD_UNAVAILABLE, PROBE_CODES, Publication, PublicationPool, Snapshot,
     TIP_MOVED, read_published, skipped_as_json)

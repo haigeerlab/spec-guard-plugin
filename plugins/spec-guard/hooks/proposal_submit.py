@@ -17,7 +17,7 @@ from pathlib import Path
 from capability_map import _visible_lines
 from proposal_contract import (
     HEADING, V1_MARKER, V2_MARKER, ContractError, _build_order, compute, compute_revision,
-    parse_proposal, validate_proposal)
+    validate_proposal)
 from proposal_publication import _run, _show, fixed_snapshot, read_published_pool
 
 MAP_PATH = "spec/CAPABILITY-MAP.md"

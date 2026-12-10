@@ -1,5 +1,5 @@
 # Checks every pushed release tag (plugin standard v1.5, B5), builds the verified spec-guard release package,
-# and creates the GitHub Release at hub baseline 638fe07. Changing this file is T4.
+# and creates the GitHub Release at hub baseline 6c715d4. Changing this file is T4.
 name: release-tag
 
 on:
@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haigeerlab/autopilot-hub
-          ref: 638fe07eecd5a7683b2bf6480595fdf214ea7b6d
+          ref: 6c715d495c52a7e760f8f4217eee64e1945a8eb4
           path: .hub
           persist-credentials: false
       - name: Tag check (B5), package build, and release notes extraction

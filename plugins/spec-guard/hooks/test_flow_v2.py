@@ -683,10 +683,6 @@ class RequirementConfirmRuleTest(unittest.TestCase):
 
 
 
-def git(root, *args):
-    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True)
-
-
 OLD_IS_RISKY = {"schema": "autopilot.risk-paths/v1", "T4": ["src/a/old.py"], "T3": []}
 
 
