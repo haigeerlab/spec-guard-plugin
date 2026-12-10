@@ -81,6 +81,14 @@ def codex_root():
     return None
 
 
+def agy_root():
+    """Plugin root of an enabled agent-relay in Antigravity, or None."""
+    try:
+        return sibling_plugins.agy_plugin_root(PLUGIN)
+    except sibling_plugins.RecordError as exc:
+        raise ProbeFailure(str(exc)) from exc
+
+
 def parse_version(text):
     try:
         major, minor = (int(part) for part in text.split("."))
@@ -107,7 +115,12 @@ def runtime_status(root, command):
 
 def probe(host, project):
     try:
-        root = claude_root(project) if host == "claude" else codex_root()
+        if host == "claude":
+            root = claude_root(project)
+        elif host == "codex":
+            root = codex_root()
+        else:
+            root = agy_root()
         if root is None:
             return result("not-installed", message=NOT_INSTALLED)
         declared = read_json(root / "interface.json")
@@ -132,7 +145,7 @@ def probe(host, project):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host", required=True, choices=("claude", "codex"))
+    parser.add_argument("--host", required=True, choices=("claude", "codex", "agy"))
     parser.add_argument("--project", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     args = parser.parse_args(argv)
     print(json.dumps(probe(args.host, Path(args.project)), ensure_ascii=False))
