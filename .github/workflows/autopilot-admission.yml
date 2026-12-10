@@ -18,6 +18,6 @@ jobs:
       pull-requests: write
       issues: write
     # Template only: replace both <HUB_SHA> placeholders with the same 40-char commit SHA.
-    uses: haigeerlab/autopilot-hub/.github/workflows/admission.yml@638fe07eecd5a7683b2bf6480595fdf214ea7b6d
+    uses: haigeerlab/autopilot-hub/.github/workflows/admission.yml@6c715d495c52a7e760f8f4217eee64e1945a8eb4
     with:
-      hub_ref: 638fe07eecd5a7683b2bf6480595fdf214ea7b6d
+      hub_ref: 6c715d495c52a7e760f8f4217eee64e1945a8eb4
