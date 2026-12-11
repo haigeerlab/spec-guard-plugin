@@ -1,5 +1,5 @@
 {
-  "interface": "1.28",
+  "interface": "1.29",
   "mapView": {
     "command": [
       "python3",
@@ -754,5 +754,31 @@
       "authors": "the common git directory, spec-guard/authors/<module>.json: [{sessionId, host, at}]; the session id comes only from CLAUDE_CODE_SESSION_ID (host claude-code) or CODEX_THREAD_ID (host codex)"
     },
     "notes": "interface 1.24 (spec/verification-criteria.md). The commands run as written; append usageArgs in place of --module <module-id> for a multi-module requirement's integration regression, and confirmArgs to record. check is read-only; author writes without --confirm because it records the session's own fact, not an approval."
+  },
+  "skillBridge": {
+    "command": [
+      "python3",
+      "-B",
+      "hooks/skill_router.py",
+      "doctor",
+      "--project",
+      "<project-root>",
+      "--host",
+      "<claude|codex|agy|auto>",
+      "--json"
+    ],
+    "readOnly": true,
+    "schemaVersion": 1,
+    "hosts": [
+      "claude",
+      "codex",
+      "agy"
+    ],
+    "contract": "spec/skill-bridge-core.md",
+    "exitCodes": {
+      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, skills}",
+      "2": "usage error or invalid option"
+    },
+    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md). Read-only cross-host agent-skills and MCP readiness diagnostics without subprocesses or disk writes."
   }
 }

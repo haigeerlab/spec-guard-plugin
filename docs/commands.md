@@ -286,6 +286,12 @@ python3 -B hooks/verification.py record --project <路径> --module <id> --repor
 的 token 与主会话轮次。只有给了 `--prices` 才折算金额。退出码 2：todo 没有提交历史，时间窗切不出来
 （不是用量为 0）。
 
+### `/spec-guard:skill-bridge`
+
+参数：`[--host <claude|codex|agy|auto>] [--json]`
+
+只读诊断本机 `agent-skills` 实盘安装清单、三宿主 MCP 配置状态（`configured` / `disabled` / `unknown`）、同域搭档插件与融合路由就绪度。
+
 ## 命令对照
 
 Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法里点出 skill 名（多数是 `spec-guard-ops`），agent 会照那个 skill 里对应的一节去做。
@@ -310,4 +316,5 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 本地事项 | `/spec-guard:local-ticket-ledger`、`/spec-guard:ticket` | 「查看本地事项账本状态」／「看看本地事项」／「记一个 bug：……」 |
 | 本地事项核验、归档、恢复与交接 | `/spec-guard:local-ticket-portability` | 「核验本地事项账本」／「把本地事项归档到 <目录>」 |
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
-| 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 <id> 的成本报告」 |
+| 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |
+| 跨宿主融合路由体检 | `/spec-guard:skill-bridge` | 「用 skill-bridge 检查本机 agent-skills 与 MCP 就绪情况」 |

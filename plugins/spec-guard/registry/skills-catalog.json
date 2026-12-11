@@ -1,0 +1,512 @@
+{
+  "schemaVersion": 1,
+  "upstream": "addyosmani/agent-skills",
+  "globalExcludePatterns": [
+    "^\\s*(?:你好|您好|谢谢|收到|继续|同意|批准|好的|行|可以|确认|ok|okay|yes|lgtm|thanks|thank you|continue|approved?|go ahead)\\s*[。.!！?？]?\\s*$",
+    "^\\s*(?:(?:请|能|可以|能否|麻烦)(?:帮我|给我)?|(?:请|我)?(?:想|要)?(?:了解|知道)?)?(?:(?:用?一(?:两)?句话|简单|简要|大概|快速|通俗|大致|稍微|顺便|先)(?:地)?){0,3}(?:什么是|什么叫|解释一下|解释下|介绍一下|介绍下|说明一下|说明下|讲讲|科普一下)(?!.*(?:怎么(?:做|修|改|排查)|然后|顺便|帮我(?:排查|检查|审计|修|写|改|做|配置|优化|重构)|帮忙(?:排查|检查|审计|修|写|改|做)|针对(?:这个|这套|这段|当前)))",
+    "^\\s*(?:(?:please|can you|could you|would you|kindly|just|briefly|quickly|simply)\\b\\s*){0,4}(?:why\\s+use|what(?:'s|\\s+is|\\s+are)|what\\s+does\\s+.{1,60}?\\s+mean|how\\s+(?:does|do)\\s+.{1,60}?\\s+work|explain\\s+(?:what\\s+is\\s+|how\\s+)?|tell\\s+me\\s+about|give\\s+(?:me|us)\\s+(?:a\\s+)?(?:brief|quick|short|simple)\\s+(?:explanation|overview|summary|intro)(?:\\s+of)?)\\b(?!.*(?:and\\s+(?:fix|check|audit|debug|review|optimize)|for\\s+this\\s+|on\\s+our\\s+))",
+    "(?:改成|改为|替换成|rename\\s+).{0,18}(?:文案|文字|标题|名称|变量名|局部变量|typo|错别字)"
+  ],
+  "skills": [
+    {
+      "id": "using-agent-skills",
+      "stage": "meta",
+      "scope": "skip",
+      "pipelinePositions": [],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "spec-driven-development",
+      "stage": "define",
+      "scope": "pipeline",
+      "pipelinePositions": ["confirm"],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "constraint-driven-development",
+      "stage": "define",
+      "scope": "pipeline",
+      "pipelinePositions": ["overall"],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "planning-and-task-breakdown",
+      "stage": "plan",
+      "scope": "pipeline",
+      "pipelinePositions": ["design"],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "incremental-implementation",
+      "stage": "build",
+      "scope": "pipeline",
+      "pipelinePositions": ["build"],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "shipping-and-launch",
+      "stage": "ship",
+      "scope": "pipeline",
+      "pipelinePositions": ["final"],
+      "spot": { "enabled": false },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "browser-testing-with-devtools",
+      "stage": "verify",
+      "scope": "both",
+      "pipelinePositions": ["final"],
+      "spot": {
+        "enabled": true,
+        "priority": 98,
+        "actionPatterns": [
+          "排查|调试|诊断|检查|看下|看看|抓包|复现|验证|打开页面|查看|debug|inspect|trace|verify|check"
+        ],
+        "domainPatterns": [
+          "控制台|console|network|网络请求|白屏|黑屏|(?<![A-Za-z0-9_])dom(?![A-Za-z0-9_])|样式错乱|页面报错|接口返回|渲染异常|布局错位|devtools"
+        ],
+        "strongPatterns": [
+          "(?:用|通过|打开|借助|in|with|via|using|open|check|debug|inspect)\\s*chrome[-\\s]?devtools|chrome[-\\s]?devtools.{0,12}(?:排查|调试|检查|抓包|报错|debug|inspect)",
+          "(?:控制台|console).{0,12}(?:报错|error|warn)|(?:白屏|页面报错).{0,16}(?:console|network|接口|控制台)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": ["chrome-devtools"], "optionalMcp": [] },
+      "companions": ["chrome-devtools-plugin"],
+      "degradeKey": "browser-fallback"
+    },
+    {
+      "id": "debugging-and-error-recovery",
+      "stage": "verify",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 95,
+        "actionPatterns": [
+          "排查|定位|修复|修掉|诊断|查明|解决|复现|debug|diagnose|troubleshoot|(?<![A-Za-z0-9_])fix(?![A-Za-z0-9_])|investigate"
+        ],
+        "domainPatterns": [
+          "报错|异常|失败|崩溃|挂了|根因|堆栈|回溯|回归|crash|exception|error|failing|failed|flaky|(?<![A-Za-z0-9_])bug(?![A-Za-z0-9_])"
+        ],
+        "strongPatterns": [
+          "(?:debug|fix|find|investigate|trace|check|定位|排查|分析|查明).{0,20}(?:stack\\s*trace|traceback|root\\s*cause)|(?:stack\\s*trace|traceback|root\\s*cause).{0,16}(?:error|crash|fail|定位|排查|分析)|定位根因|根因分析|单测.{0,8}(?:报错|挂了|失败)"
+        ],
+        "excludePatterns": [
+          "(?:控制台|console|白屏|network|devtools|页面报错)"
+        ]
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "test-driven-development",
+      "stage": "verify",
+      "scope": "both",
+      "pipelinePositions": ["build"],
+      "spot": {
+        "enabled": true,
+        "priority": 88,
+        "actionPatterns": [
+          "编写|补充|补齐|先写|设计|新增|写个|写一套|覆盖|write|(?<![A-Za-z0-9_])add(?![A-Za-z0-9_])|build|enforce"
+        ],
+        "domainPatterns": [
+          "单测|单元测试|集成测试|测试套件|红绿重构|测试用例|断言|unit\\s*test|integration\\s*test|test\\s*suite|(?<![A-Za-z0-9_])tdd(?![A-Za-z0-9_])"
+        ],
+        "strongPatterns": [
+          "(?:用|按|走|使用|采用|遵循|写|做|with|using|follow|via|enforce|write).{0,12}(?<![A-Za-z0-9_])tdd(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])tdd(?![A-Za-z0-9_]).{0,12}(?:方式|流程|开发|实现|写|测试|red|workflow)|红绿重构|red[-\\s]green[-\\s]refactor"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "security-and-hardening",
+      "stage": "review",
+      "scope": "both",
+      "pipelinePositions": ["design"],
+      "spot": {
+        "enabled": true,
+        "priority": 92,
+        "actionPatterns": [
+          "审计|检查|加固|排查|评估|扫描|校验|防护|audit|harden|review|check|secure|prevent"
+        ],
+        "domainPatterns": [
+          "安全|漏洞|鉴权|认证|授权|权限|密钥|令牌|注入|(?<![A-Za-z0-9_])(?:csrf|xss|ssrf|owasp|auth)(?![A-Za-z0-9_])|cookie|session|token|secret|vulnerability"
+        ],
+        "strongPatterns": [
+          "(?:检查|审计|排查|修复|防护|prevent|audit|check|fix|harden|scan).{0,16}(?<![A-Za-z0-9_])(?:owasp|sql\\s*注入|xss|csrf)(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?:owasp|sql\\s*注入|xss|csrf)(?![A-Za-z0-9_]).{0,16}(?:漏洞|审计|检查|防护|风险|fix|audit|check)|安全审计|漏洞扫描"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "performance-optimization",
+      "stage": "review",
+      "scope": "both",
+      "pipelinePositions": ["final"],
+      "spot": {
+        "enabled": true,
+        "priority": 90,
+        "actionPatterns": [
+          "优化|剖析|提速|定位|降低|改善|压测|profile|optimize|benchmark|speed\\s*up|reduce"
+        ],
+        "domainPatterns": [
+          "性能|慢查询|首屏|卡顿|内存泄漏|耗时|吞吐|延迟|n\\+1|bundle|(?<![A-Za-z0-9_])(?:lcp|inp|cls|cwv)(?![A-Za-z0-9_])|latency|throughput|bottleneck"
+        ],
+        "strongPatterns": [
+          "(?:优化|排查|分析|降低|改善|debug|profile|optimize|improve|fix).{0,20}(?:core\\s*web\\s*vitals|(?<![A-Za-z0-9_])(?:lcp|inp|cls)(?![A-Za-z0-9_])|n\\+1\\s*query)|(?:core\\s*web\\s*vitals|(?<![A-Za-z0-9_])(?:lcp|inp|cls)(?![A-Za-z0-9_])).{0,12}(?:太慢|优化|问题|regression|slow)|性能瓶颈|首屏.{0,8}慢"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": ["chrome-devtools"] },
+      "companions": ["chrome-devtools-plugin"]
+    },
+    {
+      "id": "accessibility-engineering",
+      "stage": "review",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 90,
+        "actionPatterns": [
+          "审计|检查|修复|改进|验证|评估|audit|check|(?<![A-Za-z0-9_])fix(?![A-Za-z0-9_])|remediate|test"
+        ],
+        "domainPatterns": [
+          "无障碍|可访问性|读屏|屏幕阅读器|键盘导航|焦点|对比度|accessibility|(?<![A-Za-z0-9_])(?:aria|wcag|a11y)(?![A-Za-z0-9_])|axe-core|pa11y|screen\\s*reader"
+        ],
+        "strongPatterns": [
+          "(?:审计|检查|修复|测试|验证|audit|check|fix|test|run).{0,16}(?<![A-Za-z0-9_])(?:wcag|a11y|axe-core|pa11y|无障碍)(?![A-Za-z0-9_])|(?:做|进行|执行|开展|来一次).{0,6}无障碍审计|(?<![A-Za-z0-9_])(?:wcag|a11y|无障碍)(?![A-Za-z0-9_]).{0,8}(?:审计|检查|合规|修复)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": ["chrome-devtools"] },
+      "companions": []
+    },
+    {
+      "id": "code-simplification",
+      "stage": "review",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 84,
+        "actionPatterns": [
+          "简化|重构|清理|梳理|降低|扁平化|抽平|拆分|simplify|flatten|clean\\s*up|refactor"
+        ],
+        "domainPatterns": [
+          "嵌套|圈复杂度|复杂度|可读性|冗余逻辑|重复分支|nesting|complexity|readability"
+        ],
+        "strongPatterns": [
+          "(?:减少|降低|降|拆解|拆分|重构|简化|reduce|flatten|simplify).{0,12}(?:嵌套|圈复杂度|复杂度)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "code-review-and-quality",
+      "stage": "review",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 82,
+        "actionPatterns": [
+          "审查|评审|复查|把关|过一遍|看看|review|audit|inspect"
+        ],
+        "domainPatterns": [
+          "改动|代码质量|(?<![A-Za-z0-9_])(?:diff|pr)(?![A-Za-z0-9_])|pull\\s*request|合并前|合入前|code\\s*quality"
+        ],
+        "strongPatterns": [
+          "(?:做|进行|来一次|帮我|do|run).{0,10}(?:code\\s*review|合入前审查|五维审查)|code\\s*review.{0,12}(?:改动|diff|pr|把关)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": ["delegate"]
+    },
+    {
+      "id": "frontend-ui-engineering",
+      "stage": "build",
+      "scope": "both",
+      "pipelinePositions": ["build"],
+      "spot": {
+        "enabled": true,
+        "priority": 80,
+        "actionPatterns": [
+          "开发|实现|制作|改造|搭建|编写|重构|调整|build|implement|create|design|style"
+        ],
+        "domainPatterns": [
+          "界面|页面|前端|组件|弹窗|抽屉|表单|响应式|样式|布局|交互|(?<![A-Za-z0-9_])ui(?![A-Za-z0-9_])|component|modal|drawer|responsive"
+        ],
+        "strongPatterns": [],
+        "excludePatterns": [
+          "(?:无障碍|(?<![A-Za-z0-9_])(?:wcag|a11y)(?![A-Za-z0-9_])|axe-core|pa11y|控制台|devtools|白屏)"
+        ]
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": ["modern-web-guidance-plugin"]
+    },
+    {
+      "id": "api-and-interface-design",
+      "stage": "build",
+      "scope": "both",
+      "pipelinePositions": ["overall"],
+      "spot": {
+        "enabled": true,
+        "priority": 83,
+        "actionPatterns": [
+          "设计|定义|规划|规范|评审|调整|design|define|specify|review"
+        ],
+        "domainPatterns": [
+          "接口|契约|graphql|rest\\s*api|openapi|endpoint|模块边界|入参|出参|schema|interface|public\\s*api"
+        ],
+        "strongPatterns": [
+          "(?:设计|定义|规划|规范|评审|design|define|review).{0,16}(?:接口契约|模块边界|api\\s*design|interface\\s*contract)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "source-driven-development",
+      "stage": "build",
+      "scope": "both",
+      "pipelinePositions": ["overall"],
+      "spot": {
+        "enabled": true,
+        "priority": 81,
+        "actionPatterns": [
+          "核对|查证|验证|确认|对照|check|verify|ground|consult"
+        ],
+        "domainPatterns": [
+          "官方文档|官方\\s*api|最新版本|升级用法|api\\s*签名|breaking\\s*change|official\\s*docs|library\\s*docs|sdk\\s*用法"
+        ],
+        "strongPatterns": [
+          "查官方文档|对照官方文档|(?:核对|查证|对照|check|verify|consult).{0,12}official\\s*docs"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": ["context7"] },
+      "companions": ["context7"]
+    },
+    {
+      "id": "git-workflow-and-versioning",
+      "stage": "ship",
+      "scope": "both",
+      "pipelinePositions": ["final"],
+      "spot": {
+        "enabled": true,
+        "priority": 89,
+        "actionPatterns": [
+          "拆分|拆成|整理|提交|合并|解决|发布|打标签|编写|split|rebase|squash|(?<![A-Za-z0-9_])tag(?![A-Za-z0-9_])|release|organize|clean\\s*up"
+        ],
+        "domainPatterns": [
+          "commit|提交历史|脏工作区|冲突|语义版本|版本号|changelog|分支|(?<![A-Za-z0-9_])pr\\s*拆分|atomic\\s*commit|semver"
+        ],
+        "strongPatterns": [
+          "拆成.{0,8}commit|split.{0,16}atomic\\s*commit|atomic\\s*commit.{0,12}(?:拆|整理|split)|(?:升级|发布|选择|bump|choose|release).{0,12}(?:semver|语义化版本)|(?:写|生成|编写|write|generate|update).{0,12}changelog"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "interview-me",
+      "stage": "define",
+      "scope": "both",
+      "pipelinePositions": ["confirm"],
+      "spot": {
+        "enabled": true,
+        "priority": 78,
+        "actionPatterns": [
+          "拷问|追问|访谈|梳理清楚|对齐|问清楚|clarify|interview|surface|expose"
+        ],
+        "domainPatterns": [
+          "模糊需求|需求不清|真实意图|隐含假设|需求边界|阶段轴|先列假设|assumptions"
+        ],
+        "strongPatterns": [
+          "(?:用|走|启动|先).{0,8}(?:需求拷问|一问一答对齐|interview\\s*me|阶段轴)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": [],
+      "stageAxisNote": "高阶需求/重构场景请先走阶段轴：先列 ASSUMPTIONS 确认核心假设，再结合领域轴推进。"
+    },
+    {
+      "id": "idea-refine",
+      "stage": "define",
+      "scope": "both",
+      "pipelinePositions": ["confirm"],
+      "spot": {
+        "enabled": true,
+        "priority": 76,
+        "actionPatterns": [
+          "收敛|发散|压测|对比|推演|打磨|refine|brainstorm|stress[-\\s]test|ideate"
+        ],
+        "domainPatterns": [
+          "架构方案|重构方案|技术方案|产品想法|备选方案|多方案|idea|architecture\\s*options"
+        ],
+        "strongPatterns": [
+          "refine\\s*(?:this\\s*)?idea|发散.{0,16}收敛|收敛.{0,16}压测|压测.{0,16}方案"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": [],
+      "stageAxisNote": "方案讨论前请先明确前提与 ASSUMPTIONS（避免把未经确认的假设写死进方案）。"
+    },
+    {
+      "id": "doubt-driven-development",
+      "stage": "build",
+      "scope": "both",
+      "pipelinePositions": ["design"],
+      "spot": {
+        "enabled": true,
+        "priority": 86,
+        "actionPatterns": [
+          "挑战|质疑|反驳|复核|交叉检验|交叉验证|挑刺|stress[-\\s]test|challenge|cross[-\\s]examine"
+        ],
+        "domainPatterns": [
+          "关键假设|高风险决策|幂等|并发安全|线程安全|陌生代码|不可逆|adversarial|fresh[-\\s]context"
+        ],
+        "strongPatterns": [
+          "(?:进行|做|用|走).{0,8}对抗式(?:审查|复核)|doubt[-\\s]driven|交叉验证.{0,8}假设"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "context-engineering",
+      "stage": "build",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 75,
+        "actionPatterns": [
+          "优化|治理|配置|精简|整理|重构|optimize|configure|curate"
+        ],
+        "domainPatterns": [
+          "上下文|context\\s*window|规则文件|claude\\.md|agents\\.md|gemini\\.md|提示词退化|prompt\\s*bloat"
+        ],
+        "strongPatterns": [
+          "(?:优化|治理|精简|配置|review|optimize).{0,12}(?:context\\s*engineering|上下文(?:工程|退化|治理))"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "ci-cd-and-automation",
+      "stage": "ship",
+      "scope": "both",
+      "pipelinePositions": ["final"],
+      "spot": {
+        "enabled": true,
+        "priority": 85,
+        "actionPatterns": [
+          "搭建|配置|修改|修复|添加|优化|setup|configure|(?<![A-Za-z0-9_])fix(?![A-Za-z0-9_])|automate"
+        ],
+        "domainPatterns": [
+          "(?<![A-Za-z0-9_])ci/cd(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])ci\\s*流水线|github\\s*actions|workflow|质量门禁|自动发布|deployment\\s*pipeline|quality\\s*gate"
+        ],
+        "strongPatterns": [
+          "(?:搭建|配置|修复|优化|setup|configure|fix|automate).{0,16}(?:(?<![A-Za-z0-9_])ci/cd(?![A-Za-z0-9_])|github\\s*actions|质量门禁)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "deprecation-and-migration",
+      "stage": "ship",
+      "scope": "both",
+      "pipelinePositions": ["design"],
+      "spot": {
+        "enabled": true,
+        "priority": 87,
+        "actionPatterns": [
+          "下线|退役|废弃|迁移|平滑切换|兼容切换|deprecate|sunset|migrate"
+        ],
+        "domainPatterns": [
+          "旧接口|旧系统|数据库\\s*schema|字段改名|删列|无停机|expand/contract|zero[-\\s]downtime|legacy\\s*api"
+        ],
+        "strongPatterns": [
+          "(?:设计|制定|编写|执行|plan|design).{0,12}(?:无停机迁移|expand/contract|数据迁移方案)|旧\\s*api\\s*下线"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "documentation-and-adrs",
+      "stage": "ship",
+      "scope": "both",
+      "pipelinePositions": ["overall"],
+      "spot": {
+        "enabled": true,
+        "priority": 77,
+        "actionPatterns": [
+          "编写|补充|记录|核对|同步|更新|write|document|record|sync"
+        ],
+        "domainPatterns": [
+          "(?<![A-Za-z0-9_])adr(?![A-Za-z0-9_])|架构决策记录|文档漂移|公共文档|api\\s*文档|architecture\\s*decision|doc\\s*drift"
+        ],
+        "strongPatterns": [
+          "(?:写|编写|补充|记录|更新|write|document|check|audit).{0,12}(?:(?<![A-Za-z0-9_])adr(?![A-Za-z0-9_])|架构决策记录|文档漂移)"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    },
+    {
+      "id": "observability-and-instrumentation",
+      "stage": "ship",
+      "scope": "spot",
+      "pipelinePositions": [],
+      "spot": {
+        "enabled": true,
+        "priority": 85,
+        "actionPatterns": [
+          "添加|埋点|接入|设计|完善|补充|(?<![A-Za-z0-9_])add(?![A-Za-z0-9_])|instrument|configure|wire"
+        ],
+        "domainPatterns": [
+          "结构化日志|指标监控|链路追踪|告警|可观测性|red\\s*metrics|tracing|metrics|alerting|observability"
+        ],
+        "strongPatterns": [
+          "(?:接入|添加|埋点|配置|instrument|add|wire).{0,16}(?:可观测性|red\\s*metrics|结构化日志.{0,8}(?:指标|追踪|告警))"
+        ],
+        "excludePatterns": []
+      },
+      "requires": { "requiredMcp": [], "optionalMcp": [] },
+      "companions": []
+    }
+  ]
+}

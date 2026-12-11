@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "hosts": {
+    "agy": {
+      "nativeCapabilities": [
+        "subagent:self",
+        "subagent:research",
+        "subagent:browser",
+        "subagent:image-generator",
+        "cmd:/plan",
+        "cmd:/grill-me",
+        "cmd:/goal",
+        "cmd:/boost",
+        "cmd:/teamwork",
+        "cmd:/browser",
+        "cmd:/compact"
+      ],
+      "supportsPluginPersonas": true,
+      "invokeTemplate": "已匹配单点专业 Skill `{id}`（先 `read_file` 加载 `{skillPath}` 再按其 SOP 执行）",
+      "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（按其 SOP 执行）",
+      "degradeMessages": {
+        "browser-fallback": "未检测到 `chrome-devtools` MCP 配置，请改用原生 `browser` 子代理做页面交互与截图检查（如需控制台/网络/DOM 底层诊断再配置该 MCP）。"
+      },
+      "overrides": {
+        "using-agent-skills": { "role": "skip" },
+        "interview-me": {
+          "role": "complement",
+          "note": "仅当用户未主动调用 /grill-me 且需求仍模糊时拉起，先列 ASSUMPTIONS 确认假设"
+        },
+        "idea-refine": {
+          "role": "fill",
+          "note": "先明确目标与 ASSUMPTIONS，再做多方案收敛"
+        },
+        "planning-and-task-breakdown": {
+          "role": "complement",
+          "note": "补足 /plan 的垂直切片与可验证标准"
+        },
+        "source-driven-development": {
+          "role": "complement",
+          "optionalMcpNote": {
+            "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则结合 `search_web` 或本地依赖核对"
+          }
+        },
+        "doubt-driven-development": {
+          "role": "complement",
+          "note": "主会话限定：可配合原生 `invoke_subagent` 发起独立对抗式复核"
+        },
+        "context-engineering": {
+          "role": "complement",
+          "note": "结合 AGY `/compact` 与工作区 Rules 治理上下文"
+        },
+        "browser-testing-with-devtools": {
+          "role": "complement",
+          "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用它执行控制台/网络/DOM 深度排查（若当前会话未连通再回退原生 `browser` 子代理）"
+        },
+        "code-review-and-quality": {
+          "role": "fill",
+          "persona": "code-reviewer",
+          "companionNote": {
+            "delegate": "若属高风险或跨模块终审，优先走 `delegate:review`；常规 Diff 自审可搭档 `code-reviewer`"
+          }
+        },
+        "security-and-hardening": { "role": "fill", "persona": "security-auditor" },
+        "performance-optimization": { "role": "fill", "persona": "web-performance-auditor" },
+        "accessibility-engineering": { "role": "fill", "persona": "accessibility-auditor" },
+        "test-driven-development": { "role": "fill", "persona": "test-engineer" },
+        "frontend-ui-engineering": {
+          "role": "fill",
+          "companionNote": {
+            "modern-web-guidance-plugin": "同时装有 `modern-web-guidance`，先查现代 Web API 指南再按组件 SOP 实现"
+          }
+        }
+      }
+    },
+    "codex": {
+      "nativeCapabilities": [
+        "cmd:/plan",
+        "cmd:/review",
+        "cmd:/diff",
+        "cmd:/init",
+        "cmd:/compact",
+        "subagent:explorer",
+        "subagent:worker",
+        "subagent:default"
+      ],
+      "supportsPluginPersonas": false,
+      "invokeTemplate": "已匹配单点专业 Skill `{id}`（读取 `{skillPath}` 或使用 `@{id}` 执行）",
+      "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（使用 `@{id}` 执行）",
+      "degradeMessages": {
+        "browser-fallback": "未检测到 `chrome-devtools` MCP 配置；若已启用 Codex 内置浏览器（browser/chrome）可先用其完成页面排查。"
+      },
+      "overrides": {
+        "using-agent-skills": { "role": "skip" },
+        "planning-and-task-breakdown": {
+          "role": "complement",
+          "note": "补足 /plan 的垂直切片与可验证标准"
+        },
+        "doubt-driven-development": {
+          "role": "complement",
+          "note": "主会话限定：可搭档独立 `explorer` 线程做对抗式复核"
+        },
+        "context-engineering": {
+          "role": "complement",
+          "note": "结合 `/init` 与 `/compact` 治理仓库 `AGENTS.md` 上下文"
+        },
+        "browser-testing-with-devtools": {
+          "role": "fill",
+          "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用其排查控制台/网络/DOM（若当前会话未授权或未启动再回退内置浏览器）"
+        },
+        "code-review-and-quality": {
+          "role": "complement",
+          "note": "搭档原生 `/review` 或 `explorer`（不依赖插件 Persona）",
+          "companionNote": {
+            "delegate": "高风险或跨模块终审优先走 `delegate:review`"
+          }
+        },
+        "test-driven-development": {
+          "role": "fill",
+          "note": "可搭档原生 `worker` 线程推进红绿重构"
+        },
+        "source-driven-development": {
+          "role": "fill",
+          "optionalMcpNote": {
+            "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则对照本地依赖声明核实"
+          }
+        }
+      }
+    },
+    "claude": {
+      "nativeCapabilities": [
+        "cmd:/plan",
+        "cmd:/review",
+        "cmd:/security-review",
+        "cmd:/init",
+        "cmd:/compact",
+        "subagent:Explore",
+        "subagent:Plan",
+        "subagent:general-purpose"
+      ],
+      "supportsPluginPersonas": true,
+      "invokeTemplate": "已匹配单点专业 Skill `{id}`（读取 `{skillPath}` 并按其步骤执行）",
+      "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（优先加载并按其步骤执行）",
+      "degradeMessages": {
+        "browser-fallback": "未检测到 `chrome-devtools` MCP 配置，暂无法直接操作浏览器 DevTools；可先静态排查或配置 chrome-devtools MCP 后复现。"
+      },
+      "overrides": {
+        "using-agent-skills": { "role": "skip" },
+        "planning-and-task-breakdown": {
+          "role": "complement",
+          "note": "补足 /plan 与 `Plan` 子代理的垂直切片与可验证标准"
+        },
+        "doubt-driven-development": {
+          "role": "complement",
+          "note": "主会话限定：搭档独立只读子代理做对抗式复核，避免嵌套子代理"
+        },
+        "context-engineering": {
+          "role": "complement",
+          "note": "结合 `/init` 与 `/compact` 治理 `CLAUDE.md` 与会话上下文"
+        },
+        "browser-testing-with-devtools": {
+          "role": "fill",
+          "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用其排查控制台/网络/DOM（若当前会话未连通请核对 MCP 授权或配置）"
+        },
+        "code-review-and-quality": {
+          "role": "complement",
+          "persona": "code-reviewer",
+          "note": "搭档原生 `/review` 与 `code-reviewer`",
+          "companionNote": {
+            "delegate": "高风险或跨模块终审优先走 `/delegate:review`"
+          }
+        },
+        "security-and-hardening": {
+          "role": "complement",
+          "persona": "security-auditor",
+          "note": "与原生 `/security-review` 及 `security-auditor` 互补"
+        },
+        "performance-optimization": { "role": "fill", "persona": "web-performance-auditor" },
+        "accessibility-engineering": { "role": "fill", "persona": "accessibility-auditor" },
+        "test-driven-development": { "role": "fill", "persona": "test-engineer" },
+        "source-driven-development": {
+          "role": "fill",
+          "optionalMcpNote": {
+            "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则对照本地依赖声明核实"
+          }
+        }
+      }
+    }
+  }
+}

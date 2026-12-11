@@ -60,6 +60,7 @@ EXEMPT = {
     "teardown-convention.md": "直接调用会被代入的 ${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh",
     "ticket.md": "只转交 ticket skill，不调用 hooks/ 脚本",
     "local-ticket-portability.md": "只转交 local-ticket-portability skill，不调用 hooks/ 脚本",
+    "skill-bridge.md": "只读诊断命令不启动 codex 或 git 等外部命令，从本地可信插件记录定位根目录",
 }
 commands = sorted((plugin / "commands").glob("*.md"))
 names = {path.name for path in commands}

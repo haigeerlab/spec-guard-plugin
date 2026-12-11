@@ -3108,7 +3108,190 @@ printf '{"activeModule":"alpha"}\n' > "$stages/.agent/state.json"
 no_line "zh-CN MODULE_DONE" "$stages" MODULE_DONE
 }
 
-PARTS=32
+part_33() {
+# skill-bridge-hooks (M2): 形态 A Spot 快路径、workflow 纯配置激活/关闭、双轨同轮去重、4 轮冷却与冷启动零写入
+SB_CLAUDE="$WORK/sb-claude"; SB_CODEX="$WORK/sb-codex"; SB_AGY="$WORK/sb-agy"; SB_SHARED="$WORK/sb-shared"
+mkdir -p "$SB_CLAUDE/plugins" "$SB_CODEX" "$SB_AGY" "$SB_SHARED"
+AG_ROOT="$WORK/sb-agent-skills"
+for sid in debugging-and-error-recovery test-driven-development browser-testing-with-devtools incremental-implementation frontend-ui-engineering; do
+  mkdir -p "$AG_ROOT/skills/$sid"
+  printf '%s\n' '---' "name: ${sid}" '---' > "$AG_ROOT/skills/$sid/SKILL.md"
+done
+printf '%s\n' '{"name":"agent-skills","version":"0.6.19"}' > "$AG_ROOT/plugin.json"
+printf '{"version":2,"plugins":{"agent-skills@addy":[{"scope":"user","installPath":"%s"}]}}\n' "$AG_ROOT" > "$SB_CLAUDE/plugins/installed_plugins.json"
+printf '%s\n' '{"enabledPlugins":{"agent-skills@addy":true}}' > "$SB_CLAUDE/settings.json"
+
+sb_run() {  # $1=项目目录 $2=stdin_json $3=claude_home(默认$SB_CLAUDE) $4...=hook参数
+  local root="$1" input="$2" chome="${3:-$SB_CLAUDE}"; shift 3 || shift $#
+  env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST \
+    SPEC_GUARD_SKILL_BRIDGE="${SG_BRIDGE:-}" SPEC_GUARD_HOST=claude CLAUDE_CONFIG_DIR="$chome" CODEX_HOME="$SB_CODEX" \
+    ANTIGRAVITY_CONFIG_DIR="$SB_AGY" AGENTS_SKILLS_DIR="$SB_SHARED" \
+    CLAUDE_PROJECT_DIR="$root" /bin/bash "$HOOKDIR/phase-guard.sh" "$@" <<<"$input"
+}
+
+# 1. Inactive project (Form A only): high-confidence Spot triggers; missing agent-skills / disabled / SessionStart stay silent
+INACT="$WORK/sb-inactive"
+mkdir -p "$INACT"
+SPOT_PROMPT='{"session_id":"s1","prompt":"单测报错了，帮忙定位根因并修掉"}'
+out="$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")"
+grep -F 'debugging-and-error-recovery' >/dev/null <<<"$out" &&
+  grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out" ||
+  fail "未启用项目高置信 Spot 应注入技能与指纹: $out"
+[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$WORK/no-claude-home")" ] || fail "未装 agent-skills 时未启用项目应静默"
+[ -z "$(SG_BRIDGE=off sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "SPEC_GUARD_SKILL_BRIDGE=off 应静默"
+[ -z "$(SG_BRIDGE=pipeline-only sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "pipeline-only 应静默"
+[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" SessionStart)" ] || fail "非形态 B 项目 SessionStart 应静默"
+mkdir -p "$INACT/.agent"
+printf '%s\n' '{"version":1,"skillBridge":"off"}' > "$INACT/.agent/config.json"
+[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail ".agent/config.json skillBridge=off 应静默"
+
+# Zero extra python3 launches when disabled, SessionStart, short prompt, or agent-skills missing
+PY_SHIM="$WORK/py-shim"; PY_CNT="$WORK/py-count"; mkdir -p "$PY_SHIM"
+REAL_PY="$(command -v python3)"
+cat > "$PY_SHIM/python3" <<SHIM
+#!/bin/sh
+echo x >> "$PY_CNT"
+exec "$REAL_PY" "\$@"
+SHIM
+chmod +x "$PY_SHIM/python3"
+check_py_cnt() {
+  local label="$1" expect="$2" got=0
+  [ -f "$PY_CNT" ] && got="$(wc -l < "$PY_CNT" | tr -d ' ')"
+  [ "$got" -eq "$expect" ] || fail "$label 期望 python3 启动 $expect 次，实际 $got 次"
+  rm -f "$PY_CNT"
+}
+PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
+check_py_cnt "config skillBridge=off" 0
+out_env_auto="$(SG_BRIDGE=" Auto " sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")"
+grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_env_auto" ||
+  fail "SPEC_GUARD_SKILL_BRIDGE= Auto 应覆盖项目配置 skillBridge=off: $out_env_auto"
+rm -rf "$INACT/.agent"
+out_uni_prompt="$(sb_run "$INACT" '{"\u0070rompt":"单测报错了，帮忙定位根因并修掉"}' "$SB_CLAUDE")"
+grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_uni_prompt" ||
+  fail "Unicode 转义 \\u0070rompt 应触发 Spot: $out_uni_prompt"
+mkdir -p "$WORK/empty-skills-dir/unrelated"
+PATH="$PY_SHIM:$PATH" AGENTS_SKILLS_DIR="$WORK/empty-skills-dir" sb_run "$INACT" "$SPOT_PROMPT" "$WORK/no-claude-home" >/dev/null
+check_py_cnt "未装 agent-skills（含无关空目录）" 0
+PATH="$PY_SHIM:$PATH" SG_BRIDGE=off sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
+check_py_cnt "SPEC_GUARD_SKILL_BRIDGE=off" 0
+PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" SessionStart >/dev/null
+check_py_cnt "非形态 B SessionStart" 0
+PATH="$PY_SHIM:$PATH" sb_run "$INACT" '{"prompt":"hi"}' "$SB_CLAUDE" >/dev/null
+check_py_cnt "短输入" 0
+PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
+check_py_cnt "高置信 Spot 命中" 1
+echo "  ✅ 形态 A 未启用项目 Spot 触发与多维禁用/缺失 0 Python 启动"; PASS=$((PASS + 1))
+
+# Multiline valid workflow JSON ("workflow"\n : "strict") and Unicode-escaped JSON also activate Form B; FIFO config never hangs
+WF_ML="$WORK/wf-ml"; mkdir -p "$WF_ML/.agent"
+printf '{\n  "version": 1,\n  "workflow"\n  : "strict",\n  "artifactLanguage": "zh-CN"\n}\n' > "$WF_ML/.agent/config.json"
+out_ml="$(sb_run "$WF_ML" '{"prompt":"p"}' "$SB_CLAUDE")"
+ctx_ml="$(raw_of <<<"$out_ml")"
+grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_ml" || fail "跨行 workflow=strict 应激活 IDLE 阶段注入: $ctx_ml"
+
+WF_UNI="$WORK/wf-uni"; mkdir -p "$WF_UNI/.agent"
+printf '{"version":1,"\\u0077orkflow":"strict","artifactLanguage":"zh-CN"}\n' > "$WF_UNI/.agent/config.json"
+out_uni="$(sb_run "$WF_UNI" '{"prompt":"p"}' "$SB_CLAUDE")"
+ctx_uni="$(raw_of <<<"$out_uni")"
+grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_uni" || fail "Unicode 转义 workflow=strict 应激活 IDLE 阶段注入: $ctx_uni"
+
+WF_FIFO="$WORK/wf-fifo"; mkdir -p "$WF_FIFO/.agent"
+mkfifo "$WF_FIFO/.agent/config.json"
+[ -z "$(sb_run "$WF_FIFO" '{"prompt":"hi"}' "$WORK/no-claude-home")" ] || fail "FIFO 非普通文件 config.json 应跳过且不阻塞"
+
+# 2. Pure-config workflow=strict|lite activates Form B without .md/state.json; workflow=off overrides legacy block & state.json (incl. linked target)
+WF_STRICT="$WORK/wf-strict"; mkdir -p "$WF_STRICT/.agent"
+printf '%s\n' '{"version":1,"workflow":"strict","artifactLanguage":"zh-CN"}' > "$WF_STRICT/.agent/config.json"
+out_wf="$(sb_run "$WF_STRICT" '{"prompt":"p"}' "$SB_CLAUDE")"
+ctx_wf="$(raw_of <<<"$out_wf")"
+grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_wf" || fail "workflow=strict 应激活 IDLE 阶段注入: $ctx_wf"
+
+WF_LITE="$WORK/wf-lite"; mkdir -p "$WF_LITE/.agent"
+printf '%s\n' '{"version":1,"workflow":"lite","artifactLanguage":"zh-CN"}' > "$WF_LITE/.agent/config.json"
+out_lite="$(sb_run "$WF_LITE" '{"prompt":"p"}' "$SB_CLAUDE")"
+ctx_lite="$(raw_of <<<"$out_lite")"
+grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_lite" || fail "workflow=lite 应激活 IDLE 阶段注入: $ctx_lite"
+
+WF_OFF="$WORK/wf-off"; mkdir -p "$WF_OFF/.agent"
+printf '%s\n' '<!-- BEGIN:agent-skills-convention -->' '<!-- END:agent-skills-convention -->' > "$WF_OFF/CLAUDE.md"
+printf '%s\n' '{"activeModule":"alpha"}' > "$WF_OFF/.agent/state.json"
+map "$WF_OFF"
+printf '%s\n' '{"version":1,"workflow":"off"}' > "$WF_OFF/.agent/config.json"
+[ -z "$(sb_run "$WF_OFF" '{"prompt":"p"}' "$SB_CLAUDE")" ] || fail "workflow=off 应停用旧块/state.json 的形态 B 注入"
+PATH="$PY_SHIM:$PATH" sb_run "$WF_OFF" '{"prompt":"hi"}' "$SB_CLAUDE" >/dev/null
+check_py_cnt "workflow=off 短输入" 0
+PATH="$PY_SHIM:$PATH" sb_run "$WF_OFF" "$SPOT_PROMPT" "$WORK/no-claude-home" >/dev/null
+check_py_cnt "workflow=off 未装 agent-skills" 0
+out_off_spot="$(sb_run "$WF_OFF" "$SPOT_PROMPT" "$SB_CLAUDE")"
+grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_off_spot" ||
+  fail "workflow=off 停用形态 B 后仍应保留形态 A Spot 注入: $out_off_spot"
+
+SES_OFF="$WORK/ses-link-off"; mkdir -p "$SES_OFF/.agent"
+printf '{"version":1,"project":"%s"}\n' "$WF_OFF" > "$SES_OFF/.agent/spec-guard-link.json"
+out_lo="$(sb_run "$SES_OFF" '{"prompt":"p"}' "$SB_CLAUDE")"
+ctx_lo="$(raw_of <<<"$out_lo")"
+grep -F '没有启用 spec-guard' >/dev/null <<<"$ctx_lo" || fail "指向目标 workflow=off 时应给出未启用诊断: $ctx_lo"
+echo "  ✅ workflow=strict|lite 纯配置激活与 workflow=off 覆盖旧激活信号（含指向目标与形态 A 保留）"; PASS=$((PASS + 1))
+
+# 3. Active Form B project: same-turn Pipeline + Spot deduplication & 4-turn transcript cooldown + compaction reset
+DUAL="$WORK/dual-proj"
+mkdir -p "$DUAL/.agent" "$DUAL/spec" "$DUAL/tasks/alpha"
+printf '%s\n' '{"version":1,"workflow":"strict","artifactLanguage":"zh-CN"}' > "$DUAL/.agent/config.json"
+printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on |' '|---|---|---|' '| alpha | x | — |' '' 'Build order: alpha' > "$DUAL/spec/CAPABILITY-MAP.md"
+printf '%s\n' '# a' '<!-- spec-guard: review approved -->' '<!-- spec-guard: flow v2 tier=small -->' '## 外部审查意见' '<!-- spec-guard: requirement-review reviewer=none sha256=000000000000 reason=ok -->' > "$DUAL/spec/alpha.md"
+printf '%s\n' '# p' > "$DUAL/tasks/alpha/plan.md"
+printf '%s\n' '- [ ] t' > "$DUAL/tasks/alpha/todo.md"
+
+TR="$WORK/dual-tr.jsonl"; : > "$TR"
+DUAL_IN="{\"session_id\":\"s2\",\"transcript_path\":\"$TR\",\"prompt\":\"按 tdd 写单测，顺便排查单测报错定位根因\"}"
+out_dual="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
+python3 -B -c '
+import json, sys
+ctx = json.loads(sys.stdin.read())["hookSpecificOutput"]["additionalContext"]
+assert "- Skill：" in ctx and "test-driven-development" in ctx, ctx
+assert "<!-- sg-spot: debugging-and-error-recovery -->" in ctx, ctx
+assert ctx.count("test-driven-development") == 1, ctx
+' <<<"$out_dual" || fail "双轨同轮应保留 Pipeline tdd 仅追加去重后的 debugging-and-error-recovery: $out_dual"
+
+# Write injected sg-spot into transcript -> suppressed in next turn; compaction resets it
+python3 -B -c '
+import json, sys
+ctx = json.loads(sys.stdin.read())["hookSpecificOutput"]["additionalContext"]
+rec = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [ctx]}}
+open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(rec) + "\n")
+' "$TR" <<<"$out_dual"
+out_cd="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
+case "$out_cd" in
+  *'<!-- sg-spot:'*) fail "冷却窗内不应重复注入 sg-spot: $out_cd" ;;
+esac
+printf '%s\n' '{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":100,"postTokens":10}}' >> "$TR"
+out_after_cmp="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
+ctx_after_cmp="$(raw_of <<<"$out_after_cmp")"
+grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$ctx_after_cmp" ||
+  fail "压缩边界后 Spot 冷却应复位: $ctx_after_cmp"
+echo "  ✅ 形态 B 双轨同轮去重、4 轮冷却去重与压缩复位"; PASS=$((PASS + 1))
+
+# 4. Cold-start plugin copy produces zero __pycache__ on both Form A & Form B runs
+PLUG_COPY="$WORK/pg-cold-copy"
+mkdir -p "$PLUG_COPY/hooks" "$PLUG_COPY/registry"
+cp "$HOOKDIR/"*.py "$HOOKDIR/"*.sh "$PLUG_COPY/hooks/"
+cp -R "$HOOKDIR/../registry/"* "$PLUG_COPY/registry/"
+find "$PLUG_COPY" -name "__pycache__" -exec rm -rf {} +
+env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE \
+  SPEC_GUARD_HOST=claude CLAUDE_CONFIG_DIR="$SB_CLAUDE" CODEX_HOME="$SB_CODEX" \
+  ANTIGRAVITY_CONFIG_DIR="$SB_AGY" AGENTS_SKILLS_DIR="$SB_SHARED" \
+  CLAUDE_PROJECT_DIR="$INACT" /bin/bash "$PLUG_COPY/hooks/phase-guard.sh" <<<"$SPOT_PROMPT" >/dev/null
+env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE \
+  SPEC_GUARD_HOST=claude CLAUDE_CONFIG_DIR="$SB_CLAUDE" CODEX_HOME="$SB_CODEX" \
+  ANTIGRAVITY_CONFIG_DIR="$SB_AGY" AGENTS_SKILLS_DIR="$SB_SHARED" \
+  CLAUDE_PROJECT_DIR="$DUAL" /bin/bash "$PLUG_COPY/hooks/phase-guard.sh" <<<"$DUAL_IN" >/dev/null
+if find "$PLUG_COPY" -name "__pycache__" | grep -F "__pycache__" >/dev/null; then
+  fail "phase-guard.sh 冷启动不得产生 __pycache__"
+fi
+echo "  ✅ phase-guard.sh 双轨冷启动零 __pycache__"; PASS=$((PASS + 1))
+}
+
+PARTS=33
 PIDS=()
 for n in $(seq 1 "$PARTS"); do
   (

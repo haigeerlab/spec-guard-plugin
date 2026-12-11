@@ -2,9 +2,12 @@
 todo keeps a Skill log that /map --json parses for the hub's report, and the final gate reminds an empty log.
 No network; every project is a temporary directory."""
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -12,6 +15,28 @@ sys.path.insert(0, str(HERE))
 import module_stage  # noqa: E402
 import test_flow_v2 as tfv  # noqa: E402
 from module_stage import DOC_SECTIONS  # noqa: E402
+
+ALL_SKILLS = (
+    "spec-driven-development",
+    "interview-me",
+    "idea-refine",
+    "constraint-driven-development",
+    "api-and-interface-design",
+    "source-driven-development",
+    "documentation-and-adrs",
+    "planning-and-task-breakdown",
+    "security-and-hardening",
+    "doubt-driven-development",
+    "deprecation-and-migration",
+    "incremental-implementation",
+    "test-driven-development",
+    "frontend-ui-engineering",
+    "shipping-and-launch",
+    "browser-testing-with-devtools",
+    "performance-optimization",
+    "git-workflow-and-versioning",
+    "ci-cd-and-automation",
+)
 
 OVERALL = "<!-- spec-guard: overall-design spec/overall/x.md -->"
 FINAL = "- [ ] 最终验收（gate）：推送、开 PR、验收并同时问合并\n"
@@ -28,6 +53,49 @@ class Stages(unittest.TestCase):
     def setUp(self):
         self.project = tfv.Project().__enter__()
         self.addCleanup(self.project.__exit__, None, None, None)
+        self._home_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._home_tmp.cleanup)
+        self.home_root = Path(self._home_tmp.name)
+        self.claude_dir = self.home_root / "claude"
+        self.codex_dir = self.home_root / "codex"
+        self.agy_dir = self.home_root / "agy"
+        self.shared_dir = self.home_root / "shared"
+        for d in (self.claude_dir, self.codex_dir, self.agy_dir, self.shared_dir):
+            d.mkdir(parents=True)
+        self.install_host_plugins(mcp_configured=True)
+        env = mock.patch.dict(os.environ, {
+            "SPEC_GUARD_HOST": "claude",
+            "CLAUDE_CONFIG_DIR": str(self.claude_dir),
+            "CODEX_HOME": str(self.codex_dir),
+            "ANTIGRAVITY_CONFIG_DIR": str(self.agy_dir),
+            "AGENTS_SKILLS_DIR": str(self.shared_dir),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+    def install_host_plugins(self, install_skills=True, install_delegate=True, mcp_configured=True):
+        installed = {"version": 2, "plugins": {}}
+        enabled = {}
+        if install_skills:
+            ag_root = self.home_root / "agent-skills"
+            for sid in ALL_SKILLS:
+                sfile = ag_root / "skills" / sid / "SKILL.md"
+                sfile.parent.mkdir(parents=True, exist_ok=True)
+                sfile.write_text(f"---\nname: {sid}\n---\n", encoding="utf-8")
+            (ag_root / "plugin.json").write_text(json.dumps({"name": "agent-skills", "version": "0.6.19"}), encoding="utf-8")
+            installed["plugins"]["agent-skills@addy"] = [{"scope": "user", "installPath": str(ag_root)}]
+            enabled["agent-skills@addy"] = True
+        if install_delegate:
+            dg_root = self.home_root / "delegate"
+            dg_root.mkdir(parents=True, exist_ok=True)
+            (dg_root / "plugin.json").write_text(json.dumps({"name": "delegate", "version": "0.18.0"}), encoding="utf-8")
+            installed["plugins"]["delegate@m"] = [{"scope": "user", "installPath": str(dg_root)}]
+            enabled["delegate@m"] = True
+        (self.claude_dir / "plugins").mkdir(parents=True, exist_ok=True)
+        (self.claude_dir / "plugins" / "installed_plugins.json").write_text(json.dumps(installed), encoding="utf-8")
+        (self.claude_dir / "settings.json").write_text(json.dumps({"enabledPlugins": enabled}), encoding="utf-8")
+        mcp_payload = {"mcpServers": {"chrome-devtools": {"command": "npx"}}} if mcp_configured else {}
+        (self.claude_dir / ".claude.json").write_text(json.dumps(mcp_payload), encoding="utf-8")
 
     def at(self, position):
         p = self.project
@@ -88,11 +156,11 @@ class SkillLine(Stages):
 
     def test_lines(self):
         for setup, names, record in (
-                ("review-first", ("`delegate:review`", "宿主全新子会话"), "写 todo 时补进"),
+                ("review-first", ("`delegate:review`",), "写 todo 时补进"),
                 ("confirm", ("interview-me", "idea-refine", "spec-driven-development"), "写 todo 时补进"),
-                ("overall", ("source-driven-development", "artifact-diagramming"), "写 todo 时补进"),
-                ("design-write", ("security-and-hardening", "deprecation-and-migration（涉及数据迁移时）"), "写 todo 时补进"),
-                ("build", ("incremental-implementation", "test-driven-development", "先在已装插件里找"), "记进 todo"),
+                ("overall", ("source-driven-development", "api-and-interface-design"), "写 todo 时补进"),
+                ("design-write", ("security-and-hardening", "deprecation-and-migration"), "写 todo 时补进"),
+                ("build", ("incremental-implementation", "test-driven-development", "先按需调对应 skill"), "记进 todo"),
                 ("final", ("browser-testing-with-devtools", "git-workflow-and-versioning"), "记进 todo")):
             with self.subTest(setup=setup):
                 self.setUp()
@@ -100,11 +168,29 @@ class SkillLine(Stages):
                 text = self.hint()
                 lines = [line for line in text.splitlines() if line.startswith("- Skill：")]
                 self.assertEqual(len(lines), 1, text)
+                self.assertNotIn("artifact-diagramming", lines[0])
                 for name in names:
                     self.assertIn(name, lines[0])
                 self.assertIn(record, lines[0])
                 if setup == "final":
                     self.assertNotIn("incremental-implementation", lines[0])
+
+    def test_missing_agent_skills_and_missing_mcp_degrade_gracefully(self):
+        self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
+        self.at("review-first")
+        rf_text = self.hint()
+        self.assertIn("开宿主全新子会话审", rf_text)
+
+        self.at("build")
+        build_text = self.hint()
+        self.assertIn("未检测到已安装的 `agent-skills`", build_text)
+        self.assertIn("没有现成的 skill，按常规做法来", build_text)
+
+        self.install_host_plugins(install_skills=True, install_delegate=True, mcp_configured=False)
+        self.at("final")
+        final_text = self.hint()
+        self.assertIn("chrome-devtools", final_text)
+        self.assertIn("browser-testing-with-devtools", final_text)
 
     def test_english(self):
         self.at("build")
@@ -138,6 +224,20 @@ class RoleView(Stages):
         self.assertNotEqual(first, second)
         self.assertEqual(first[-2], "review-first")
         self.assertEqual(second[-2], "confirm")
+
+    def test_role_done_with_requirement_wait_tracks_skill_line(self):
+        self.at("review-first")
+        self.project.write("tasks/a/design.md", design())
+        self.project.write("tasks/a/regression.md", "# r\n")
+        self.project.write("tasks/a/plan.md", "# p\n")
+        self.project.write("tasks/a/todo.md", "- [x] Task 1：t\n")
+        cmd = module_stage.commands("claude", True)
+        by_id = {"a": module_stage.module_state(self.project.root, "a")}
+        self.assertEqual(by_id["a"]["stage"], "DONE")
+        facts_with = module_stage._role_facts(self.project.root, "module", "a", by_id, cmd, True, host="claude")
+        self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
+        facts_without = module_stage._role_facts(self.project.root, "module", "a", by_id, cmd, True, host="claude")
+        self.assertNotEqual(facts_with, facts_without)
 
 
 LOG = """- [ ] Task 1：t
@@ -242,6 +342,13 @@ class Reminder(Stages):
         self.assertEqual(module_stage.module_state(self.project.root, "a")["stage"], "DONE")
         self.assertEqual([level for level, _m in module_stage.skill_log_problems(self.project.root, "a")], ["warn"])
 
+    def test_skill_line_change_refreshes_state_code(self):
+        self.at("build")
+        code_installed = self.code()
+        self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
+        code_missing = self.code()
+        self.assertNotEqual(code_installed, code_missing)
+
 
 class DoneByVerification(unittest.TestCase):
     """R6: DONE by a passing pre-merge verification (merge auto), the final gate still unticked, counts as done."""
@@ -264,7 +371,8 @@ class Release(unittest.TestCase):
 
     def test_interface(self):
         data = json.loads((HERE.parent / "interface.json").read_text(encoding="utf-8"))
-        self.assertEqual(data["interface"], "1.28")
+        self.assertEqual(data["interface"], "1.29")
+        self.assertIn("skillBridge", data)
         field = data["mapView"]["flow"]["fields"]["skillLog"]
         for phrase in ("since 1.28", "first full- or half-width colon", "none true", "delegate:review", "null for an old-flow"):
             with self.subTest(phrase=phrase):

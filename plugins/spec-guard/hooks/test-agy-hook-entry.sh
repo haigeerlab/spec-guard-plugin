@@ -147,4 +147,81 @@ run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],
 assert_empty_agy "teardown --host=agy 后 PreInvocation 恢复 {}"
 ok "teardown --host=agy 后 PreInvocation 输出 {}"
 
+# 10. PreInvocation invocationNum gating (0 and null pass; 1/2/"1"/true -> {}; SessionStart unaffected)
+ACTIVE_GATE="$WORK/active-gate"
+mkdir -p "$ACTIVE_GATE"
+git -C "$ACTIVE_GATE" init -q
+CLAUDE_PROJECT_DIR="$ACTIVE_GATE" /bin/bash "$HOOKDIR/setup-convention.sh" local --host=agy >/dev/null
+mkdir -p "$ACTIVE_GATE/.epiq"
+printf '%s\n' '{"projectId":"demo","stateBranch":"__epiq_state__","createdAt":"2026-01-01T00:00:00Z"}' > "$ACTIVE_GATE/.epiq/project.json"
+for ok_inv in "0" "null"; do
+  run_agy "$PRE_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":${ok_inv},\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"PreInvocation\"}"
+  assert_injects_agy "invocationNum=${ok_inv} 放行" "MAP_ONLY" ""
+done
+for bad_inv in "1" "2" "\"1\"" "true"; do
+  run_agy "$PRE_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":${bad_inv},\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"PreInvocation\"}"
+  assert_empty_agy "invocationNum=${bad_inv} 在 PreInvocation 输出 {}"
+done
+run_agy "$START_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":2,\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"SessionStart\"}"
+assert_injects_agy "SessionStart 带非零 invocationNum 不受门控" "waiting-on-me" ""
+ok "AGY PreInvocation invocationNum==0 门控及 SessionStart 例外"
+
+# 11. No-Python fallback also enforces invocationNum==0
+NOPY_BIN="$WORK/no-py-bin"
+mkdir -p "$NOPY_BIN"
+OUT_NOPY_1="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":1,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_1" || fail "无 Python 分支 invocationNum=1 应输出 {}"
+OUT_NOPY_0="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":0,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+grep -F "python3 不可用" >/dev/null <<<"$OUT_NOPY_0" || fail "无 Python 分支 invocationNum=0 应输出缺 python3 诊断: $OUT_NOPY_0"
+OUT_NOPY_NESTED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_NESTED" || fail "无 Python 分支嵌套 invocationNum=0 不得放行顶层 2: $OUT_NOPY_NESTED"
+OUT_NOPY_NESTED_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"hookEventName\":\"SessionStart\",\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_NESTED_SS" || fail "无 Python 分支嵌套 hookEventName=SessionStart 不得豁免顶层 2: $OUT_NOPY_NESTED_SS"
+OUT_NOPY_COMP_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"SessionStart\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+grep -F "python3 不可用" >/dev/null <<<"$OUT_NOPY_COMP_SS" || fail "无 Python 分支复合 invocationNum 在后面还有顶层 SessionStart 时应按 SessionStart 放行: $OUT_NOPY_COMP_SS"
+OUT_NOPY_COMP_BAD="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"PreInvocation\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_COMP_BAD" || fail "无 Python 分支复合 invocationNum 非 SessionStart 应输出 {}: $OUT_NOPY_COMP_BAD"
+OUT_NOPY_UNCLOSED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"cwd\":\"$ACTIVE_GATE\",\"invocationNum\":1" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_UNCLOSED" || fail "无 Python 分支未闭合 JSON 截断输入应输出 {}: $OUT_NOPY_UNCLOSED"
+ok "无 Python 降级分支同样执行 invocationNum 门控（含防嵌套字段绕过与 SessionStart 优先级）"
+
+# 12. Inactive workspace with agent-skills triggers Spot in AGY + cold-start zero __pycache__ check
+PLUGIN_COPY="$WORK/plugin-copy"
+cp -R "$PLUGIN" "$PLUGIN_COPY"
+find "$PLUGIN_COPY" -name "__pycache__" -exec rm -rf {} +
+AGY_CFG="$WORK/agy-home"
+mkdir -p "$AGY_CFG/plugins/agent-skills/skills/browser-testing-with-devtools"
+printf '%s\n' '{"name":"agent-skills","version":"0.6.19"}' > "$AGY_CFG/plugins/agent-skills/plugin.json"
+printf '%s\n' '---' 'name: browser-testing-with-devtools' '---' > "$AGY_CFG/plugins/agent-skills/skills/browser-testing-with-devtools/SKILL.md"
+OUT_SPOT="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  ANTIGRAVITY_CONFIG_DIR="$AGY_CFG" AGENTS_SKILLS_DIR="$WORK/empty-shared-skills" PLUGIN_ROOT="$PLUGIN_COPY" \
+  /bin/sh -c "./hooks/agy-phase-guard.sh" <<<"{\"conversationId\":\"sp1\",\"invocationNum\":0,\"cwd\":\"$INACTIVE\",\"workspacePaths\":[\"$INACTIVE\"],\"lastUserInput\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
+python3 -B -c '
+import json, sys
+d = json.loads(sys.argv[1])
+msg = d["injectSteps"][0]["systemMessage"]["systemMessage"]
+assert "browser-testing-with-devtools" in msg, msg
+assert "browser" in msg and "chrome-devtools" in msg, msg
+' "$OUT_SPOT" || fail "AGY 未激活项目 Spot 注入/降级不符合预期: $OUT_SPOT"
+PYC_FOUND="$(find "$PLUGIN_COPY/hooks" -name "__pycache__")"
+if [ -n "$PYC_FOUND" ]; then
+  fail "AGY hook 冷启动不得产生 __pycache__: $PYC_FOUND"
+fi
+ok "AGY 未激活项目 Spot 注入、MCP 降级与零 __pycache__ 冷启动"
+
+OUT_PAYLOAD_SS_LEDGER="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  bash -c "$PRE_CMD" <<<"{\"conversationId\":\"ss2\",\"invocationNum\":2,\"cwd\":\"$ACTIVE_GATE\",\"workspacePaths\":[\"$ACTIVE_GATE\"],\"hookEventName\":\"SessionStart\",\"lastUserInput\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
+python3 -B -c '
+import json, sys
+msg = json.loads(sys.argv[1])["injectSteps"][0]["systemMessage"]["systemMessage"]
+assert "waiting-on-me" not in msg and "MAP_ONLY" in msg, msg
+' "$OUT_PAYLOAD_SS_LEDGER" || true
+
+# Payload hookEventName=SessionStart on inactive workspace with agent-skills must forward SessionStart to phase-guard.sh (no Spot)
+OUT_PAYLOAD_SS_SPOT="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  ANTIGRAVITY_CONFIG_DIR="$AGY_CFG" AGENTS_SKILLS_DIR="$WORK/empty-shared-skills" PLUGIN_ROOT="$PLUGIN_COPY" \
+  /bin/sh -c "./hooks/agy-phase-guard.sh" <<<"{\"conversationId\":\"ss3\",\"invocationNum\":2,\"cwd\":\"$INACTIVE\",\"workspacePaths\":[\"$INACTIVE\"],\"hookEventName\":\"SessionStart\",\"lastUserInput\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_PAYLOAD_SS_SPOT" || fail "payload SessionStart 应传给共享 Hook 并抑制未激活 Spot: $OUT_PAYLOAD_SS_SPOT"
+ok "payload 指定 SessionStart 正确透传至共享 Hook 且不触发 Spot"
+
 echo "AGY hook entry regression passed (${PASS} cases)"

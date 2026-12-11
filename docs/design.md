@@ -70,11 +70,9 @@ plugins/spec-guard/
    未关闭事项），不输出阶段摘要（启用了约定的项目，随后的 `UserPromptSubmit` 会给）；只有账本、没有启用约定的项目同样出这一句；
    没有账本或指向失效时静默。钩子只判断这个文件在不在，不读账本内容、不调 Epiq，提醒的 JSON 手写，不靠 python3 生成。
    压缩后的核对提醒在有账本时也补上账本里的这类事项，没有账本时不变；只有账本的项目压缩后只出账本版本的核对提醒，不带阶段内容。
-2. `phase-guard.sh` 判断激活信号：`CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的
-   `.agent/state.json`。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`，以及项目根（或输入 cwd
-   所在 git 仓库根）有没有本地事项账本 `.epiq/project.json`：都没有就静默退出 0（这一步只用 bash 内建，不启动 python3）；只有账本时
+2. `phase-guard.sh` 判断形态 B 激活信号：`.agent/config.json` 中显式声明 `workflow: "strict" | "lite"`，或 `CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的 `.agent/state.json`（`.agent/config.json` 中 `workflow: "off"` 优先级更高，可强制停用形态 B）。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`，以及项目根（或输入 cwd 所在 git 仓库根）有没有本地事项账本 `.epiq/project.json`：都没有时，仅在 `UserPromptSubmit` 且 `skillBridge` 为 `auto`（默认）并命中 `agent-skills` 高置信单点（Spot）意图时通过 `skill_router.py spot` 注入 1–2 行按需引导；`SessionStart`、未安装 `agent-skills`、短输入或非 Spot 命中仍静默退出 0（先用 bash 内建快速判定，不启动多余进程）。只有账本时
    只出账本提醒，不出阶段内容：别的会话转来消息的那一轮（提示词以 `<cross-session-message ` 开头，在 bash 里判）出一行记账提醒，
-   其余轮次直接退出 0；指向文件有且有效、目标自己带激活信号时，改以目标为项目根继续，并在注入里多一行
+   其余 `UserPromptSubmit` 轮次按同样条件按需走 Spot 快路径或退出 0；指向文件有且有效、目标自己带形态 B 激活信号时，改以目标为项目根继续，并在注入里多一行
    `Linked project`；指向文件有但失效（格式无效、目标不存在、目标未启用）时输出一行诊断。会话目录自己已启用时不读指向文件，
    也不连环跟随。hook 不从宿主的工作区设置或会话记录推断项目。指向文件可以按会话登记（版本 2 的 `sessions`）：hook 从输入里取
    会话标识（`session_id`，以及 `transcript_path` 文件名——两个宿主都用会话标识命名会话记录），先用本会话的登记，其次目录级
@@ -138,6 +136,8 @@ Proposal 与托管事项的远端读取只读；远端写入（关闭 Proposal �
 同在 1.11（autonomy-tier）的 `autonomyTier`（1.15 退役，1.25 从接口删除）：项目配置的自治档位（`strict` 默认、`standard`、`relaxed`），各档含义由 module-crew 定义；spec-guard
 只存、读、报告来源（读法是 `project_config.py show --format json`），自己的行为不随它变，也不联动 `reviewCadence`。
 
+1.29（skill-bridge-hooks）起顶层新增 `skillBridge` 只读诊断入口（`python3 -B hooks/skill_router.py doctor --project <project-root> --host <claude|codex|agy|auto> --json`，`readOnly: true`、`schemaVersion: 1`、`hosts: ["claude", "codex", "agy"]`），并支持 Claude Code、Codex 与 Antigravity（`agy-phase-guard.sh` 含 `PreInvocation` `invocationNum == 0` 门控与只读会话冷却）三宿主动态 `route_pipeline` / Spot 单点按需路由。
+
 ### 规划层与运行层
 
 多模块并行分两层，交接点只有 `interface.json` 列出的这些命令和 `/map --json`：
@@ -165,7 +165,7 @@ spec-guard 不开会话、不建 worktree、不合并；hook 只读。开关不�
 
 ## 不变量
 
-- hook 默认不生效；没有激活信号、也没有本地事项账本（`.epiq/project.json`）的项目必须静默退出；只有账本的项目只出账本提醒（会话开始与清空后、压缩后、别的会话转来消息时），不出阶段内容。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
+- hook 默认仅在形态 B 激活、本地事项账本（`.epiq/project.json`）触发提醒或有效指向目录时完整介入；无形态 B 激活信号的项目在非 `UserPromptSubmit`、未安装 `agent-skills`、禁用 `skillBridge` 或未命中 Spot 时保持静默退出，仅在 `UserPromptSubmit` + `skillBridge=auto` + 高置信 Spot 命中时注入 1–2 行单点按需引导（不开启 Spec/Plan 重链路）。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
   它失效时报诊断，因为用户已经声明过要用。
 - 探测失败必须降级，不能把环境故障说成链路断裂；“读不到”报 `unknown`，不当作“没有”。
 - hook 只报告事实和建议，不写文件、不改远端状态。

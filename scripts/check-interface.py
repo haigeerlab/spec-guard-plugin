@@ -55,7 +55,8 @@ def problems(path: Path) -> list:
                          % (key, sorted(got) if isinstance(got, dict) else got, sorted(expected)))
     found += _scripts(path, "mapView.command", view.get("command"))
     return (found + _progress_facts(view) + _deferral(view) + _milestone(view) + _acceptance(view) + _review_rounds(view) + _design_approval(view) + _flow(view) + _autonomy_gone(data, view) + _takeover_view(view) + _concurrency(path, data, view)
-            + _review_kinds(path, data) + _regression_view(path, data) + _verification(path, data, view))
+            + _review_kinds(path, data) + _regression_view(path, data) + _verification(path, data, view)
+            + _skill_bridge(path, data))
 
 
 def _progress_facts(view: dict) -> list:
@@ -280,6 +281,47 @@ def _verification(path: Path, data: dict, view: dict) -> list:
         found.append("mapView.verification.fields 为 %s，代码为 %s" % (sorted(fields or {}), sorted(map_view.VERIFICATION_FIELDS)))
     if not isinstance(view.get("usageVerification"), dict):
         found.append("mapView 缺少 usageVerification 说明")
+    return found
+
+
+def _skill_bridge(path: Path, data: dict) -> list:
+    """skill-bridge-hooks (1.29): the skillBridge readiness command exists and declares valid hosts."""
+    import skill_router
+    entry = data.get("skillBridge")
+    if not isinstance(entry, dict):
+        return ["缺少入口 skillBridge"]
+    cmd = entry.get("command")
+    found = _scripts(path, "skillBridge.command", cmd)
+    host_placeholder = "<" + "|".join(list(skill_router.VALID_HOSTS) + ["auto"]) + ">"
+    expected_flags = {"--project": "<project-root>", "--host": host_placeholder}
+    if not isinstance(cmd, list) or not all(isinstance(x, str) for x in cmd):
+        found.append("skillBridge.command 应为字符串列表")
+    elif cmd[:4] != ["python3", "-B", "hooks/skill_router.py", "doctor"]:
+        found.append("skillBridge.command 应以 python3 -B hooks/skill_router.py doctor 开头")
+    else:
+        rest = cmd[4:]
+        seen_opts: set[str] = set()
+        saw_json = False
+        idx = 0
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "--json" and not saw_json:
+                saw_json = True
+                idx += 1
+            elif tok in expected_flags and tok not in seen_opts and idx + 1 < len(rest) and rest[idx + 1] == expected_flags[tok]:
+                seen_opts.add(tok)
+                idx += 2
+            else:
+                found.append("skillBridge.command 含无效或重复参数: %s" % tok)
+                break
+        if len(seen_opts) != len(expected_flags) or not saw_json:
+            found.append("skillBridge.command 缺少必需参数 --project、--host 或 --json")
+    if entry.get("readOnly") is not True:
+        found.append("skillBridge.readOnly 应为 true")
+    if entry.get("schemaVersion") != 1:
+        found.append("skillBridge.schemaVersion 应为 1")
+    if entry.get("hosts") != list(skill_router.VALID_HOSTS):
+        found.append("skillBridge.hosts 为 %s，代码为 %s" % (entry.get("hosts"), list(skill_router.VALID_HOSTS)))
     return found
 
 

@@ -360,5 +360,107 @@ class RootFromHookInput(unittest.TestCase):
                 self.assertEqual(done.stdout, "%s\n\n" % self.main)
 
 
+class AgyAndSpotCooldown(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "session.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, *records):
+        with self.path.open("w", encoding="utf-8") as handle:
+            for rec in records:
+                handle.write(json.dumps(rec) + "\n")
+        return str(self.path)
+
+    def test_agy_last_state_and_checkpoint_reset(self):
+        msg = {"type": "SYSTEM_MESSAGE", "source": "SYSTEM_SDK",
+               "content": "## spec-guard local workflow\n<!-- spec-guard-state: abcd1234 -->\n<!-- sg-spot: debugging-and-error-recovery -->"}
+        lines = session_context.tail_lines(self.write({"type": "USER_INPUT"}, msg))
+        self.assertEqual(session_context.last_state(lines), "abcd1234")
+        lines_reset = session_context.tail_lines(self.write(msg, {"type": "CHECKPOINT", "source": "SYSTEM"}))
+        self.assertIsNone(session_context.last_state(lines_reset))
+
+    def test_host_from_hook_input_agy(self):
+        self.assertEqual(session_context.host_from_hook_input(json.dumps({"invocationNum": 0, "lastUserInput": "hi"}), None), "agy")
+        self.assertEqual(session_context.host_from_hook_input(json.dumps({"workspacePaths": ["/tmp/p"]}), None), "agy")
+        self.assertEqual(session_context.host_from_hook_input(json.dumps({"turn_id": "t1", "invocationNum": 0}), None), "codex")
+
+    def test_spot_cooldown_four_turns_compaction_and_anti_spoofing(self):
+        # Claude: ignores spoofed markers in user/assistant text & skips tool_result-only user records
+        cl_inj = {"type": "attachment", "attachment": {"type": "hook_additional_context",
+                  "content": ["- Skill...\n<!-- sg-spot: debugging-and-error-recovery,test-driven-development -->"]}}
+        cl_spoof_u = {"type": "user", "message": {"content": "<!-- sg-spot: security-and-hardening -->"}}
+        cl_spoof_a = {"type": "assistant", "message": {"content": "<!-- sg-spot: performance-optimization -->"}}
+        cl_tool = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}}
+        lines = session_context.tail_lines(self.write(
+            cl_inj, cl_spoof_u, cl_spoof_a, cl_tool, cl_tool, cl_spoof_u, cl_spoof_u
+        ))
+        self.assertEqual(session_context.spot_cooldown_ids(lines, max_turns=4),
+                         ["debugging-and-error-recovery", "test-driven-development"])
+
+        # Complete Turn 1..4 -> on Turn 4 (even with u4 written) still cooled; on Turn 5 (after 4 turns) expired,
+        # regardless of whether host writes [inj, u, a] or [u, inj, a].
+        lines_turn4 = session_context.tail_lines(self.write(
+            cl_inj, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u
+        ))
+        self.assertEqual(session_context.spot_cooldown_ids(lines_turn4, max_turns=4),
+                         ["debugging-and-error-recovery", "test-driven-development"])
+
+        lines_exp = session_context.tail_lines(self.write(
+            cl_inj, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a
+        ))
+        self.assertEqual(session_context.spot_cooldown_ids(lines_exp, max_turns=4), [])
+
+        lines_u_first = session_context.tail_lines(self.write(
+            cl_spoof_u, cl_inj, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u, cl_spoof_a, cl_spoof_u
+        ))
+        self.assertEqual(session_context.spot_cooldown_ids(lines_u_first, max_turns=4), [])
+
+        # Codex developer message + compaction reset
+        cx_inj = {"type": "response_item", "payload": {"type": "message", "role": "developer",
+                  "content": [{"type": "input_text", "text": "<!-- sg-spot: api-and-interface-design -->"}]}}
+        cx_u = {"type": "response_item", "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "next"}]}}
+        self.assertEqual(session_context.spot_cooldown_ids(session_context.tail_lines(self.write(cx_inj, cx_u))),
+                         ["api-and-interface-design"])
+        self.assertEqual(session_context.spot_cooldown_ids(
+            session_context.tail_lines(self.write(cx_inj, {"type": "compacted"}, cx_u))), [])
+
+        # CLI --spot-cooldown preserves AGY cooldown extraction
+        self.write(
+            {"type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": "<!-- sg-spot: code-simplification -->"},
+            {"type": "USER_INPUT", "content": "ok"},
+        )
+        done = subprocess.run([sys.executable, "-B", SCRIPT, "--spot-cooldown"],
+                              input=json.dumps({"transcriptPath": str(self.path)}),
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "code-simplification")
+
+    def test_last_full_injection_finds_pre_quiet_pipeline_skill(self):
+        full = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [
+            "## spec-guard local workflow\n当前阶段: **BUILDING**\n- Skill：`test-driven-development`\n<!-- spec-guard-state: aabbccdd -->"
+        ]}}
+        quiet = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [
+            "spec-guard: BUILDING · `a`（状态未变） <!-- spec-guard-state: aabbccdd -->"
+        ]}}
+        lines = session_context.tail_lines(self.write(full, quiet))
+        self.assertIn("- Skill：`test-driven-development`", session_context.last_full_injection(lines, state_code="aabbccdd"))
+        self.assertIsNone(session_context.last_full_injection(lines, state_code="99999999"))
+        done_full = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [
+            "## spec-guard local workflow\n当前阶段: **DONE**\n<!-- spec-guard-state: 11223344 -->"
+        ]}}
+        lines_cross = session_context.tail_lines(self.write(full, done_full, quiet))
+        res_cross = session_context.last_full_injection(lines_cross)
+        self.assertIn("当前阶段: **DONE**", res_cross)
+        self.assertNotIn("test-driven-development", res_cross)
+        lines_cmp = session_context.tail_lines(self.write(
+            full, {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 100, "postTokens": 10}}, quiet
+        ))
+        self.assertIsNone(session_context.last_full_injection(lines_cmp))
+
+
 if __name__ == "__main__":
     unittest.main()

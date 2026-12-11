@@ -758,7 +758,7 @@ want pass "tests-registered: 读不到运行器时说的是没找到，不是把
 IFC="$ROOT/scripts/check-interface.py"
 mkifc() {  # $1=目录 $2=python 表达式，对 data（正确的 interface.json）做的改动，空=不改
   rm -rf "$1"; mkdir -p "$1/hooks"
-  for script in map_view module_scope checkout_role review_mark gate_tick project_config regression_view verification; do : > "$1/hooks/$script.py"; done
+  for script in map_view module_scope checkout_role review_mark gate_tick project_config regression_view verification skill_router; do : > "$1/hooks/$script.py"; done
   mkdir -p "$1/references"; cp "$ROOT/plugins/spec-guard/references/workflow-checkpoints.md" "$1/references/"
   python3 - "$ROOT/plugins/spec-guard/interface.json" "$1/interface.json" "${2:-}" <<'PY'
 import json, sys
@@ -889,6 +889,23 @@ want fail "interface: progressFacts 的评审节奏少一个取值 → 报错" p
 # map-gate-count：interface 1.3 的 progressFacts 说明了 gates。
 mkifc "$TMP/ifc-facts-gates" 'del data["mapView"]["progressFacts"]["fields"]["gates"]'
 want fail "interface: progressFacts 缺 gates 说明 → 报错" python3 "$IFC" "$TMP/ifc-facts-gates/interface.json"
+# skill-bridge-hooks：interface 1.29 的 skillBridge 入口与脚本/字段检查。
+mkifc "$TMP/ifc-sb-missing" 'del data["skillBridge"]'
+want fail "interface: 缺 1.29 的 skillBridge 入口 → 报错" python3 "$IFC" "$TMP/ifc-sb-missing/interface.json"
+mkifc "$TMP/ifc-sb-script"; rm "$TMP/ifc-sb-script/hooks/skill_router.py"
+want fail "interface: skillBridge 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-sb-script/interface.json"
+mkifc "$TMP/ifc-sb-hosts" 'data["skillBridge"]["hosts"] = ["claude"]'
+want fail "interface: skillBridge.hosts 与代码不一致 → 报错" python3 "$IFC" "$TMP/ifc-sb-hosts/interface.json"
+mkifc "$TMP/ifc-sb-cmd" 'data["skillBridge"]["command"] = ["spot" if c == "doctor" else c for c in data["skillBridge"]["command"]]'
+want fail "interface: skillBridge.command 子命令错误 → 报错" python3 "$IFC" "$TMP/ifc-sb-cmd/interface.json"
+mkifc "$TMP/ifc-sb-noproj" 'data["skillBridge"]["command"] = [c for c in data["skillBridge"]["command"] if c not in ("--project", "<project-root>")]'
+want fail "interface: skillBridge.command 缺 --project <project-root> → 报错" python3 "$IFC" "$TMP/ifc-sb-noproj/interface.json"
+mkifc "$TMP/ifc-sb-merged" 'data["skillBridge"]["command"] = ["doctor --json" if c == "doctor" else c for c in data["skillBridge"]["command"] if c != "--json"]'
+want fail "interface: skillBridge.command 合并参数令牌 → 报错" python3 "$IFC" "$TMP/ifc-sb-merged/interface.json"
+mkifc "$TMP/ifc-sb-hostph" 'data["skillBridge"]["command"] = ["<host>" if c.startswith("<claude|") else c for c in data["skillBridge"]["command"]]'
+want fail "interface: skillBridge.command 宿主占位符错误 → 报错" python3 "$IFC" "$TMP/ifc-sb-hostph/interface.json"
+mkifc "$TMP/ifc-sb-extra" 'data["skillBridge"]["command"].append("--bogus")'
+want fail "interface: skillBridge.command 含多余未知参数 → 报错" python3 "$IFC" "$TMP/ifc-sb-extra/interface.json"
 
 # ── check-doc-regressions-listed.py ──
 # quick-tier-doc-regressions（2026-10-28）：读仓库自己文档的测试不在快档里，只改文档的提交与推送都不跑它，
