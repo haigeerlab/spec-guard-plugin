@@ -424,8 +424,10 @@ class MigrateConventionTest(unittest.TestCase):
 
             def recreate_empty_then_fail(path, *args, **kwargs):
                 if Path(path).name == "config.json":
-                    (root / "CLAUDE.md").unlink()
-                    (root / "CLAUDE.md").write_bytes(b"")
+                    # 先创建同目录新文件再原子 replace，防止 Linux ext4/tmpfs 立即复用刚 unlink 的 inode
+                    recreated = root / ".CLAUDE.md.recreated"
+                    recreated.write_bytes(b"")
+                    recreated.replace(root / "CLAUDE.md")
                     raise OSError("disk-full")
                 return orig_write(path, *args, **kwargs)
 

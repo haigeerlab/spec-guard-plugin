@@ -172,19 +172,25 @@ ok "AGY PreInvocation invocationNum==0 门控及 SessionStart 例外"
 # 11. No-Python fallback also enforces invocationNum==0
 NOPY_BIN="$WORK/no-py-bin"
 mkdir -p "$NOPY_BIN"
-OUT_NOPY_1="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":1,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+for tool in bash sh cat sed grep awk tr wc mktemp rm dirname basename env pwd mkdir head tail git printf; do
+  tool_bin="$(command -v "$tool" 2>/dev/null || true)"
+  if [ -n "$tool_bin" ] && [ -x "$tool_bin" ]; then
+    ln -sf "$tool_bin" "$NOPY_BIN/$tool"
+  fi
+done
+OUT_NOPY_1="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":1,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_1" || fail "无 Python 分支 invocationNum=1 应输出 {}"
-OUT_NOPY_0="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":0,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+OUT_NOPY_0="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":0,\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 grep -F "python3 不可用" >/dev/null <<<"$OUT_NOPY_0" || fail "无 Python 分支 invocationNum=0 应输出缺 python3 诊断: $OUT_NOPY_0"
-OUT_NOPY_NESTED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+OUT_NOPY_NESTED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_NESTED" || fail "无 Python 分支嵌套 invocationNum=0 不得放行顶层 2: $OUT_NOPY_NESTED"
-OUT_NOPY_NESTED_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"hookEventName\":\"SessionStart\",\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+OUT_NOPY_NESTED_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":2,\"nested\":{\"hookEventName\":\"SessionStart\",\"invocationNum\":0},\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_NESTED_SS" || fail "无 Python 分支嵌套 hookEventName=SessionStart 不得豁免顶层 2: $OUT_NOPY_NESTED_SS"
-OUT_NOPY_COMP_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"SessionStart\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+OUT_NOPY_COMP_SS="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"SessionStart\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 grep -F "python3 不可用" >/dev/null <<<"$OUT_NOPY_COMP_SS" || fail "无 Python 分支复合 invocationNum 在后面还有顶层 SessionStart 时应按 SessionStart 放行: $OUT_NOPY_COMP_SS"
-OUT_NOPY_COMP_BAD="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"PreInvocation\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
+OUT_NOPY_COMP_BAD="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"invocationNum\":{\"nested\":1},\"hookEventName\":\"PreInvocation\",\"cwd\":\"$ACTIVE_GATE\"}" 2>&1)"
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_COMP_BAD" || fail "无 Python 分支复合 invocationNum 非 SessionStart 应输出 {}: $OUT_NOPY_COMP_BAD"
-OUT_NOPY_UNCLOSED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN:/bin" bash -c "$PRE_CMD" <<<"{\"cwd\":\"$ACTIVE_GATE\",\"invocationNum\":1" 2>&1)"
+OUT_NOPY_UNCLOSED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="$NOPY_BIN" bash -c "$PRE_CMD" <<<"{\"cwd\":\"$ACTIVE_GATE\",\"invocationNum\":1" 2>&1)"
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_UNCLOSED" || fail "无 Python 分支未闭合 JSON 截断输入应输出 {}: $OUT_NOPY_UNCLOSED"
 ok "无 Python 降级分支同样执行 invocationNum 门控（含防嵌套字段绕过与 SessionStart 优先级）"
 

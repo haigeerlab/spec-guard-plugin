@@ -19,7 +19,6 @@ from _paths import HOOKS_DIR, PLUGIN_ROOT, ensure_hooks_on_path
 ensure_hooks_on_path()
 
 HERE = HOOKS_DIR
-PLUGIN_ROOT = HERE.parent
 
 
 def _load_hook_module(name: str):

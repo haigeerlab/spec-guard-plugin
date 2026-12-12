@@ -32,7 +32,7 @@ from typing import Any
 
 from capability_map import MODULE_ID
 from state_paths import ENV as STATE_ENV, legacy_in_use, state_root
-from tracker_default import MAX_BYTES, _write_atomic, read_default, read_text
+from tracker_default import MAX_BYTES, read_default, read_text
 
 MAX_DEPTH = 64
 
