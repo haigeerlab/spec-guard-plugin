@@ -27,7 +27,7 @@ import sys
 
 # 测试文件的发现范围（含子目录）。按文件系统查而不是 git ls-files：还没 git add 的新测试
 # 正是最容易漏登记的时刻。
-SEARCH_ROOTS = ("plugins", "scripts", "evals")
+SEARCH_ROOTS = ("plugins", "scripts", "evals", "tests")
 TEST_NAME = re.compile(r"^test[-_].*\.(py|sh)$")
 SKIP_DIRS = ("__pycache__", "node_modules")
 
@@ -56,6 +56,18 @@ def find_tests(root: Path) -> list:
     return sorted(found)
 
 
+def find_plugin_tests(root: Path) -> list:
+    found = []
+    plugins_dir = root / "plugins"
+    if not plugins_dir.is_dir():
+        return found
+    for current, _dirs, files in os.walk(str(plugins_dir)):
+        for name in files:
+            if TEST_NAME.match(name):
+                found.append((Path(current) / name).relative_to(root).as_posix())
+    return sorted(found)
+
+
 def runner_text(root: Path) -> str:
     """运行器里所有非注释行；一个运行器都读不到时返回空串。"""
     lines = []
@@ -74,6 +86,14 @@ def registered(relative: str, text: str) -> bool:
 def main() -> int:
     # 可传入另一个仓库根（测试夹具用），默认检查本仓库。
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
+
+    leaked_plugin_tests = find_plugin_tests(root)
+    if leaked_plugin_tests:
+        print("  ❌ 下列测试文件位于 plugins/ 下（发布包内不得保留测试源码），请迁至仓库根 tests/：",
+              file=sys.stderr)
+        for relative in leaked_plugin_tests:
+            print("     - " + relative, file=sys.stderr)
+        return 1
 
     tests = find_tests(root)
     if not tests:

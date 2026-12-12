@@ -202,7 +202,7 @@ _jp_num_is_one() {
 }
 
 _jp_val() {
-  local ch="" k="" vtype=""
+  local ch="" k=""
   _jp_ws
   [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
   ch="${_JP_S:_JP_POS:1}"

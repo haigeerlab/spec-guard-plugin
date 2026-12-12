@@ -177,13 +177,11 @@ PY
 fi
 
 BACKUP_DIR=""
-RB_FAILED=false
 cleanup_backup() {
   [ -n "$BACKUP_DIR" ] && [ -d "$BACKUP_DIR" ] || return 0
   if [ -f "$BACKUP_DIR/tx_clean" ]; then
     rm -rf "$BACKUP_DIR" 2>/dev/null || true
   else
-    RB_FAILED=true
     printf '  ⚠️ 备份目录已保留以便人工恢复: %s\n' "$BACKUP_DIR" >&2
   fi
 }

@@ -198,6 +198,19 @@ want fail "parallel-surface: 现行文件引用已退役的并行流程 → 报�
   python3 "$ROOT/scripts/check-no-parallel-surface.py" "$TMP/par-bad"
 want fail "parallel-surface: 残留已退役的并行命令文件 → 报错" \
   python3 "$ROOT/scripts/check-no-parallel-surface.py" "$TMP/par-file"
+mkdir -p "$TMP/par-good/tests" "$TMP/par-testsh/plugins/spec-guard/commands" "$TMP/par-testsh/tests" \
+  "$TMP/par-testpy/plugins/spec-guard/commands" "$TMP/par-testpy/tests"
+printf 'ok\n' > "$TMP/par-good/tests/test_clean.py"
+want pass "parallel-surface: 干净的 tests/ 夹具 → 放行" \
+  python3 "$ROOT/scripts/check-no-parallel-surface.py" "$TMP/par-good"
+printf 'phase\n' > "$TMP/par-testsh/plugins/spec-guard/commands/phase.md"
+: > "$TMP/par-testsh/tests/test-parallel-worktree.sh"
+want fail "parallel-surface: tests/ 下残留退役并行 shell 测试 → 报错" \
+  python3 "$ROOT/scripts/check-no-parallel-surface.py" "$TMP/par-testsh"
+printf 'phase\n' > "$TMP/par-testpy/plugins/spec-guard/commands/phase.md"
+: > "$TMP/par-testpy/tests/test_parallel_dispatch.py"
+want fail "parallel-surface: tests/ 下残留退役并行 python 测试 → 报错" \
+  python3 "$ROOT/scripts/check-no-parallel-surface.py" "$TMP/par-testpy"
 
 # ── check-command-names.py ──
 mkc() {  # $1=目录 $2=模板里引用的命令名
@@ -386,27 +399,27 @@ want fail "command-parity: 零个命令文件 → 不算通过" \
 # 否则这条判据会被历史证据喂饱而永远绿（docs/lenses.md A3「太宽」）。
 mkacc() {  # $1=目录 $2=验收测试文件名
   rm -rf "$1"
-  mkdir -p "$1/plugins/spec-guard/hooks" "$1/docs" "$1/scripts"
-  printf '# acceptance\n' > "$1/plugins/spec-guard/hooks/$2"
+  mkdir -p "$1/tests" "$1/docs" "$1/scripts"
+  printf '# acceptance\n' > "$1/tests/$2"
   printf '# 维护者工作流\n' > "$1/docs/maintainer-workflow.md"
   printf '#!/usr/bin/env bash\necho validate\n' > "$1/scripts/validate.sh"
 }
 
 mkacc "$TMP/accgood" test_demo_acceptance.py
-printf '跑 `plugins/spec-guard/hooks/test_demo_acceptance.py`，需 SPEC_GUARD_EPIQ_RUNTIME。\n' \
+printf '跑 `tests/test_demo_acceptance.py`，需 SPEC_GUARD_EPIQ_RUNTIME。\n' \
   >> "$TMP/accgood/docs/maintainer-workflow.md"
 want pass "acceptance-wired: 维护者文档里有运行指引 → 放行" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accgood"
 
 mkacc "$TMP/accrunner" test_demo_acceptance.py
-printf 'python3 -B plugins/spec-guard/hooks/test_demo_acceptance.py\n' \
+printf 'python3 -B tests/test_demo_acceptance.py\n' \
   >> "$TMP/accrunner/scripts/validate.sh"
 want pass "acceptance-wired: 接进运行器 → 放行" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accrunner"
 
 mkacc "$TMP/accreport" test_demo_acceptance.py
 mkdir -p "$TMP/accreport/docs/reports"
-printf '本轮已实测 `test_demo_acceptance.py`，退出 0。\n' \
+printf '本轮已实测 `tests/test_demo_acceptance.py`，退出 0。\n' \
   > "$TMP/accreport/docs/reports/2026-10-03-audit.md"
 want fail "acceptance-wired: 只被 docs/reports/ 当历史证据提到 → 报错" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accreport"
@@ -415,16 +428,26 @@ mkacc "$TMP/accorphan" test_demo_acceptance.py
 want fail "acceptance-wired: 全仓库零引用 → 报错" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accorphan"
 
-rm -rf "$TMP/accnone"; mkdir -p "$TMP/accnone/plugins/spec-guard/hooks" "$TMP/accnone/docs"
+rm -rf "$TMP/accnone"; mkdir -p "$TMP/accnone/tests" "$TMP/accnone/docs"
 printf '# 维护者工作流\n' > "$TMP/accnone/docs/maintainer-workflow.md"
-printf '# 普通测试\n' > "$TMP/accnone/plugins/spec-guard/hooks/test_demo.py"
+printf '# 普通测试\n' > "$TMP/accnone/tests/test_demo.py"
 want fail "acceptance-wired: 零个验收测试文件 → 不算通过" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accnone"
 
-rm -rf "$TMP/accnosrc"; mkdir -p "$TMP/accnosrc/plugins/spec-guard/hooks"
-printf '# acceptance\n' > "$TMP/accnosrc/plugins/spec-guard/hooks/test_demo_acceptance.py"
+rm -rf "$TMP/accnosrc"; mkdir -p "$TMP/accnosrc/tests"
+printf '# acceptance\n' > "$TMP/accnosrc/tests/test_demo_acceptance.py"
 want fail "acceptance-wired: 读不到任何运行器或维护者文档 → 不算通过" \
   python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accnosrc"
+
+mkacc "$TMP/accsubdir" test_demo_acceptance.py
+printf 'python3 -B tests/test_demo_acceptance.py\n' >> "$TMP/accsubdir/scripts/validate.sh"
+mkdir -p "$TMP/accsubdir/tests/nested"
+printf '# hidden nested acceptance\n' > "$TMP/accsubdir/tests/nested/test_demo_acceptance.py"
+want fail "acceptance-wired: 子目录下同名未接入的验收测试即使根层已接入也必须阻断 → 报错" \
+  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accsubdir"
+ACC_OUT="$(python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accsubdir" 2>&1)"
+want pass "acceptance-wired: 报错输出子目录完整相对路径而非拼接根目录" \
+  grep -qF -- "tests/nested/test_demo_acceptance.py" <<<"$ACC_OUT"
 
 # ── check-decision-supersession.py ──
 # 2026-10-05：native-only 决策取代了 xats-sunset 与 a10 两份门槛，但两份旧文件的状态行
@@ -528,22 +551,22 @@ mkretire() {  # $1=目录：拼出让原有断言也能全绿的最小干净树
 
 mkretire "$TMP/retiregood"
 want pass "retire-scan: 干净夹具树 → 放行" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retiregood"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retiregood"
 
 mkretire "$TMP/retirebad-ghissue"
 printf 'run `gh issue create --title x`\n' > "$TMP/retirebad-ghissue/plugins/spec-guard/commands/bad.md"
 want fail "retire-scan: 命令文件含 gh issue create → 报错" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-ghissue"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-ghissue"
 
 mkretire "$TMP/retirebad-map"
 printf '| beta | user runs /spec-guard:handoff | — |\n' >> "$TMP/retirebad-map/spec/CAPABILITY-MAP.md"
 want fail "retire-scan: 能力图模块行描述已退役命令 → 报错" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-map"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-map"
 
 mkretire "$TMP/retirebad-syncmap"
 printf '#!/usr/bin/env bash\necho "/sync-map"\n' > "$TMP/retirebad-syncmap/plugins/spec-guard/hooks/phase-guard.sh"
 want fail "retire-scan: hook 脚本里出现 /sync-map → 报错" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-syncmap"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-syncmap"
 
 # 允许清单按「路径 + 该行原文」匹配，不认行号——本模块已经因为 Task 1 改动
 # proposal-promotion-proof.md 而把这一行从 30 挪到 33，按行号匹配的话，
@@ -559,7 +582,7 @@ mkretire "$TMP/retireallow"
   printf '%s\n' "$ALLOWED_TEXT"
 } > "$TMP/retireallow/plugins/spec-guard/references/proposal-promotion-proof.md"
 want pass "retire-scan: 允许清单按「路径+原文」匹配，同一句话换了行号仍放行" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow"
 
 mkretire "$TMP/retireallow-newhit"
 {
@@ -569,7 +592,7 @@ mkretire "$TMP/retireallow-newhit"
   printf '%s\n' 'call spec-github-bridge directly from here'
 } > "$TMP/retireallow-newhit/plugins/spec-guard/references/proposal-promotion-proof.md"
 want fail "retire-scan: 同一允许清单文件里新增一条不同文本的违规仍报错" \
-  bash "$ROOT/plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow-newhit"
+  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow-newhit"
 
 
 # ── check-digest-single-source.py ──
@@ -674,12 +697,12 @@ want fail "state-paths: 0 个文件是没找到，不是没问题" python3 "$ROO
 REG="$ROOT/scripts/check-tests-registered.py"
 mkreg() {  # $1=目录；一个已登记的 python 测试和一个已登记的 shell 测试
   rm -rf "$1"
-  mkdir -p "$1/plugins/spec-guard/hooks" "$1/scripts" "$1/.github/workflows"
-  printf '# test\n' > "$1/plugins/spec-guard/hooks/test_demo.py"
+  mkdir -p "$1/tests" "$1/scripts" "$1/.github/workflows"
+  printf '# test\n' > "$1/tests/test_demo.py"
   printf '# test\n' > "$1/scripts/test-demo.sh"
   printf '%s\n' '#!/usr/bin/env bash' \
     "python3 -B scripts/run_steps_parallel.py \\" \
-    "  'python3 -B plugins/spec-guard/hooks/test_demo.py' \\" \
+    "  'python3 -B tests/test_demo.py' \\" \
     "  '/bin/bash scripts/test-demo.sh'" > "$1/scripts/validate.sh"
 }
 
@@ -687,51 +710,51 @@ mkreg "$TMP/regok"
 want pass "tests-registered: 全部已登记 → 放行" python3 "$REG" "$TMP/regok"
 
 mkreg "$TMP/regmiss"
-printf '# test\n' > "$TMP/regmiss/plugins/spec-guard/hooks/test_orphan.py"
+printf '# test\n' > "$TMP/regmiss/tests/test_orphan.py"
 want fail "tests-registered: 有一个没登记 → 报错" python3 "$REG" "$TMP/regmiss"
 REG_OUT="$(python3 "$REG" "$TMP/regmiss" 2>&1)"
 want pass "tests-registered: 报错里有没登记文件的完整路径" \
-  grep -qF -- "plugins/spec-guard/hooks/test_orphan.py" <<<"$REG_OUT"
+  grep -qF -- "tests/test_orphan.py" <<<"$REG_OUT"
 
 mkreg "$TMP/regcomment"
-printf '# test\n' > "$TMP/regcomment/plugins/spec-guard/hooks/test_orphan.py"
-printf "  # 'python3 -B plugins/spec-guard/hooks/test_orphan.py'\n" >> "$TMP/regcomment/scripts/validate.sh"
+printf '# test\n' > "$TMP/regcomment/tests/test_orphan.py"
+printf "  # 'python3 -B tests/test_orphan.py'\n" >> "$TMP/regcomment/scripts/validate.sh"
 want fail "tests-registered: 只在注释行里出现 → 报错" python3 "$REG" "$TMP/regcomment"
 
 mkreg "$TMP/regname"
-printf '# test\n' > "$TMP/regname/plugins/spec-guard/hooks/test_orphan.py"
+printf '# test\n' > "$TMP/regname/tests/test_orphan.py"
 printf 'echo test_orphan.py\n' >> "$TMP/regname/scripts/validate.sh"
 want fail "tests-registered: 只写文件名、不是完整路径 → 报错" python3 "$REG" "$TMP/regname"
 
 mkreg "$TMP/regprefix"
-printf '# test\n' > "$TMP/regprefix/plugins/spec-guard/hooks/test_demo_extra.py"
-printf '# test\n' > "$TMP/regprefix/plugins/spec-guard/hooks/test_demo.pyx.py"
+printf '# test\n' > "$TMP/regprefix/tests/test_demo_extra.py"
+printf '# test\n' > "$TMP/regprefix/tests/test_demo.pyx.py"
 printf '%s\n' '#!/usr/bin/env bash' \
-  "python3 -B plugins/spec-guard/hooks/test_demo_extra.py" \
-  "python3 -B plugins/spec-guard/hooks/test_demo.pyx.py" \
+  "python3 -B tests/test_demo_extra.py" \
+  "python3 -B tests/test_demo.pyx.py" \
   "/bin/bash scripts/test-demo.sh" > "$TMP/regprefix/scripts/validate.sh"
 want fail "tests-registered: 只登记了名字更长的同前缀文件 → 报错" python3 "$REG" "$TMP/regprefix"
 
 mkreg "$TMP/regdir"
 printf '%s\n' '#!/usr/bin/env bash' \
-  "python3 -B old/plugins/spec-guard/hooks/test_demo.py" \
+  "python3 -B old/tests/test_demo.py" \
   "/bin/bash scripts/test-demo.sh" > "$TMP/regdir/scripts/validate.sh"
 want fail "tests-registered: 只登记了更长目录前缀下的同名文件 → 报错" python3 "$REG" "$TMP/regdir"
 
 mkreg "$TMP/regci"
-printf '# test\n' > "$TMP/regci/plugins/spec-guard/hooks/test-ci-only.sh"
+printf '# test\n' > "$TMP/regci/tests/test-ci-only.sh"
 printf '%s\n' 'jobs:' '  validate:' '    steps:' \
-  '      - run: /bin/bash plugins/spec-guard/hooks/test-ci-only.sh' > "$TMP/regci/.github/workflows/ci.yml"
+  '      - run: /bin/bash tests/test-ci-only.sh' > "$TMP/regci/.github/workflows/ci.yml"
 want pass "tests-registered: 只在 CI 工作流里登记 → 放行" python3 "$REG" "$TMP/regci"
 
 mkreg "$TMP/regvac"
-printf '# test\n' > "$TMP/regvac/plugins/spec-guard/hooks/test_orphan.py"
-printf '%s\n' '#!/usr/bin/env bash' 'python3 -B plugins/spec-guard/hooks/test_orphan.py' \
+printf '# test\n' > "$TMP/regvac/tests/test_orphan.py"
+printf '%s\n' '#!/usr/bin/env bash' 'python3 -B tests/test_orphan.py' \
   > "$TMP/regvac/scripts/verify-and-commit.sh"
 want fail "tests-registered: 只在 verify-and-commit.sh 里点名（CI 不跑）→ 报错" python3 "$REG" "$TMP/regvac"
 
 mkreg "$TMP/regacc"
-printf '# acceptance\n' > "$TMP/regacc/plugins/spec-guard/hooks/test_demo_acceptance.py"
+printf '# acceptance\n' > "$TMP/regacc/tests/test_demo_acceptance.py"
 want pass "tests-registered: 没登记的验收测试归 acceptance-wired 管 → 不报错" python3 "$REG" "$TMP/regacc"
 
 mkreg "$TMP/regexempt"
@@ -744,7 +767,7 @@ printf '# test\n' > "$TMP/regexempt/evals/other/tests/test_deep.py"
 want fail "tests-registered: 其他子目录里没登记的测试照样查 → 报错" python3 "$REG" "$TMP/regexempt"
 
 mkreg "$TMP/regnone"
-rm "$TMP/regnone/plugins/spec-guard/hooks/test_demo.py" "$TMP/regnone/scripts/test-demo.sh"
+rm "$TMP/regnone/tests/test_demo.py" "$TMP/regnone/scripts/test-demo.sh"
 want fail "tests-registered: 0 个测试文件是没找到，不是没问题" python3 "$REG" "$TMP/regnone"
 
 mkreg "$TMP/regnorunner"
@@ -753,6 +776,28 @@ want fail "tests-registered: 读不到任何运行器 → 不算通过" python3 
 REG_OUT="$(python3 "$REG" "$TMP/regnorunner" 2>&1)"
 want pass "tests-registered: 读不到运行器时说的是没找到，不是把每个文件报成没登记" \
   grep -qF -- "读不到任何运行器" <<<"$REG_OUT"
+
+mkreg "$TMP/regpluginleak"
+mkdir -p "$TMP/regpluginleak/plugins/spec-guard/hooks"
+printf '# leaked\n' > "$TMP/regpluginleak/plugins/spec-guard/hooks/test_leak.py"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "python3 -B tests/test_demo.py" \
+  "python3 -B plugins/spec-guard/hooks/test_leak.py" \
+  "/bin/bash scripts/test-demo.sh" > "$TMP/regpluginleak/scripts/validate.sh"
+want fail "tests-registered: plugins/ 下遗留普通测试文件即使已登记也必须阻断 → 报错" \
+  python3 "$REG" "$TMP/regpluginleak"
+
+mkreg "$TMP/regpluginacc"
+mkdir -p "$TMP/regpluginacc/plugins/spec-guard/hooks"
+printf '# leaked acceptance\n' > "$TMP/regpluginacc/plugins/spec-guard/hooks/test_leak_acceptance.py"
+want fail "tests-registered: plugins/ 下遗留 *_acceptance* 测试也必须阻断 → 报错" \
+  python3 "$REG" "$TMP/regpluginacc"
+
+mkreg "$TMP/regpluginhidden"
+mkdir -p "$TMP/regpluginhidden/plugins/spec-guard/.hidden"
+printf '# leaked hidden\n' > "$TMP/regpluginhidden/plugins/spec-guard/.hidden/test_hidden.py"
+want fail "tests-registered: plugins/ 隐藏子目录下遗留测试同样阻断 → 报错" \
+  python3 "$REG" "$TMP/regpluginhidden"
 
 # ── check-interface.py（plugin-interface）──
 IFC="$ROOT/scripts/check-interface.py"
@@ -914,21 +959,21 @@ want fail "interface: skillBridge.command 含多余未知参数 → 报错" pyth
 DOC="$ROOT/scripts/check-doc-regressions-listed.py"
 mkdoc() {  # $1=目录；一个已列入快档清单、读仓库 docs 的 python 测试
   rm -rf "$1"
-  mkdir -p "$1/plugins/spec-guard/hooks" "$1/scripts"
-  printf '%s\n' 'text = (ROOT.parents[1] / "docs/workflow.md").read_text()' > "$1/plugins/spec-guard/hooks/test_listed.py"
+  mkdir -p "$1/tests" "$1/scripts"
+  printf '%s\n' 'text = (ROOT.parents[1] / "docs/workflow.md").read_text()' > "$1/tests/test_listed.py"
   printf '%s\n' '#!/usr/bin/env bash' 'DOC_REGRESSIONS=(' \
-    "  'python3 -B plugins/spec-guard/hooks/test_listed.py'" ')' > "$1/scripts/validate.sh"
+    "  'python3 -B tests/test_listed.py'" ')' > "$1/scripts/validate.sh"
 }
 
 mkdoc "$TMP/docok"
 want pass "doc-regressions: 读仓库文档的测试都已列入 → 放行" python3 "$DOC" "$TMP/docok"
 
 mkdoc "$TMP/docpy"
-printf '%s\n' 'readme = (self.plugin.parents[1] / "README.md").read_text()' > "$TMP/docpy/plugins/spec-guard/hooks/test_readme.py"
+printf '%s\n' 'readme = (self.plugin.parents[1] / "README.md").read_text()' > "$TMP/docpy/tests/test_readme.py"
 want fail "doc-regressions: python 测试读 README 没列入 → 报错" python3 "$DOC" "$TMP/docpy"
 DOC_OUT="$(python3 "$DOC" "$TMP/docpy" 2>&1)"
 want pass "doc-regressions: 报错里有没列入文件的路径" \
-  grep -qF -- "plugins/spec-guard/hooks/test_readme.py" <<<"$DOC_OUT"
+  grep -qF -- "tests/test_readme.py" <<<"$DOC_OUT"
 
 mkdoc "$TMP/docsh"
 printf '%s\n' '#!/usr/bin/env bash' 'grep -n x "$ROOT/docs/design.md"' > "$TMP/docsh/scripts/test-design.sh"
@@ -936,14 +981,20 @@ want fail "doc-regressions: shell 测试读 \$ROOT/docs 没列入 → 报错" py
 
 mkdoc "$TMP/docfixture"
 printf '%s\n' 'base = Path(tmp) / "docs" / "DOCUMENTATION-BASELINE.md"' 'base.write_text("x")' \
-  > "$TMP/docfixture/plugins/spec-guard/hooks/test_fixture.py"
+  > "$TMP/docfixture/tests/test_fixture.py"
 printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p "$q/docs"; printf x > "$TMP/docs/a.md"' > "$TMP/docfixture/scripts/test-fixture.sh"
 want pass "doc-regressions: 临时目录里的 docs 夹具 → 不报" python3 "$DOC" "$TMP/docfixture"
 
 mkdoc "$TMP/doccomment"
 printf '%s\n' '#!/usr/bin/env bash' 'DOC_REGRESSIONS=(' \
-  "  # 'python3 -B plugins/spec-guard/hooks/test_listed.py'" ')' > "$TMP/doccomment/scripts/validate.sh"
+  "  # 'python3 -B tests/test_listed.py'" ')' > "$TMP/doccomment/scripts/validate.sh"
 want fail "doc-regressions: 清单里被注释掉的条目不算列入 → 报错" python3 "$DOC" "$TMP/doccomment"
+
+mkdoc "$TMP/docsubdir"
+mkdir -p "$TMP/docsubdir/tests/nested"
+printf '%s\n' 'text = (ROOT / "docs/workflow.md").read_text()' > "$TMP/docsubdir/tests/nested/test_subdoc.py"
+printf '%s\n' 'python3 -B tests/nested/test_subdoc.py' >> "$TMP/docsubdir/scripts/validate.sh"
+want fail "doc-regressions: 子目录测试仅登记到全套而漏列快档清单 → 报错" python3 "$DOC" "$TMP/docsubdir"
 
 # ── check-shared-sections.py ──
 SH="$ROOT/scripts/check-shared-sections.py"

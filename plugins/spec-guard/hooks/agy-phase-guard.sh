@@ -32,7 +32,7 @@ print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": sys.stdin.
 _agy_nopy_top_gate() {
   # Inspect only top-level depth-1 keys ("hookEventName", "invocationNum") in bash 3.2 without external processes.
   local s="$1" len="${#1}" i=0 depth=0 in_str=0 esc=0
-  local next_key=0 col_key=0 got_key=0 val_mode=0 key="" val="" val_is_str=0
+  local next_key=0 col_key=0 got_key=0 val_mode=0 key="" val=""
   local top_evt="" top_inv="" has_inv=0 esc_key=0 ch=""
   while [ "$i" -lt "$len" ]; do
     ch="${s:$i:1}"
@@ -74,7 +74,7 @@ _agy_nopy_top_gate() {
         if [ "$depth" -eq 1 ] && [ "$next_key" -eq 1 ]; then
           key=""; col_key=1; next_key=0; got_key=0
         elif [ "$depth" -eq 1 ] && [ "$val_mode" -eq 1 ]; then
-          val="\""; val_is_str=1
+          val="\""
         fi ;;
       '{'|'[')
         if [ "$depth" -eq 0 ]; then
@@ -98,7 +98,7 @@ _agy_nopy_top_gate() {
         [ "$depth" -le 0 ] && break ;;
       ':')
         if [ "$depth" -eq 1 ] && [ "$got_key" -eq 1 ]; then
-          val_mode=1; val=""; val_is_str=0
+          val_mode=1; val=""
         fi ;;
       ',')
         if [ "$depth" -eq 1 ]; then

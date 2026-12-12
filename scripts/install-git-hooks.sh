@@ -88,8 +88,8 @@ chk() {  # $1=说明 其余=命令
 }
 # 显式 /bin/bash：macOS 自带的 3.2 才是这个项目踩过坑的那个版本
 chk "validate"          /bin/bash "$R/scripts/validate.sh"
-chk "phase-guard"       /bin/bash "$R/plugins/spec-guard/hooks/test-phase-guard.sh"
-chk "verify-artifacts"  /bin/bash "$R/plugins/spec-guard/hooks/test-verify-artifacts.sh"
+chk "phase-guard"       /bin/bash "$R/tests/test-phase-guard.sh"
+chk "verify-artifacts"  /bin/bash "$R/tests/test-verify-artifacts.sh"
 if [ "$F" -ne 0 ]; then
   echo "❌ 有检查没过 —— push 中止。细节见上面，或单独跑那三条；"
   echo "   确实要推: git push --no-verify"

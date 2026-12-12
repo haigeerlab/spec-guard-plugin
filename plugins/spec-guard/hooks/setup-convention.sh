@@ -280,7 +280,6 @@ fi
 
 BODY=""
 SETUP_SNAP=""
-SETUP_RB_FAILED=false
 run_setup_transaction() {
   python3 -B - "$HERE" "$BLOCK_TOOL" "$(pwd)" "$SETUP_SNAP" \
     "$HOST" "$WORKFLOW" "$REPLACE" "$ACCEPT_REMOVALS" "$WITH_MD" \
@@ -523,7 +522,6 @@ setup_cleanup() {
   if [ -f "$SETUP_SNAP/tx_clean" ]; then
     rm -rf "$SETUP_SNAP" 2>/dev/null || true
   else
-    SETUP_RB_FAILED=true
     printf '  ⚠️ 备份目录已保留以便人工恢复: %s\n' "$SETUP_SNAP" >&2
   fi
 }

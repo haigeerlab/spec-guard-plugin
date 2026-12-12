@@ -39,10 +39,10 @@ jobs:
         run: /bin/bash scripts/validate.sh
 
       - name: phase-guard 回归测试
-        run: /bin/bash plugins/spec-guard/hooks/test-phase-guard.sh
+        run: /bin/bash tests/test-phase-guard.sh
 
       - name: verify-artifacts 回归测试
-        run: /bin/bash plugins/spec-guard/hooks/test-verify-artifacts.sh
+        run: /bin/bash tests/test-verify-artifacts.sh
 
       # 这一步原先结尾是 `|| true` —— 结果永远为 0，**一个永远返回 0 的
       # 校验器和没有校验器没区别**。现在它是真门禁。
@@ -66,7 +66,7 @@ jobs:
         # evals/*/*.sh：evals/dispatch-cost/ 下的判分与运行脚本（2026-10-08 审查 F19）
         run: |
           shellcheck --version
-          shellcheck -S warning plugins/spec-guard/hooks/*.sh scripts/*.sh evals/*.sh evals/*/*.sh
+          shellcheck -S warning plugins/spec-guard/hooks/*.sh scripts/*.sh tests/*.sh evals/*.sh evals/*/*.sh
 
       # 规范 C10：检查跑完后工作区不得有改动（不放进 validate.sh，单独一步）。
       - name: 检查没有留下改动
@@ -160,7 +160,7 @@ jobs:
       - name: ruff 静态检查
         run: |
           ruff --version
-          ruff check --target-version py39 --select E9,F plugins/spec-guard/hooks scripts
+          ruff check --target-version py39 --select E9,F plugins/spec-guard/hooks scripts tests
       - name: Bash 3.2 与 Skill frontmatter 静态门禁
         run: |
           python3 -B .hub/rules/check_bash32.py --repo .

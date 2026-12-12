@@ -79,15 +79,15 @@ run_suite() {  # $1=套件名
   case "$1" in
     validate)         /bin/bash scripts/validate.sh ;;
     validate-quick)   /bin/bash scripts/validate.sh --quick ;;
-    phase-guard)      /bin/bash plugins/spec-guard/hooks/test-phase-guard.sh ;;
-    verify-artifacts) /bin/bash plugins/spec-guard/hooks/test-verify-artifacts.sh ;;
+    phase-guard)      /bin/bash tests/test-phase-guard.sh ;;
+    verify-artifacts) /bin/bash tests/test-verify-artifacts.sh ;;
     repo-artifacts)   CLAUDE_PROJECT_DIR="$ROOT" /bin/bash plugins/spec-guard/hooks/verify-artifacts.sh ;;
-    setup-teardown)   /bin/bash plugins/spec-guard/hooks/test-setup-teardown.sh ;;
+    setup-teardown)   /bin/bash tests/test-setup-teardown.sh ;;
     pre-push)         python3 -B scripts/test_pre_push_environment.py ;;
     shellcheck)
       # 与 CI 同一条命令；npx 不可用时退出码非零，按失败处理，不跳过
       shopt -s nullglob
-      local files=(plugins/spec-guard/hooks/*.sh scripts/*.sh evals/*.sh evals/*/*.sh)
+      local files=(plugins/spec-guard/hooks/*.sh scripts/*.sh tests/*.sh evals/*.sh evals/*/*.sh)
       shopt -u nullglob
       npx --yes shellcheck@4.1.0 -S warning "${files[@]}" ;;
   esac

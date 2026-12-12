@@ -17,8 +17,8 @@ initiative 状态，且来自已安装版插件，不是产品回归。用临时
 
 ```bash
 /bin/bash scripts/validate.sh
-/bin/bash plugins/spec-guard/hooks/test-phase-guard.sh
-/bin/bash plugins/spec-guard/hooks/test-verify-artifacts.sh
+/bin/bash tests/test-phase-guard.sh
+/bin/bash tests/test-verify-artifacts.sh
 ```
 
 `validate.sh` 的回归段是一张手写的列表，不按文件名发现测试。新增 `test_*.py` 或 `test-*.sh` 时，要在
@@ -60,11 +60,11 @@ CI 没有、也不该有。但它们是唯一能证明适配器发出的参数�
 
 ```bash
 SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  plugins/spec-guard/hooks/test_local_ledger_acceptance.py
+  tests/test_local_ledger_acceptance.py
 SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  plugins/spec-guard/hooks/test_local_ticket_restore_acceptance.py
+  tests/test_local_ticket_restore_acceptance.py
 SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  plugins/spec-guard/hooks/test_proposal_closeout_local_acceptance.py
+  tests/test_proposal_closeout_local_acceptance.py
 ```
 
 改 `local_ledger_*`、`local_ticket_*`、`proposal_closeout_local.py` 或升级固定的 Epiq 版本时
@@ -155,7 +155,7 @@ git add <要提交的文件>
 它只提交已暂存的内容（不做 `git add`）；已跟踪文件里还有未暂存改动、或没有暂存内容时拒绝。工作区有未被忽略的未跟踪文件时，跑检查前先列出来警告（检查读得到、
 提交里没有，漏了 `git add` 会让 CI 失败），但照常检查与提交。按已暂存路径分两档：
 
-- **快档**：暂存的全是 `spec/`、`tasks/`、`docs/` 下的文件，或 `plugins/`、`.github/`、`evals/` 以外的 `*.md`。跑
+- **快档**：暂存的全是 `spec/`、`tasks/`、`docs/` 下的文件，或 `plugins/`、`.github/`、`evals/`、`tests/` 以外的 `*.md`。跑
   `validate.sh --quick`（结构检查、发布证据回归和读仓库文档的回归 `DOC_REGRESSIONS`，不跑其余回归套件）、
   verify-artifacts 回归，以及对本仓库本身的 `verify-artifacts.sh`。
 - **全套**：其余任何情况。validate、phase-guard、verify-artifacts 回归与本仓库 `verify-artifacts.sh` 并行跑，暂存了
