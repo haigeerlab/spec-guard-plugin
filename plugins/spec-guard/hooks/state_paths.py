@@ -32,8 +32,12 @@ def state_root() -> Path:
 
 def state_dir(name: str, legacy: Path | None = None) -> Path:
     current = state_root() / name
-    if legacy is not None and not current.exists() and legacy.exists():
-        return legacy
+    if legacy is not None:
+        try:
+            if not current.exists() and legacy.exists():
+                return legacy
+        except OSError:
+            return current
     return current
 
 

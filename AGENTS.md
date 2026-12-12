@@ -11,6 +11,7 @@
 - Proposal 共享事实只来自远端默认分支；GitHub/GitLab 仅可作为只读 Proposal Issue 来源。
 - Proposal 不调用旧 tracker bridge，不创建或修改 Issue、PR、分支、任务或 `.agent/state.json`。
 - 退役 Spec 与 Plan 位于 `docs/retirements/`，不加入当前能力图。
+- 提交代码优先使用 `bash scripts/verify-and-commit.sh -- -m "<信息>"`，通过后自动记录 `verified-trees`，推送时供 pre-push 复用、避免重复全跑。
 
 <!-- shared:begin -->
 ## autopilot 授权与职责边界（WORKFLOW-LITE）
