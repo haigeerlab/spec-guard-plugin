@@ -16,6 +16,7 @@ from pathlib import Path
 
 TIMEOUT_SECONDS = 10
 MAX_CONFIG_BYTES = 65536
+MAX_HOST_CONFIG_BYTES = 524288
 MAX_SCAN_ENTRIES = 200
 
 
@@ -520,7 +521,9 @@ def _iter_enabled_claude_plugins(
 ) -> list[tuple[str, Path]]:
     """Bounded, type-safe lookup of enabled Claude plugin roots matching `project`."""
     home = _claude_home_dir()
-    record, r_state = _bounded_read_json(home / "plugins" / "installed_plugins.json", allowed_root=home)
+    record, r_state = _bounded_read_json(
+        home / "plugins" / "installed_plugins.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=home
+    )
     if r_state == "absent":
         return []
     if r_state != "ok" or not isinstance(record, dict) or not isinstance(record.get("plugins"), dict):
@@ -543,7 +546,7 @@ def _iter_enabled_claude_plugins(
         settings_candidates.append((proj_claude / "settings.local.json", proj_claude))
 
     for settings_path, boundary in settings_candidates:
-        data, s_state = _bounded_read_json(settings_path, allowed_root=boundary)
+        data, s_state = _bounded_read_json(settings_path, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=boundary)
         if s_state == "ok" and isinstance(data, dict) and isinstance(data.get("enabledPlugins"), dict):
             enabled.update(data["enabledPlugins"])
         elif s_state == "invalid" and diagnostics is not None:
@@ -711,7 +714,7 @@ def _bounded_codex_plugin_root(
 ) -> tuple[bool, Path | None]:
     """Bounded, subprocess-free lookup of enabled Codex plugin root."""
     codex_home = _codex_home_dir()
-    text, state = _bounded_read_text(codex_home / "config.toml", allowed_root=codex_home)
+    text, state = _bounded_read_text(codex_home / "config.toml", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=codex_home)
     if state != "ok" or text is None:
         return False, None
     plugins_dir = _resolve_dir_within_root(codex_home / "plugins", codex_home, strict_child=True)
@@ -745,7 +748,7 @@ def _probe_agy_plugins(diagnostics: list[str] | None = None) -> list[tuple[str, 
     plugins_dir = _resolve_dir_within_root(home / "plugins", home, strict_child=True)
     if plugins_dir is None:
         return []
-    config, c_state = _bounded_read_json(home / "config.json", allowed_root=home)
+    config, c_state = _bounded_read_json(home / "config.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=home)
     config_unknown = c_state == "invalid"
     if config_unknown:
         config = {}
@@ -1318,7 +1321,7 @@ def _parse_codex_toml_mcps(
     diagnostics: list[str],
     allowed_root: Path | None = None,
 ) -> None:
-    text, state = _bounded_read_text(path, allowed_root=allowed_root)
+    text, state = _bounded_read_text(path, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=allowed_root)
     if state == "absent":
         return
     if text is None:
@@ -1397,7 +1400,7 @@ def detect_mcp_servers_with_diagnostics(project, host) -> tuple[dict[str, str], 
         claude_json = claude_home / ".claude.json"
         if not claude_json.exists() and not os.environ.get("CLAUDE_CONFIG_DIR"):
             claude_json = claude_home.parent / ".claude.json"
-        data, st = _bounded_read_json(claude_json, allowed_root=claude_json.parent)
+        data, st = _bounded_read_json(claude_json, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=claude_json.parent)
         if st == "ok" and data is not None:
             _merge_mcp_json_servers(data, servers, diagnostics, "claude.json")
             projects_map = data.get("projects")
@@ -1432,7 +1435,7 @@ def detect_mcp_servers_with_diagnostics(project, host) -> tuple[dict[str, str], 
         elif st == "invalid":
             diagnostics.append(f"unreadable:{p_root.name}/mcp_config.json")
     agy_home = _agy_home_dir()
-    u_data, u_st = _bounded_read_json(agy_home / "mcp_config.json", allowed_root=agy_home)
+    u_data, u_st = _bounded_read_json(agy_home / "mcp_config.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=agy_home)
     if u_st == "ok" and u_data is not None:
         _merge_mcp_json_servers(u_data, servers, diagnostics, "mcp_config.json")
     elif u_st == "invalid":
@@ -1456,7 +1459,7 @@ def _codex_table_enabled(plugin_names: tuple[str, ...]) -> dict[str, bool]:
     """Check Codex config.toml [plugins."<name>@..."] enabled = true without requiring cache dir."""
     result = {name: False for name in plugin_names}
     codex_home = _codex_home_dir()
-    text, state = _bounded_read_text(codex_home / "config.toml", allowed_root=codex_home)
+    text, state = _bounded_read_text(codex_home / "config.toml", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=codex_home)
     if state != "ok" or text is None:
         return result
     enabled_map = _codex_enabled_plugins_map(text)
@@ -1502,7 +1505,7 @@ def detect_companions(project, host) -> dict[str, bool]:
             return companions
 
         codex_home = _codex_home_dir()
-        text, state = _bounded_read_text(codex_home / "config.toml", allowed_root=codex_home)
+        text, state = _bounded_read_text(codex_home / "config.toml", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=codex_home)
         if state != "ok" or text is None:
             return companions
         enabled_map = _codex_enabled_plugins_map(text)
