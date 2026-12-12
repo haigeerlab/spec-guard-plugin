@@ -77,6 +77,25 @@ class Fallback(unittest.TestCase):
             (home / ".spec-guard" / "proposal-closeout").mkdir(parents=True)
             self.assertEqual(state_paths.legacy_in_use(), [])
 
+    def test_state_dir_degrades_gracefully_on_exists_permission_error(self):
+        with Home() as home:
+            legacy = home / ".local" / "state" / "spec-guard" / "x"
+            expected = home / ".spec-guard" / "x"
+
+            with mock.patch.object(Path, "exists", side_effect=PermissionError("denied")):
+                self.assertEqual(state_paths.state_dir("x", legacy), expected)
+                self.assertEqual(state_paths.legacy_in_use(), [])
+
+            orig_exists = Path.exists
+
+            def legacy_only_denied(path_obj):
+                if path_obj == legacy:
+                    raise PermissionError("denied")
+                return orig_exists(path_obj)
+
+            with mock.patch.object(Path, "exists", autospec=True, side_effect=legacy_only_denied):
+                self.assertEqual(state_paths.state_dir("x", legacy), expected)
+
 
 class Callers(unittest.TestCase):
     """Defaults for users with no override are byte-for-byte today's paths."""

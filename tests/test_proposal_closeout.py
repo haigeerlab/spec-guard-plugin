@@ -239,6 +239,26 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(result["state"], "already-closed")
         self.assertNotIn("digest", result)
 
+    def test_a_closed_issue_short_circuits_before_calling_prover(self):
+        calls = []
+        tracker = TrackerRead("verified", issue_id=125, stage=PROMOTED_STAGE,
+                              proposal_id=PROPOSAL_ID, platform="github",
+                              target="octo/repo", closed=True)
+        pub = Publication("published", review_commit=REVIEW, proposal=proposal())
+
+        def counting_prover(*a, **k):
+            calls.append(a)
+            return Proof("proved", review_commit=REVIEW, proposal_id=PROPOSAL_ID,
+                         module_id=PROPOSAL_ID, promotion_commit=PROMOTION)
+
+        result = build_preview(
+            ".", PROPOSAL_ID, "github", "octo/repo", FakeAdapter(),
+            publication_reader=lambda *a, **k: pub,
+            tracker_reader=lambda *a, **k: tracker,
+            prover=counting_prover)
+        self.assertEqual(result["state"], "already-closed")
+        self.assertEqual(calls, [])
+
     def test_a_refused_promotion_blocks_and_keeps_the_proof_diagnostic(self):
         for state, diagnostic in (("not-promoted", "promotion-not-found"),
                                   ("stale", "proposal-baseline-drifted"),
@@ -1181,6 +1201,88 @@ class ScanTests(unittest.TestCase):
         for forbidden in ("create_comment", "set_stage", "set_closed", "os.open",
                           "write_text", "_write_journal"):
             self.assertNotIn(forbidden, source)
+
+    def test_scan_short_circuits_closed_items_without_proving_and_proves_open_items(self):
+        proved_ids = []
+        pool = PublicationPool(
+            "published", review_commit=REVIEW,
+            publications=[
+                Publication("published", review_commit=REVIEW, proposal=named("alpha2")),
+                Publication("published", review_commit=REVIEW, proposal=named("beta")),
+            ],
+        )
+        trackers = {
+            "alpha2": item("alpha2", closed=True, issue_id=11),
+            "beta": item("beta", closed=False, issue_id=12),
+        }
+
+        def prover(project, proposal_id, *a, **k):
+            proved_ids.append(proposal_id)
+            return Proof("proved", review_commit=REVIEW, proposal_id=proposal_id,
+                         module_id=proposal_id, promotion_commit=PROMOTION)
+
+        result = scan(".", "github", "octo/repo", FakeAdapter(),
+                      pool_reader=lambda *a, **k: pool,
+                      tracker_reader=lambda p, *a, **k: trackers[p.proposal_id],
+                      prover=prover)
+        self.assertEqual(proved_ids, ["beta"])
+        self.assertEqual(result["items"], [
+            {"proposalId": "alpha2", "state": "already-closed"},
+            {"proposalId": "beta", "state": "closeout-pending", "issueId": 12},
+        ])
+        self.assertEqual(result["pending"], ["beta"])
+
+    def test_scan_lists_issues_once_across_multiple_proposals(self):
+        closed_prop = named("alpha2")
+        open_prop = named("beta")
+        pool = PublicationPool(
+            "published", review_commit=REVIEW,
+            publications=[
+                Publication("published", review_commit=REVIEW, proposal=closed_prop),
+                Publication("published", review_commit=REVIEW, proposal=open_prop),
+            ],
+        )
+
+        def gh_issue(num, prop, state, stage):
+            return {
+                "number": num,
+                "state": state,
+                "body": "Proposal\n\n" + prop.marker + "\n",
+                "labels": [{"name": stage}, {"name": "proposal"}],
+                "url": f"https://github.com/octo/repo/issues/{num}",
+                "repository": {"full_name": "octo/repo"},
+            }
+
+        adapter = FakeAdapter(issues=[
+            gh_issue(21, closed_prop, "closed", PROMOTED_STAGE),
+            gh_issue(22, open_prop, "open", ACCEPTED),
+        ])
+        list_calls = 0
+        orig_list = adapter.list_issues
+
+        def counting_list():
+            nonlocal list_calls
+            list_calls += 1
+            return orig_list()
+
+        adapter.list_issues = counting_list
+        proved_ids = []
+
+        def prover(project, proposal_id, *a, **k):
+            proved_ids.append(proposal_id)
+            return Proof("proved", review_commit=REVIEW, proposal_id=proposal_id,
+                         module_id=proposal_id, promotion_commit=PROMOTION)
+
+        result = scan(".", "github", "octo/repo", adapter,
+                      pool_reader=lambda *a, **k: pool,
+                      prover=prover)
+        self.assertEqual(list_calls, 1)
+        self.assertEqual(proved_ids, ["beta"])
+        self.assertEqual(result["items"], [
+            {"proposalId": "alpha2", "state": "already-closed"},
+            {"proposalId": "beta", "state": "closeout-pending", "issueId": 22},
+        ])
+        self.assertEqual(result["pending"], ["beta"])
 
 
 class ScanCommandTests(unittest.TestCase):

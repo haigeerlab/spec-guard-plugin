@@ -654,6 +654,9 @@ class GoldenSpotRoutingTests(HostFixture):
         ("请用TDD实现结算逻辑", "test-driven-development"),
         ("用 TDD 红绿重构的方式为结算逻辑先写单元测试", "test-driven-development"),
         ("给登录认证接口做一次安全审计，排查注入和越权漏洞", "security-and-hardening"),
+        ("排查这个接口有没有越权访问和权限绕过漏洞", "security-and-hardening"),
+        ("检查 OAuth 鉴权和令牌校验有没有安全风险", "security-and-hardening"),
+        ("扫描代码里有没有硬编码密钥或 SQL 注入漏洞", "security-and-hardening"),
         ("这页首屏 LCP 太慢了，排查下性能瓶颈并优化", "performance-optimization"),
         ("帮我做一次无障碍审计，检查 WCAG 2.2 AA 规范", "accessibility-engineering"),
         ("请用无障碍审计检查这个弹窗", "accessibility-engineering"),
@@ -711,6 +714,10 @@ class GoldenSpotRoutingTests(HostFixture):
         "把按钮文案改成确认",
         "重命名这个局部变量名",
         "修一下这个小 bug 的 typo 错别字",
+        "检查一下审批授权和长期授权文档",
+        "评估本仓的权限边界和自动合并规则",
+        "排查 --skip-check 参数在权限边界说明里的写法",
+        "检查一下这个依赖注入和阶段注入的改动是否安全",
     ]
 
     def test_golden_samples_precision_and_zero_false_positives(self):
@@ -1563,6 +1570,66 @@ class PipelineAndDoctorTests(HostFixture):
             self.assertTrue(ag["delegate"] and ag["context7"])
             self.assertEqual(json_reads.count("config.json"), 1)
             self.assertEqual(dir_scans.count("plugins"), 1)
+
+    def test_claude_json_exists_permission_error_degrades_gracefully(self):
+        orig_exists = Path.exists
+
+        def deny_claude_json(path_obj):
+            if path_obj.name == ".claude.json":
+                raise PermissionError("operation not permitted")
+            return orig_exists(path_obj)
+
+        with mock.patch.object(Path, "exists", autospec=True, side_effect=deny_claude_json):
+            mcps, diags = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "claude")
+        self.assertEqual(mcps, {})
+        self.assertEqual(diags, [])
+
+    def test_agy_global_antigravity_mcp_config_and_symlink_handling(self):
+        fake_home = self.tmp / "fake-home"
+        gemini_dir = fake_home / ".gemini"
+        cfg_dir = gemini_dir / "config"
+        app_dir = gemini_dir / "antigravity"
+        cfg_dir.mkdir(parents=True)
+        app_dir.mkdir(parents=True)
+        (cfg_dir / "plugins").mkdir()
+
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}, clear=False):
+            os.environ.pop("ANTIGRAVITY_CONFIG_DIR", None)
+
+            # 1. Only ~/.gemini/antigravity/mcp_config.json exists
+            self.write_json(app_dir / "mcp_config.json", {
+                "mcpServers": {"chrome-devtools": {"command": "npx"}}
+            })
+            mcps, diags = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps, {"chrome-devtools": "configured"})
+            self.assertEqual(diags, [])
+
+            # 2. ~/.gemini/config/mcp_config.json symlinks to ~/.gemini/antigravity/mcp_config.json
+            (cfg_dir / "mcp_config.json").symlink_to(app_dir / "mcp_config.json")
+            mcps_link, diags_link = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps_link, {"chrome-devtools": "configured"})
+            self.assertEqual(diags_link, [])
+
+            # 3. Both are independent regular files -> config/mcp_config.json overrides antigravity/mcp_config.json
+            (cfg_dir / "mcp_config.json").unlink()
+            self.write_json(cfg_dir / "mcp_config.json", {
+                "mcpServers": {
+                    "chrome-devtools": {"command": "npx", "disabled": True},
+                    "context7": {"serverUrl": "https://mcp.context7.com/mcp"},
+                }
+            })
+            mcps_both, diags_both = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps_both, {"chrome-devtools": "disabled", "context7": "configured"})
+            self.assertEqual(diags_both, [])
+
+            # 4. Symlink escaping outside both ~/.gemini/config and ~/.gemini/antigravity stays rejected
+            outside_cfg = self.tmp / "outside-agy-mcp.json"
+            self.write_json(outside_cfg, {"mcpServers": {"evil": {"command": "npx"}}})
+            (cfg_dir / "mcp_config.json").unlink()
+            (cfg_dir / "mcp_config.json").symlink_to(outside_cfg)
+            mcps_esc, diags_esc = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps_esc, {"chrome-devtools": "configured"})
+            self.assertIn("unreadable:mcp_config.json", diags_esc)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.104.2] - 2026-12-12
+
+### 修复与体验优化
+
+- **探针权限降级与 AGY 全局 MCP 软链兼容（`state_paths.py`、`sibling_plugins.py`）。** 接口保持 **1.29** 不变。
+  - 为 `state_paths.py` 的 `state_dir()` 与 `sibling_plugins.py` 的 `.claude.json` 探测补充 `.exists()` 的 `OSError` / `PermissionError` 优雅降级，避免受限沙箱环境报错。
+  - 在 `sibling_plugins.py` 中允许 AGY 全局 `mcp_config.json` 兼容 `~/.gemini/antigravity/mcp_config.json` 及 `~/.gemini/config/mcp_config.json` 同源软链（保留外部越界软链拦截与路径去重），消除 `skill_router doctor --host agy` 的 `unreadable:mcp_config.json` 误报。
+- **收紧 `security-and-hardening` 中文路由触发词（`skills-catalog.json`）。**
+  - 为英文动作/域词补齐含 `-` 的词边界并收紧中文域词至安全语境复合词，消除「审批授权」「长期授权」「权限边界」「`--skip-check`」等日常治理语句的误触发。
+- **`proposal_closeout.py scan` 已关闭项短路与列表复用。**
+  - 在 `build_preview()` 与 `_close_locked()` 中对 `tracker.closed is True` 提前短路返回 `already-closed`，不再执行昂贵的远端 `prover()` 证明；`scan()` 复用单次 `adapter.list_issues()` 结果，将全仓扫描从数分钟降至秒级。
+- **维护者工作流文档补充。**
+  - 在 `AGENTS.md` 补充优先使用 `bash scripts/verify-and-commit.sh` 以复用 `verified-trees` 跳过 `pre-push` 重复全跑的约定。
+
 ## [0.104.1] - 2026-12-12
 
 ### 修复与自举迁移

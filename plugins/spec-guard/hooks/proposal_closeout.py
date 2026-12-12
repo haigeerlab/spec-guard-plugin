@@ -145,6 +145,23 @@ def adapter_tracker_reader(adapter):
     return reader
 
 
+def _cached_adapter_tracker_reader(adapter):
+    """Read the tracker once per scan and reuse that listing across Proposals."""
+    cached_page = None
+
+    def reader(proposal, platform, target):
+        nonlocal cached_page
+        if cached_page is None:
+            try:
+                cached_page = adapter.list_issues()
+            except Exception as error:
+                if is_defect(error):
+                    raise
+                cached_page = {"complete": False, "issues": []}
+        return recover_tracker_issue(proposal, platform, target, cached_page)
+    return reader
+
+
 def _rejection(error):
     """A platform that said no outright, rather than a result we could not read.
 
@@ -201,6 +218,8 @@ def build_preview(project, proposal_id, backend, target, adapter, remote="origin
             return _blocked("conflict" if code == MARKER_AMBIGUOUS else "invalid", code)
         state = state if state in TRACKER_CODES else "unknown"
         return _blocked(state, TRACKER_CODES[state])
+    if tracker.closed is True:
+        return _blocked("already-closed")
 
     proof = prover(project, proposal_id, backend, target, remote,
                    tracker_reader=reader)
@@ -253,12 +272,13 @@ def scan(project, backend, target, adapter, remote="origin", source="explicit", 
         return {"state": state, "diagnostic": "proposal-pool-%s" % state}
     items = []
     pending = []
+    reader = tracker_reader or _cached_adapter_tracker_reader(adapter)
     for publication in pool.publications:
         proposal_id = publication.proposal.proposal_id
         result = build_preview(project, proposal_id, backend, target, adapter,
                                remote=remote, source=source, host=host,
                                publication_reader=lambda *a, _p=publication, **k: _p,
-                               tracker_reader=tracker_reader, prover=prover)
+                               tracker_reader=reader, prover=prover)
         entry = {"proposalId": proposal_id}
         if result.get("state") == "preview":
             entry["state"] = "closeout-pending"
@@ -419,6 +439,8 @@ def _close_locked(preview, project, adapter, path, backend, target, remote,
         if is_defect(error):
             raise
         return _rejection(error) or _blocked("unknown", "issue-unreadable")
+    if tracker.closed is True:
+        return _blocked("already-closed")
 
     proof = prover(project, preview["proposalId"], backend, target, remote,
                    tracker_reader=reader)

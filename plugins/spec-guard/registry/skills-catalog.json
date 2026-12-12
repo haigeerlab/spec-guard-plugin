@@ -141,10 +141,10 @@
         "enabled": true,
         "priority": 92,
         "actionPatterns": [
-          "审计|检查|加固|排查|评估|扫描|校验|防护|audit|harden|review|check|secure|prevent"
+          "审计|检查|加固|排查|评估|扫描|校验|防护|(?<![A-Za-z0-9_-])(?:audit|harden|review|check|secure|prevent)(?![A-Za-z0-9_-])"
         ],
         "domainPatterns": [
-          "安全|漏洞|鉴权|认证|授权|权限|密钥|令牌|注入|(?<![A-Za-z0-9_])(?:csrf|xss|ssrf|owasp|auth)(?![A-Za-z0-9_])|cookie|session|token|secret|vulnerability"
+          "安全(?:漏洞|风险|隐患|加固|防护|审计|合规|基线|策略|问题)|漏洞|鉴权|(?:登录|身份|用户|接口)认证|认证(?:接口|流程|逻辑|机制|漏洞|绕过|体系)|越权|提权|权限(?:控制|校验|绕过|提升|隔离|模型|滥用)|访问控制|(?:oauth|接口|token|令牌|会话|身份)授权|授权(?:绕过|校验|漏洞|逻辑|机制)|(?:sql|命令|代码|脚本|prompt|提示词|模板|ldap|xpath|crlf|头|参数)\\s*注入|注入(?:漏洞|攻击|风险|防护)|密钥(?:泄露|管理|轮换|存储|保护|硬编码|明文|安全)|硬编码密钥|私钥|敏感凭证|凭证泄露|令牌(?:泄露|校验|伪造|失效|刷新|安全)|(?<![A-Za-z0-9_-])(?:csrf|xss|ssrf|owasp|auth|cookie|session|token|secret|vulnerability)(?![A-Za-z0-9_-])"
         ],
         "strongPatterns": [
           "(?:检查|审计|排查|修复|防护|prevent|audit|check|fix|harden|scan).{0,16}(?<![A-Za-z0-9_])(?:owasp|sql\\s*注入|xss|csrf)(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?:owasp|sql\\s*注入|xss|csrf)(?![A-Za-z0-9_]).{0,16}(?:漏洞|审计|检查|防护|风险|fix|audit|check)|安全审计|漏洞扫描"

@@ -300,14 +300,24 @@ def _within_root(candidate: Path, root: Path) -> Path | None:
         return None
 
 
+def _within_allowed_roots(candidate: Path, allowed_root: Path | tuple[Path, ...]) -> Path | None:
+    """Resolve `candidate` and confirm it stays within at least one allowed root and is a regular file."""
+    roots = allowed_root if isinstance(allowed_root, tuple) else (allowed_root,)
+    for root in roots:
+        resolved = _within_root(candidate, root)
+        if resolved is not None:
+            return resolved
+    return None
+
+
 def _bounded_read_text(
     path: Path,
     max_bytes: int = MAX_CONFIG_BYTES,
-    allowed_root: Path | None = None,
+    allowed_root: Path | tuple[Path, ...] | None = None,
 ) -> tuple[str | None, str]:
     """Read UTF-8 text from a verified regular file up to `max_bytes`. Returns (text, state)."""
     if allowed_root is not None:
-        target = _within_root(path, allowed_root)
+        target = _within_allowed_roots(path, allowed_root)
         if target is None:
             return (None, "invalid" if os.path.lexists(path) else "absent")
     else:
@@ -342,7 +352,7 @@ def _bounded_read_text(
 def _bounded_read_json(
     path: Path,
     max_bytes: int = MAX_CONFIG_BYTES,
-    allowed_root: Path | None = None,
+    allowed_root: Path | tuple[Path, ...] | None = None,
 ) -> tuple[dict | None, str]:
     text, state = _bounded_read_text(path, max_bytes=max_bytes, allowed_root=allowed_root)
     if state == "absent":
@@ -399,6 +409,15 @@ def _codex_home_dir() -> Path:
 
 def _agy_home_dir() -> Path:
     return Path(os.environ.get("ANTIGRAVITY_CONFIG_DIR") or Path.home() / ".gemini" / "config")
+
+
+def _agy_antigravity_dir(agy_home: Path) -> Path | None:
+    """Sibling Antigravity app-data dir (`~/.gemini/antigravity`) when using `~/.gemini/config`."""
+    if not os.environ.get("ANTIGRAVITY_CONFIG_DIR"):
+        return agy_home.parent / "antigravity"
+    if agy_home.name == "config" and agy_home.parent.name == ".gemini":
+        return agy_home.parent / "antigravity"
+    return None
 
 
 def _main_checkout_local_settings_bounded(project: Path) -> tuple[Path, ...]:
@@ -1398,7 +1417,11 @@ def detect_mcp_servers_with_diagnostics(project, host) -> tuple[dict[str, str], 
                 diagnostics.append(f"unreadable:{p_root.name}/.mcp.json")
         claude_home = _claude_home_dir()
         claude_json = claude_home / ".claude.json"
-        if not claude_json.exists() and not os.environ.get("CLAUDE_CONFIG_DIR"):
+        try:
+            has_claude_json = claude_json.exists()
+        except OSError:
+            has_claude_json = False
+        if not has_claude_json and not os.environ.get("CLAUDE_CONFIG_DIR"):
             claude_json = claude_home.parent / ".claude.json"
         data, st = _bounded_read_json(claude_json, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=claude_json.parent)
         if st == "ok" and data is not None:
@@ -1435,11 +1458,24 @@ def detect_mcp_servers_with_diagnostics(project, host) -> tuple[dict[str, str], 
         elif st == "invalid":
             diagnostics.append(f"unreadable:{p_root.name}/mcp_config.json")
     agy_home = _agy_home_dir()
-    u_data, u_st = _bounded_read_json(agy_home / "mcp_config.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=agy_home)
-    if u_st == "ok" and u_data is not None:
-        _merge_mcp_json_servers(u_data, servers, diagnostics, "mcp_config.json")
-    elif u_st == "invalid":
-        diagnostics.append("unreadable:mcp_config.json")
+    agy_app_dir = _agy_antigravity_dir(agy_home)
+    global_candidates: list[tuple[Path, Path | tuple[Path, ...], str]] = []
+    if agy_app_dir is not None:
+        global_candidates.append((agy_app_dir / "mcp_config.json", agy_app_dir, "antigravity/mcp_config.json"))
+    allowed_cfg_roots: Path | tuple[Path, ...] = (agy_home, agy_app_dir) if agy_app_dir is not None else agy_home
+    global_candidates.append((agy_home / "mcp_config.json", allowed_cfg_roots, "mcp_config.json"))
+    seen_real: set[Path] = set()
+    for cfg_path, cfg_roots, diag_label in global_candidates:
+        resolved = _within_allowed_roots(cfg_path, cfg_roots)
+        if resolved is not None:
+            if resolved in seen_real:
+                continue
+            seen_real.add(resolved)
+        u_data, u_st = _bounded_read_json(cfg_path, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=cfg_roots)
+        if u_st == "ok" and u_data is not None:
+            _merge_mcp_json_servers(u_data, servers, diagnostics, diag_label)
+        elif u_st == "invalid":
+            diagnostics.append(f"unreadable:{diag_label}")
     agents_proj = _resolve_dir_within_root(proj / ".agents", proj, strict_child=True, no_symlink=True)
     if agents_proj is not None:
         p_data, p_st = _bounded_read_json(agents_proj / "mcp_config.json", allowed_root=agents_proj)
