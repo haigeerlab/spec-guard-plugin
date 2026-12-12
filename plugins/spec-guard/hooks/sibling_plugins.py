@@ -1459,10 +1459,10 @@ def detect_mcp_servers_with_diagnostics(project, host) -> tuple[dict[str, str], 
             diagnostics.append(f"unreadable:{p_root.name}/mcp_config.json")
     agy_home = _agy_home_dir()
     agy_app_dir = _agy_antigravity_dir(agy_home)
+    allowed_cfg_roots: Path | tuple[Path, ...] = (agy_home, agy_app_dir) if agy_app_dir is not None else agy_home
     global_candidates: list[tuple[Path, Path | tuple[Path, ...], str]] = []
     if agy_app_dir is not None:
-        global_candidates.append((agy_app_dir / "mcp_config.json", agy_app_dir, "antigravity/mcp_config.json"))
-    allowed_cfg_roots: Path | tuple[Path, ...] = (agy_home, agy_app_dir) if agy_app_dir is not None else agy_home
+        global_candidates.append((agy_app_dir / "mcp_config.json", allowed_cfg_roots, "antigravity/mcp_config.json"))
     global_candidates.append((agy_home / "mcp_config.json", allowed_cfg_roots, "mcp_config.json"))
     seen_real: set[Path] = set()
     for cfg_path, cfg_roots, diag_label in global_candidates:

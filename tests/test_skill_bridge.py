@@ -1631,6 +1631,24 @@ class PipelineAndDoctorTests(HostFixture):
             self.assertEqual(mcps_esc, {"chrome-devtools": "configured"})
             self.assertIn("unreadable:mcp_config.json", diags_esc)
 
+            # 5. Reverse symlink: ~/.gemini/antigravity/mcp_config.json -> ~/.gemini/config/mcp_config.json (regular file)
+            (app_dir / "mcp_config.json").unlink()
+            (cfg_dir / "mcp_config.json").unlink()
+            self.write_json(cfg_dir / "mcp_config.json", {
+                "mcpServers": {"chrome-devtools": {"command": "npx"}, "context7": {"serverUrl": "https://mcp.context7.com/mcp"}}
+            })
+            (app_dir / "mcp_config.json").symlink_to(cfg_dir / "mcp_config.json")
+            mcps_rev, diags_rev = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps_rev, {"chrome-devtools": "configured", "context7": "configured"})
+            self.assertEqual(diags_rev, [])
+
+            # 6. Outside symlink at ~/.gemini/antigravity/mcp_config.json stays rejected
+            (app_dir / "mcp_config.json").unlink()
+            (app_dir / "mcp_config.json").symlink_to(outside_cfg)
+            mcps_app_esc, diags_app_esc = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
+            self.assertEqual(mcps_app_esc, {"chrome-devtools": "configured", "context7": "configured"})
+            self.assertIn("unreadable:antigravity/mcp_config.json", diags_app_esc)
+
 
 if __name__ == "__main__":
     unittest.main()

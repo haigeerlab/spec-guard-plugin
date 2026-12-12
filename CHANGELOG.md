@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.104.3] - 2026-12-12
+
+### 修复
+
+- **对称放行 AGY `antigravity/mcp_config.json -> config/mcp_config.json` 反向软链。** 接口保持 **1.29** 不变。
+  - 在 `plugins/spec-guard/hooks/sibling_plugins.py` 中对 `~/.gemini/antigravity/mcp_config.json` 与 `~/.gemini/config/mcp_config.json` 均对称使用 `(agy_home, agy_app_dir)` 允许根目录集合并结合 `seen_real` 去重，彻底消除实际环境下 `antigravity/mcp_config.json` 指向 `config/mcp_config.json` 时 `skill_router doctor --host agy` 仍报 `unreadable:antigravity/mcp_config.json` 的问题；外部越界软链仍保持拦截。
+
 ## [0.104.2] - 2026-12-12
 
 ### 修复与体验优化
