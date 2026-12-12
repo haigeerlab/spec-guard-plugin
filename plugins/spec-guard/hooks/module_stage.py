@@ -1400,34 +1400,6 @@ def design_outline_line(root: Path, module: str | None, stage: str, zh: bool) ->
     return ("design-outline", tuple(findings)), "\n".join(head + _outline_message(module, f, zh) for f in findings)
 
 
-SKILL_LATER_ZH, SKILL_LATER_EN = "用过的写 todo 时补进「Skill 使用记录」", "write the ones used into the todo's Skill log when you write it"
-SKILL_NOW_ZH, SKILL_NOW_EN = "用过的记进 todo 的「Skill 使用记录」", "record the ones used in the todo's Skill log"
-# sg-skill-map (rules 2, 3a): the skills named at each position, with their conditions as plain words (never parsed)
-SKILL_TABLE = {
-    "review-first": ("装了 delegate 时用 `delegate:review`；没装就开宿主全新子会话审，都不行写明没有审查者",
-                     "with delegate installed use `delegate:review`; without it a fresh host subsession reviews it, and "
-                     "with neither record that no reviewer was available"),
-    "confirm": ("interview-me（重要需求必用，其余在信息不全时用）、idea-refine（想法还粗时）、spec-driven-development",
-                "interview-me (always for an important requirement, otherwise when something is missing), idea-refine "
-                "(while the idea is still rough), spec-driven-development"),
-    "overall": ("source-driven-development、api-and-interface-design、documentation-and-adrs；画图用 artifact-diagramming",
-                "source-driven-development, api-and-interface-design, documentation-and-adrs; artifact-diagramming for "
-                "diagrams"),
-    "design": ("security-and-hardening（技术方案要送审时）、doubt-driven-development（关键假设）、deprecation-and-migration（涉及数据迁移时）",
-               "security-and-hardening (when the design is reviewed), doubt-driven-development (key assumptions), "
-               "deprecation-and-migration (for a data migration)"),
-    "build": ("incremental-implementation、test-driven-development、frontend-ui-engineering（改前端时）；碰到画图、数据迁移、"
-              "登录权限、浏览器验证、性能、文档时先在已装插件里找 skill，找不到记「没有现成的 skill，按常规做法来」",
-              "incremental-implementation, test-driven-development, frontend-ui-engineering (for front-end changes); for "
-              "diagrams, data migrations, login and permissions, browser checks, performance or documents look for a "
-              "skill among the installed plugins first, and with none record \"no existing skill, done the usual way\""),
-    "final": ("browser-testing-with-devtools（回归里有 `ai-operate` 用例时）、performance-optimization（有性能要求时）、"
-              "git-workflow-and-versioning、ci-cd-and-automation",
-              "browser-testing-with-devtools (with `ai-operate` regression cases), performance-optimization (with "
-              "performance requirements), git-workflow-and-versioning, ci-cd-and-automation"),
-}
-
-
 SKILL_LOG_SECTIONS = ("Skill 使用记录", "Skill log")
 SKILL_NONE = ("没有现成的 skill，按常规做法来", "no existing skill, done the usual way")
 SKILL_SPLIT = re.compile(r"[、，,；;]")
@@ -1488,16 +1460,16 @@ def skill_position(root: Path, module: str | None, stage: str) -> str | None:
     return None
 
 
-def skill_line(root: Path, module: str | None, stage: str, zh: bool) -> str:
-    """sg-skill-map: the one "- Skill:" line for the position, "" without one."""
+def skill_line(root: Path, module: str | None, stage: str, zh: bool, host: str | None = None) -> str:
+    """skill-bridge-hooks: compute the host- and install-aware `- Skill:` line via skill_router.route_pipeline."""
     position = skill_position(root, module, stage)
     if position is None:
         return ""
-    names = SKILL_TABLE[position][0 if zh else 1]
-    later = position in ("review-first", "confirm", "overall", "design")
-    if zh:
-        return "- Skill：%s；%s。" % (names, SKILL_LATER_ZH if later else SKILL_NOW_ZH)
-    return "- Skill: %s; %s." % (names, SKILL_LATER_EN if later else SKILL_NOW_EN)
+    import skill_router
+    resolved_host = skill_router.resolve_host(host)
+    catalog, profiles = skill_router.load_registry()
+    env_snapshot = skill_router.probe_environment(root, resolved_host)
+    return skill_router.route_pipeline(position, resolved_host, env_snapshot, catalog, profiles, zh=zh)["line"]
 
 
 def skill_reminder_line(root: Path, module: str | None, stage: str, zh: bool) -> tuple:
@@ -2705,7 +2677,7 @@ def documentation_check_line(module: str, cmd: dict, zh: bool) -> str:
 
 
 def role_view(root: Path, kind: str, module: str | None, by_id: dict, cmd: dict, review_step: str = "",
-              zh: bool = False) -> tuple:
+              zh: bool = False, host: str | None = None, precomputed_skill_line: str | None = None) -> tuple:
     """checkout-role: (lines, next step) for a checkout with a role; the project-wide selection is not touched.
 
     A module checkout is told only about its own module; a coordinator keeps any review constraint and is never
@@ -2751,8 +2723,9 @@ def role_view(root: Path, kind: str, module: str | None, by_id: dict, cmd: dict,
     review_line, own_step, _spec, _plan = review_hint(root, module, stage, cmd, zh)
     if review_line:
         lines.append(review_line)
-    if skill_line(root, module, stage, zh):  # sg-skill-map: a module checkout is told its own module's skills
-        lines.append(skill_line(root, module, stage, zh))
+    sk_line = precomputed_skill_line if precomputed_skill_line is not None else skill_line(root, module, stage, zh, host=host)
+    if sk_line:  # sg-skill-map: a module checkout is told its own module's skills
+        lines.append(sk_line)
     if skill_reminder_line(root, module, stage, zh)[1]:
         lines.append(skill_reminder_line(root, module, stage, zh)[1])
     approval = design_waits(root, module, stage)
@@ -2806,19 +2779,24 @@ def state_key(*facts) -> str:
     return "%08x" % zlib.crc32(repr(facts).encode("utf-8"))
 
 
-def _role_facts(root: Path, kind: str, module: str | None, by_id: dict, cmd: dict, zh: bool) -> tuple:
+def _role_facts(root: Path, kind: str, module: str | None, by_id: dict, cmd: dict, zh: bool,
+                host: str | None = None, precomputed_skill_line: str | None = None) -> tuple:
     """What a role checkout is told about, without the counts its lines carry."""
     state = by_id.get(module) if kind == "module" else None
     if state is None:
         return kind, module
     stage = state["stage"]
+    if stage == "DONE" and requirement_wait(root, module):
+        stage = "MODULE_DONE"
     if stage == "DONE" or state["suspended"]:
         return kind, module, stage, state["suspended"], requirement_wait(root, module)
     _line, _step, spec_review, plan_review = review_hint(root, module, stage, cmd, zh)
+    role_sk = precomputed_skill_line if precomputed_skill_line is not None else skill_line(root, module, stage, zh, host=host)
     return (kind, module, stage, spec_review, plan_review, stop_node(root, module, stage, spec_review, plan_review),
             next_gate(root, module) if stage == "BUILDING" else None, requirement_wait(root, module),
             design_fact(root, module, stage), regression_line(root, module, stage, zh)[0],
             author_line(root, module, stage, zh)[0], verification_line(root, module, stage, zh)[0],
+            role_sk,
             skill_position(root, module, stage),  # sg-skill-map: review-first -> confirm may change nothing else
             skill_reminder_line(root, module, stage, zh)[0])
 
@@ -3221,7 +3199,15 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                      % safe_fragment(active))
     active_state = by_id.get(active) if active else None
     static_notes = tuple(notes)
-    role_facts = _role_facts(root, role_kind, role_id, by_id, cmd, zh)
+    role_skill_line: str | None = None
+    if role_kind == "module" and role_id in by_id and not by_id[role_id]["suspended"]:
+        _r_stage = by_id[role_id]["stage"]
+        if _r_stage == "DONE" and requirement_wait(root, role_id):
+            _r_stage = "MODULE_DONE"
+        if _r_stage != "DONE":
+            role_skill_line = skill_line(root, role_id, _r_stage, zh, host=host)
+    role_facts = _role_facts(root, role_kind, role_id, by_id, cmd, zh, host=host,
+                             precomputed_skill_line=role_skill_line)
     no_todo_note = ""
     if active_state and active_state["stage"] == "DONE" and plan_without_todo(active_state):
         no_todo_note = ("- activeModule `%s` 有 Plan 但没有 `tasks/%s/todo.md`，所以按已完成计；还有工作要做就补上 todo。"
@@ -3289,7 +3275,8 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                         + ("\n建议下一步: " if zh else "\nSuggested next step: ") + wait_step
                         + stop_rules_block("spec-review", zh))
         if role_kind in ("module", "coordinator"):
-            role_lines, role_step = role_view(root, role_kind, role_id, by_id, cmd, zh=zh)
+            role_lines, role_step = role_view(root, role_kind, role_id, by_id, cmd, zh=zh, host=host,
+                                              precomputed_skill_line=role_skill_line)
             head = "当前阶段: **DONE**\n\n- 能力图: 已有\n" if zh else "Current stage: **DONE**\n\n- Capability map: present\n"
             return (head + counts + "\n" + "".join(n + "\n" for n in notes + role_lines)
                     + ("\n建议下一步: " if zh else "\nSuggested next step: ") + role_step)
@@ -3430,7 +3417,8 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
         next_step += sections_sentence(root, stage, zh)  # project-sections
     next_step = review_step or next_step
     if role_kind in ("module", "coordinator"):
-        role_lines, next_step = role_view(root, role_kind, role_id, by_id, cmd, review_step, zh)
+        role_lines, next_step = role_view(root, role_kind, role_id, by_id, cmd, review_step, zh, host=host,
+                                          precomputed_skill_line=role_skill_line)
         notes = notes + role_lines
     # rules-at-nodes: a serial project at a node gets that node's stop rules; role views follow the collaboration plugin.
     node = None if lite_mode else stop_node(root, module, stage, spec_review, plan_review)
@@ -3460,7 +3448,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     do_fact, do_line = design_outline_line(root, module, stage, zh)
     if do_line:
         counts += "\n" + do_line
-    sk_line = skill_line(root, module, stage, zh) if module else ""
+    sk_line = skill_line(root, module, stage, zh, host=host) if module else ""
     if sk_line:
         counts += "\n" + sk_line
     sr_fact, sr_line = skill_reminder_line(root, module, stage, zh)
@@ -3497,6 +3485,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                       + ([ac_fact] if ac_fact else []) + ([rg_fact] if rg_fact else [])
                       + ([rl_fact] if rl_fact else []) + ([do_fact] if do_fact else [])
                       + ([sr_fact] if sr_fact else [])
+                      + ([sk_line] if sk_line else [])
                       + ([au_fact] if au_fact else []) + ([vf_fact] if vf_fact else []),
                 stage=stage, module=module, open=current["open"], zh=zh)
     if zh:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Read-only guidance for the local multi-spec convention.
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 
 # 触发事件由 hooks.json 的注册处用参数告诉本脚本（compact-phase-injection）：SessionStart 一项只在上下文压缩后触发；
 # 不带参数或其他值一律按 UserPromptSubmit，输出与改前逐字相同。
@@ -31,7 +32,7 @@ fi
 # 逐行匹配只用 bash 内建（不依赖 grep；审查 F12）：$2 是扩展正则，读不到文件即不匹配。
 file_has_line() {  # $1=文件 $2=正则
   local line pattern="$2"
-  [ -r "$1" ] || return 1
+  [ -f "$1" ] && [ -r "$1" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     [[ $line =~ $pattern ]] && return 0
   done < "$1"
@@ -40,11 +41,539 @@ file_has_line() {  # $1=文件 $2=正则
 
 has_block() {  # $1=目录，默认当前目录
   file_has_line "${1:-.}/CLAUDE.md" '^[[:space:]]*<!-- BEGIN:agent-skills-convention -->[[:space:]]*$' ||
-    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard-codex-convention -->[[:space:]]*$'
+    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard-codex-convention -->[[:space:]]*$' ||
+    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard -->[[:space:]]*$'
 }
 
 has_state() {  # $1=目录，默认当前目录
   file_has_line "${1:-.}/.agent/state.json" '"activeModule"[[:space:]]*:'
+}
+
+_jp_ws() {
+  local ch=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    case "$ch" in
+      ' '|$'\t'|$'\n'|$'\r') _JP_POS=$((_JP_POS + 1)) ;;
+      *) break ;;
+    esac
+  done
+}
+
+_jp_str() {
+  local ch="" esc="" hex="" oct="" dec="" cp=0
+  [ "${_JP_S:_JP_POS:1}" = '"' ] || return 1
+  _JP_POS=$((_JP_POS + 1))
+  _JP_TOK=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = '"' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      return 0
+    fi
+    if [ "$ch" = '\' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+      esc="${_JP_S:_JP_POS:1}"
+      case "$esc" in
+        '"') _JP_TOK="${_JP_TOK}"'"'; _JP_POS=$((_JP_POS + 1)) ;;
+        '\') _JP_TOK="${_JP_TOK}\\"; _JP_POS=$((_JP_POS + 1)) ;;
+        '/') _JP_TOK="${_JP_TOK}/"; _JP_POS=$((_JP_POS + 1)) ;;
+        b|f|n|r|t) _JP_TOK="${_JP_TOK}\\${esc}"; _JP_POS=$((_JP_POS + 1)) ;;
+        u)
+          hex="${_JP_S:$((_JP_POS + 1)):4}"
+          [[ $hex =~ ^[0-9a-fA-F]{4}$ ]] || return 1
+          cp=$((16#$hex))
+          if [ "$cp" -ge 32 ] && [ "$cp" -le 126 ]; then
+            printf -v oct '%03o' "$cp"
+            printf -v dec "\\$oct"
+            _JP_TOK="${_JP_TOK}${dec}"
+          else
+            _JP_TOK="${_JP_TOK}\\u${hex}"
+          fi
+          _JP_POS=$((_JP_POS + 5))
+          ;;
+        *) return 1 ;;
+      esac
+      continue
+    fi
+    case "$ch" in
+      [[:cntrl:]]) return 1 ;;
+    esac
+    _JP_TOK="${_JP_TOK}${ch}"
+    _JP_POS=$((_JP_POS + 1))
+  done
+  return 1
+}
+
+_jp_digits() {
+  local d=0 ch=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    case "$ch" in
+      [0-9]) _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"; _JP_POS=$((_JP_POS + 1)); d=1 ;;
+      *) break ;;
+    esac
+  done
+  [ "$d" -eq 1 ]
+}
+
+_jp_num() {
+  local ch=""
+  _JP_LAST_VAL=""
+  if [ "${_JP_S:_JP_POS:1}" = '-' ]; then
+    _JP_LAST_VAL="-"
+    _JP_POS=$((_JP_POS + 1))
+  fi
+  [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+  ch="${_JP_S:_JP_POS:1}"
+  if [ "$ch" = '0' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}0"
+    _JP_POS=$((_JP_POS + 1))
+  elif [[ $ch =~ ^[1-9]$ ]]; then
+    _jp_digits || return 1
+  else
+    return 1
+  fi
+  if [ "${_JP_S:_JP_POS:1}" = '.' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}."
+    _JP_POS=$((_JP_POS + 1))
+    _jp_digits || return 1
+  fi
+  ch="${_JP_S:_JP_POS:1}"
+  if [ "$ch" = 'e' ] || [ "$ch" = 'E' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"
+    _JP_POS=$((_JP_POS + 1))
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = '+' ] || [ "$ch" = '-' ]; then
+      _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"
+      _JP_POS=$((_JP_POS + 1))
+    fi
+    _jp_digits || return 1
+  fi
+  _JP_LAST_TYPE="num"
+  return 0
+}
+
+_jp_num_is_one() {
+  local s="$1" mant="" exp_str="" exp=0 sign=1 ed="" int_p="" frac_p="" digits="" lead=0 dec_pos=0
+  case "$s" in
+    -*) return 1 ;;
+  esac
+  case "$s" in
+    *e*) mant="${s%%e*}"; exp_str="${s#*e}" ;;
+    *E*) mant="${s%%E*}"; exp_str="${s#*E}" ;;
+    *) mant="$s" ;;
+  esac
+  if [ -n "$exp_str" ]; then
+    case "$exp_str" in
+      +*) ed="${exp_str#+}" ;;
+      -*) sign=-1; ed="${exp_str#-}" ;;
+      *) ed="$exp_str" ;;
+    esac
+    while :; do
+      case "$ed" in
+        0?*) ed="${ed#0}" ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$ed" ] && [ "${#ed}" -le 6 ] || return 1
+    exp=$((sign * ed))
+  fi
+  case "$mant" in
+    *.*) int_p="${mant%%.*}"; frac_p="${mant#*.}" ;;
+    *) int_p="$mant"; frac_p="" ;;
+  esac
+  digits="${int_p}${frac_p}"
+  dec_pos=$(( ${#int_p} + exp ))
+  while :; do
+    case "$digits" in
+      0*) digits="${digits#0}"; lead=$((lead + 1)) ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$digits" in
+      *0) digits="${digits%0}" ;;
+      *) break ;;
+    esac
+  done
+  [ "$digits" = "1" ] && [ $((dec_pos - lead)) -eq 1 ]
+}
+
+_jp_val() {
+  local ch="" k=""
+  _jp_ws
+  [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+  ch="${_JP_S:_JP_POS:1}"
+  case "$ch" in
+    '"')
+      _jp_str || return 1
+      _JP_LAST_TYPE="str"
+      _JP_LAST_VAL="$_JP_TOK"
+      return 0
+      ;;
+    '{')
+      [ "$_JP_DEPTH" -lt 64 ] || return 1
+      _JP_DEPTH=$((_JP_DEPTH + 1))
+      _JP_POS=$((_JP_POS + 1))
+      _jp_ws
+      if [ "${_JP_S:_JP_POS:1}" = '}' ]; then
+        _JP_POS=$((_JP_POS + 1))
+        _JP_DEPTH=$((_JP_DEPTH - 1))
+        _JP_LAST_TYPE="obj"
+        _JP_LAST_VAL=""
+        return 0
+      fi
+      while :; do
+        _jp_ws
+        _jp_str || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        k="$_JP_TOK"
+        _jp_ws
+        [ "${_JP_S:_JP_POS:1}" = ':' ] || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _JP_POS=$((_JP_POS + 1))
+        _jp_val || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _jp_ws
+        ch="${_JP_S:_JP_POS:1}"
+        if [ "$ch" = ',' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          continue
+        elif [ "$ch" = '}' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          _JP_LAST_TYPE="obj"
+          _JP_LAST_VAL=""
+          return 0
+        else
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          return 1
+        fi
+      done
+      ;;
+    '[')
+      [ "$_JP_DEPTH" -lt 64 ] || return 1
+      _JP_DEPTH=$((_JP_DEPTH + 1))
+      _JP_POS=$((_JP_POS + 1))
+      _jp_ws
+      if [ "${_JP_S:_JP_POS:1}" = ']' ]; then
+        _JP_POS=$((_JP_POS + 1))
+        _JP_DEPTH=$((_JP_DEPTH - 1))
+        _JP_LAST_TYPE="arr"
+        _JP_LAST_VAL=""
+        return 0
+      fi
+      while :; do
+        _jp_val || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _jp_ws
+        ch="${_JP_S:_JP_POS:1}"
+        if [ "$ch" = ',' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          continue
+        elif [ "$ch" = ']' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          _JP_LAST_TYPE="arr"
+          _JP_LAST_VAL=""
+          return 0
+        else
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          return 1
+        fi
+      done
+      ;;
+    t)
+      [ "${_JP_S:_JP_POS:4}" = "true" ] || return 1
+      _JP_POS=$((_JP_POS + 4)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="true"; return 0 ;;
+    f)
+      [ "${_JP_S:_JP_POS:5}" = "false" ] || return 1
+      _JP_POS=$((_JP_POS + 5)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="false"; return 0 ;;
+    n)
+      [ "${_JP_S:_JP_POS:4}" = "null" ] || return 1
+      _JP_POS=$((_JP_POS + 4)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="null"; return 0 ;;
+    -|0|1|2|3|4|5|6|7|8|9)
+      _jp_num || return 1
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+_read_config_v1_bash_fallback() {  # $1=raw_json $2=key $3=allow_regex
+  _JP_S="$1"
+  _JP_POS=0
+  _JP_LEN=${#_JP_S}
+  _JP_DEPTH=0
+  _JP_LAST_TYPE=""
+  _JP_LAST_VAL=""
+  _JP_TOK=""
+  local target="$2" allow="$3" ver_ok=0 key_val="" ch="" k=""
+  _jp_ws
+  [ "${_JP_S:_JP_POS:1}" = '{' ] || return 0
+  _JP_POS=$((_JP_POS + 1))
+  _jp_ws
+  if [ "${_JP_S:_JP_POS:1}" = '}' ]; then
+    _JP_POS=$((_JP_POS + 1))
+    _jp_ws
+    return 0
+  fi
+  while :; do
+    _jp_ws
+    _jp_str || return 0
+    k="$_JP_TOK"
+    _jp_ws
+    [ "${_JP_S:_JP_POS:1}" = ':' ] || return 0
+    _JP_POS=$((_JP_POS + 1))
+    _jp_val || return 0
+    if [ "$k" = "version" ]; then
+      if [ "$_JP_LAST_TYPE" = "num" ] && _jp_num_is_one "$_JP_LAST_VAL"; then
+        ver_ok=1
+      else
+        ver_ok=0
+      fi
+    elif [ "$k" = "$target" ]; then
+      if [ "$_JP_LAST_TYPE" = "str" ] && [[ $_JP_LAST_VAL =~ ^(${allow})$ ]]; then
+        key_val="$_JP_LAST_VAL"
+      else
+        key_val=""
+      fi
+    fi
+    _jp_ws
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = ',' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      continue
+    elif [ "$ch" = '}' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      break
+    else
+      return 0
+    fi
+  done
+  _jp_ws
+  [ "$_JP_POS" -eq "$_JP_LEN" ] || return 0
+  [ "$ver_ok" -eq 1 ] && [ -n "$key_val" ] && printf '%s' "$key_val"
+  return 0
+}
+
+_read_config_v1_str() {  # $1=项目目录 $2=键名 $3=允许值正则(竖线分隔)
+  local root="${1:-.}" cfg="${1:-.}/.agent/config.json" key="$2" allow="$3"
+  [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ ! -L "${root}/.agent" ] && [ -r "$cfg" ] || return 0
+  local flat="" line="" n=0 nl=$'\n'
+  while :; do
+    if IFS= read -r line; then
+      flat="${flat}${line}${nl}"
+      n=$((n + ${#line} + 1))
+    elif [ -n "$line" ]; then
+      flat="${flat}${line}"
+      n=$((n + ${#line}))
+    else
+      break
+    fi
+    [ "$n" -le 65536 ] || { flat=""; break; }
+  done < "$cfg"
+  [ -n "$flat" ] || return 0
+  local trimmed="$flat" inner="" rest=""
+  while :; do
+    case "$trimmed" in
+      ' '*|$'\t'*|$'\n'*|$'\r'*) trimmed="${trimmed#?}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$trimmed" in
+      *' '|*$'\t'|*$'\n'|*$'\r') trimmed="${trimmed%?}" ;;
+      *) break ;;
+    esac
+  done
+  case "$trimmed" in
+    *\\*) ;;
+    '{'*'}')
+      inner="${trimmed#\{}"
+      local ws=$' \t\n\r'
+      local json_val='("[^"\\[:cntrl:]]*"|-?(0|[1-9][0-9]*)|true|false|null)'
+      local json_pair="\"[^\"\\\\[:cntrl:]]+\"[${ws}]*:[${ws}]*${json_val}"
+      local json_flat="^\{[${ws}]*(${json_pair}([${ws}]*,[${ws}]*${json_pair})*)?[${ws}]*\}$"
+      if [[ $inner != *'{'* && $trimmed != *'['* && $trimmed =~ $json_flat ]]; then
+        local re_v1="[\\{,][${ws}]*\"version\"[${ws}]*:[${ws}]*1[${ws}]*[,}]"
+        local re_key="[\\{,][${ws}]*\"${key}\"[${ws}]*:[${ws}]*\"(${allow})\"[${ws}]*[,}]"
+        local dup=0
+        case "$trimmed" in *'"version"'*) ;; *) return 0 ;; esac
+        rest="${trimmed#*\"version\"}"
+        case "$rest" in *'"version"'*) dup=1 ;; esac
+        if [ "$dup" -eq 0 ]; then
+          [[ $trimmed =~ $re_v1 ]] || return 0
+          case "$trimmed" in *"\"${key}\""*) ;; *) return 0 ;; esac
+          rest="${trimmed#*\"${key}\"}"
+          case "$rest" in *"\"${key}\""*) dup=1 ;; esac
+          if [ "$dup" -eq 0 ]; then
+            if [[ $trimmed =~ $re_key ]]; then
+              printf '%s' "${BASH_REMATCH[1]}"
+            fi
+            return 0
+          fi
+        fi
+      fi ;;
+  esac
+  _read_config_v1_bash_fallback "$trimmed" "$key" "$allow"
+}
+
+config_workflow() {  # $1=目录；输出 off/strict/lite 或空
+  _read_config_v1_str "${1:-.}" "workflow" "off|strict|lite"
+}
+
+has_workflow() {  # $1=目录，默认当前目录
+  local d="${1:-.}" wf
+  wf="$(config_workflow "$d")"
+  case "$wf" in
+    off) return 1 ;;
+    strict|lite) return 0 ;;
+  esac
+  has_block "$d" || has_state "$d"
+}
+
+_norm_bridge_env() {
+  local v="${SPEC_GUARD_SKILL_BRIDGE:-}"
+  while :; do
+    case "$v" in
+      ' '*|$'\t'*|$'\n'*|$'\r'*) v="${v#?}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$v" in
+      *' '|*$'\t'|*$'\n'|*$'\r') v="${v%?}" ;;
+      *) break ;;
+    esac
+  done
+  case "$v" in
+    [aA][uU][tT][oO]) printf '%s' "auto" ;;
+    [oO][fF][fF]) printf '%s' "off" ;;
+    [pP][iI][pP][eE][lL][iI][nN][eE]-[oO][nN][lL][yY]) printf '%s' "pipeline-only" ;;
+  esac
+}
+
+spot_env_disabled() {
+  case "$(_norm_bridge_env)" in
+    off|pipeline-only) return 0 ;;
+  esac
+  return 1
+}
+
+config_skill_bridge_disabled() {  # $1=目录；在 .agent/config.json 为 valid v1 且 skillBridge=off|pipeline-only 时返回 0
+  case "$(_read_config_v1_str "${1:-.}" "skillBridge" "off|pipeline-only|auto")" in
+    off|pipeline-only) return 0 ;;
+  esac
+  return 1
+}
+
+_dir_has_skill_md() {
+  local d="$1" _e
+  [ -d "$d" ] || return 1
+  for _e in "$d"/*; do
+    [ -f "$_e/SKILL.md" ] && return 0
+  done
+  return 1
+}
+
+_agy_has_agent_skills_plugin() {
+  local plugins_dir="$1" _p
+  [ -d "$plugins_dir" ] || return 1
+  for _p in "$plugins_dir"/*; do
+    [ -d "$_p" ] || continue
+    if [ -f "$_p/plugin.json" ] && [ ! -L "$_p/plugin.json" ] && file_has_line "$_p/plugin.json" '"agent-skills"'; then
+      return 0
+    fi
+    if [ -f "$_p/.antigravity-plugin/plugin.json" ] && [ ! -L "$_p/.antigravity-plugin/plugin.json" ] && \
+       file_has_line "$_p/.antigravity-plugin/plugin.json" '"agent-skills"'; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+host_has_agent_skills_candidate() {  # $1=proj $2=host_hint
+  local proj="${1:-.}" h="${2:-auto}"
+  local shared="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
+  _dir_has_skill_md "$shared" && return 0
+  _dir_has_skill_md "$proj/.agents/skills" && return 0
+  if [ "$h" = claude ] || [ "$h" = auto ]; then
+    local chome="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    if [ -f "$chome/plugins/installed_plugins.json" ] && [ ! -L "$chome/plugins/installed_plugins.json" ] && \
+       file_has_line "$chome/plugins/installed_plugins.json" 'agent-skills'; then
+      return 0
+    fi
+    _dir_has_skill_md "$chome/skills" && return 0
+    _dir_has_skill_md "$proj/.claude/skills" && return 0
+  fi
+  if [ "$h" = codex ] || [ "$h" = auto ]; then
+    local xhome="${CODEX_HOME:-$HOME/.codex}"
+    if [ -f "$xhome/config.toml" ] && [ ! -L "$xhome/config.toml" ] && \
+       file_has_line "$xhome/config.toml" 'agent-skills'; then
+      return 0
+    fi
+    _dir_has_skill_md "$xhome/skills" && return 0
+    _dir_has_skill_md "$proj/.codex/skills" && return 0
+  fi
+  if [ "$h" = agy ] || [ "$h" = auto ]; then
+    local ahome="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}"
+    _agy_has_agent_skills_plugin "$ahome/plugins" && return 0
+  fi
+  return 1
+}
+
+raw_may_match_spot() {
+  [ "$EVENT" = UserPromptSubmit ] || return 1
+  spot_env_disabled && return 1
+  [ -z "${RAW_MORE:-}" ] || return 0
+  local payload="${RAW:-${HOOK_INPUT:-}}"
+  case "$payload" in *'\'*) return 0 ;; esac
+  local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  case "$payload" in
+    *'"prompt"'*|*'"lastUserInput"'*) ;;
+    *) return 1 ;;
+  esac
+  local val="" matched="" rest=""
+  if [[ $payload =~ $p_re ]]; then
+    val="${BASH_REMATCH[1]}"; matched=1
+    rest="${payload#*\"prompt\"}"
+    case "$rest" in *'"prompt"'*) return 0 ;; esac
+  elif [[ $payload =~ $l_re ]]; then
+    val="${BASH_REMATCH[1]}"; matched=1
+    rest="${payload#*\"lastUserInput\"}"
+    case "$rest" in *'"lastUserInput"'*) return 0 ;; esac
+  fi
+  if [ -n "$matched" ]; then
+    [ "${#val}" -gt 3 ] || return 1
+  fi
+  return 0
+}
+
+spot_host_hint() {
+  local payload="${RAW:-${HOOK_INPUT:-}}"
+  case "${SPEC_GUARD_HOST:-}" in
+    claude|codex|agy) printf '%s' "$SPEC_GUARD_HOST"; return 0 ;;
+  esac
+  case "$payload" in
+    *'"turn_id"'*) printf '%s' "codex"; return 0 ;;
+    *'"invocationNum"'*|*'"lastUserInput"'*|*'"workspacePaths"'*) printf '%s' "agy"; return 0 ;;
+  esac
+  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then printf '%s' "claude"
+  elif [ -n "${PLUGIN_ROOT:-}" ]; then printf '%s' "codex"
+  else printf '%s' "auto"; fi
+}
+
+run_spot_only() {  # $1=目标项目目录 $2=hook输入
+  [ -n "${2:-}" ] || return 0
+  local proj="${1:-.}" shost
+  case "$(_norm_bridge_env)" in
+    auto) ;;
+    *) config_skill_bridge_disabled "$proj" && return 0 ;;
+  esac
+  shost="$(spot_host_hint)"
+  host_has_agent_skills_candidate "$proj" "$shost" || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  printf '%s' "$2" | python3 -B "$HOOKDIR/skill_router.py" spot --project "$proj" --host "$shost" --hook-input --hook-output 2>/dev/null || true
 }
 
 has_link() {  # $1=目录，默认当前目录
@@ -60,9 +589,10 @@ has_ledger() {  # $1=目录，默认当前目录
 # 是否都没有激活信号与指向文件；拿得准都没有时返回 0，调用方直接静默退出。bash 的 read 从管道逐字节读，大输入很慢，
 # 所以只读前 64KB（RAW_MORE=1 表示后面还有，包括 1 秒内没读完）：没读完、cwd 不是不含转义的普通字符串、或出现不止一次，都算拿不准
 # （返回 1），交给 python3 照旧解析。拿得准只有账本时也返回 1，并设 PRE_LEDGER=1，留给调用方再判一次。
-inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT
+inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活则设 PRE_TARGET 并返回 0
   local rest cwd top re='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  if has_block "$ROOT" || has_state "$ROOT" || has_link "$ROOT"; then return 1; fi
+  PRE_TARGET="$ROOT"
+  if has_workflow "$ROOT" || has_link "$ROOT"; then return 1; fi
   [ -z "$RAW_MORE" ] || return 1
   ! has_ledger "$ROOT" || PRE_LEDGER=1
   case "$RAW" in *'"cwd"'*) ;; *) [ -z "$PRE_LEDGER" ]; return ;; esac
@@ -72,7 +602,8 @@ inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT
   cwd="${BASH_REMATCH[1]}"
   { [ -n "$cwd" ] && [ -d "$cwd" ] && top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; } ||
     { [ -z "$PRE_LEDGER" ]; return; }
-  if has_block "$top" || has_state "$top" || has_link "$top"; then PRE_LEDGER=""; return 1; fi
+  if has_workflow "$top" || has_link "$top"; then PRE_LEDGER=""; return 1; fi
+  PRE_TARGET="$top"
   ! has_ledger "$top" || PRE_LEDGER=1
   [ -z "$PRE_LEDGER" ]
 }
@@ -88,13 +619,19 @@ if [ ! -t 0 ] && command -v python3 >/dev/null 2>&1; then
   # bash 3.2 超时也返回 1 并丢掉已读部分，分不出来，与 0.83.2 只等 1 秒的结果相同。
   IFS= read -r -n 65536 -d '' -t 1 RAW; rc=$?
   if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then RAW_MORE=1; fi
-  PRE_LEDGER=""
-  inactive_before_python && exit 0
-  # 只有账本时 UserPromptSubmit 只在别的会话转来消息那一轮有话说：提示词开头不是那个包装就不必启动 python3。
+  PRE_LEDGER="" PRE_TARGET="$ROOT"
+  if inactive_before_python; then
+    raw_may_match_spot && run_spot_only "$PRE_TARGET" "$RAW"
+    exit 0
+  fi
+  # 只有账本时 UserPromptSubmit 只在别的会话转来消息那一轮给账本提醒；非跨会话消息时仍允许按需走 Spot 快路径。
   re='"prompt"[[:space:]]*:[[:space:]]*"<cross-session-message '
-  if [ -n "$PRE_LEDGER" ] && [ "$EVENT" = UserPromptSubmit ] && ! [[ $RAW =~ $re ]]; then exit 0; fi
+  if [ -n "$PRE_LEDGER" ] && [ "$EVENT" = UserPromptSubmit ] && ! [[ $RAW =~ $re ]]; then
+    raw_may_match_spot && run_spot_only "$PRE_TARGET" "$RAW"
+    exit 0
+  fi
   RESOLVED="$({ printf '%s' "$RAW"
-    [ -z "$RAW_MORE" ] || python3 -c '
+    [ -z "$RAW_MORE" ] || python3 -B -c '
 import os, select, time
 deadline = time.monotonic() + 1.0
 while True:
@@ -106,18 +643,19 @@ while True:
         break
     os.write(1, chunk)
 ' 2>/dev/null
-  } | python3 "$HOOKDIR/session_context.py" --resolve-root "$ROOT" 2>/dev/null)" || RESOLVED=""
+  } | python3 -B "$HOOKDIR/session_context.py" --resolve-root "$ROOT" 2>/dev/null)" || RESOLVED=""
   case "$RESOLVED" in *$'\n'*) ROOT="${RESOLVED%%$'\n'*}"; HOOK_INPUT="${RESOLVED#*$'\n'}" ;; esac
 fi
 cd "$ROOT" 2>/dev/null || exit 0
 
-# linked-project-root：会话目录自己没有激活信号时，只有本插件写下的指向文件算数（.agent/spec-guard-link.json，声明
-# 这里的工作对应别处的哪个项目）。没有它就照旧静默，而且在启动任何 python3 之前就退出；自己已启用时不看指向文件。
-# 指向文件也没有、但有账本时，走下面只出账本提醒的分支（LEDGER_ONLY）。
+# linked-project-root：会话目录自己没有形态 B 激活信号时，指向文件算数；否则仅在账本或 Spot 快路径可用时继续。
 LINKED="" LEDGER_ONLY=""
-if ! has_block && ! has_state; then
+if ! has_workflow; then
   if has_link; then LINKED=1
-  else has_ledger || exit 0; LEDGER_ONLY=1
+  elif has_ledger; then LEDGER_ONLY=1
+  else
+    raw_may_match_spot && [ -n "$HOOK_INPUT" ] && run_spot_only . "$HOOK_INPUT"
+    exit 0
   fi
 fi
 
@@ -151,7 +689,7 @@ fresh_out() {
 receipt_hint() {
   [ "$EVENT" = UserPromptSubmit ] && [ -f .epiq/project.json ] || return 0
   local got name session who
-  got="$(printf '%s' "$HOOK_INPUT" | python3 "$HOOKDIR/session_context.py" --received 2>/dev/null)" || return 0
+  got="$(printf '%s' "$HOOK_INPUT" | python3 -B "$HOOKDIR/session_context.py" --received 2>/dev/null)" || return 0
   case "$got" in received$'\t'*) ;; *) return 0 ;; esac
   got="${got#received$'\t'}"; name="${got%%$'\t'*}"; session="${got#*$'\t'}"
   if [ -n "$ZH" ]; then
@@ -183,8 +721,11 @@ if [ -n "$LEDGER_ONLY" ]; then
   else
     LEDGER_TEXT="$(receipt_hint)"
   fi
-  [ -n "$LEDGER_TEXT" ] || exit 0
-  printf '%s' "$LEDGER_TEXT" | python3 -c '
+  if [ -z "$LEDGER_TEXT" ]; then
+    raw_may_match_spot && [ -n "$HOOK_INPUT" ] && run_spot_only . "$HOOK_INPUT"
+    exit 0
+  fi
+  printf '%s' "$LEDGER_TEXT" | python3 -B -c '
 import json, sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": sys.argv[1],
@@ -208,6 +749,8 @@ fi
 # python3 在 PATH 上却跑不起来时 emit 自己也会失败；同样不能静默，退回一段手写转义的 JSON。
 # 压缩后（SessionStart）多一句核对提醒：摘要里较早的请求可能已做完；不说“旧指令不是新任务”，压缩前刚下的指令也可能还没进 todo。
 COMPACT_NOTE='Context was just compacted: earlier requests in the summary may already be done; check the todo and the state record before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
+SPOT_EXTRA=""
+DIAG_MSG=""
 emit() {
   local out text="$1" mark
   # receipt-hint-on-message：提醒行放在建议下一步之前（没有建议下一步时放在末尾）。
@@ -223,7 +766,15 @@ emit() {
   [ "$EVENT" != SessionStart ] || text="${text}
 
 ${COMPACT_NOTE}"
-  out="$(printf '%s' "$text" | python3 -c '
+  if [ -z "${DIAG_MSG:-}" ] && [ -n "${HOOK_INPUT:-}" ] && raw_may_match_spot; then
+    local slang="en"
+    [ -z "${ZH:-}" ] || slang="zh-CN"
+    SPOT_EXTRA="$(printf '%s' "$HOOK_INPUT" | SG_STAGE_TEXT="$text" python3 -B "$HOOKDIR/skill_router.py" spot --project . --host "${HOST:-auto}" --lang "$slang" --hook-input 2>/dev/null)" || SPOT_EXTRA=""
+    [ -z "$SPOT_EXTRA" ] || text="${text}
+
+${SPOT_EXTRA}"
+  fi
+  out="$(printf '%s' "$text" | python3 -B -c '
 import json, sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": sys.argv[1],
@@ -259,17 +810,18 @@ if [ -n "$LINKED" ]; then
     ok)
       if ! cd "$LINK_TARGET" 2>/dev/null; then
         LINK_BAD="${LINK_WHICH}指向的目录进不去（${LINK_SHOWN}）"
-      elif ! has_block && ! has_state; then
+      elif ! has_workflow; then
         LINK_BAD="${LINK_WHICH}指向的目录没有启用 spec-guard（${LINK_SHOWN}）：那里没有约定块，也没有带 activeModule 的 \`.agent/state.json\`"
       fi ;;
     missing) LINK_BAD="${LINK_WHICH}指向的目录不存在或不是目录（${LINK_SHOWN}）" ;;
-    # 文件里只有别的会话的登记、没有目录级指向：对本会话等于没有指向，照旧静默。
-    none) exit 0 ;;
+    # 文件里只有别的会话的登记、没有目录级指向：对本会话等于没有指向，照旧静默（但允许 Spot 快路径）。
+    none) raw_may_match_spot && [ -n "${HOOK_INPUT:-}" ] && run_spot_only "$PWD" "$HOOK_INPUT"; exit 0 ;;
     invalid) LINK_BAD="它的格式无效（应为 JSON 对象：版本 1 只含 version 与 project；版本 2 含 version、sessions，可选 project）" ;;
     *) LINK_BAD="没能读取它（检查没有正常运行）" ;;
   esac
   if [ -n "$LINK_BAD" ]; then
     [ -z "$FRESH" ] || exit 0
+    DIAG_MSG=1
     emit "## spec-guard local workflow
 
 spec-guard: 本目录有指向文件 \`.agent/spec-guard-link.json\`，但${LINK_BAD}，本轮没有阶段注入。${LINK_FIX}"
@@ -298,7 +850,7 @@ RECEIPT="$(receipt_hint)"
 
 # 会话事实（session_context.py，只读）：三行——位置行、宿主（codex 或空）、会话记录里最近一次 spec-guard 注入的状态码
 # （quiet-injection；压缩之后、读不到或没有时为空）。读不到的为空。hook 输入已在上面读过，这里转交那一行原文。
-FACTS="$(printf '%s' "$HOOK_INPUT" | python3 "$HOOKDIR/session_context.py" . ${ZH:+--lang zh-CN} 2>/dev/null)" || FACTS=""
+FACTS="$(printf '%s' "$HOOK_INPUT" | python3 -B "$HOOKDIR/session_context.py" . ${ZH:+--lang zh-CN} 2>/dev/null)" || FACTS=""
 LOCATION="${FACTS%%$'\n'*}"
 REST=""
 case "$FACTS" in *$'\n'*) REST="${FACTS#*$'\n'}" ;; esac
@@ -317,6 +869,7 @@ case "${SPEC_GUARD_HOST:-}" in
   *)
     case "$FACT_HOST" in
       codex) HOST=codex ;;
+      agy) HOST=agy ;;
       *) if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then HOST=claude
          elif [ -n "${PLUGIN_ROOT:-}" ]; then HOST=codex
          else HOST=""; fi ;;
@@ -361,6 +914,7 @@ done
 
 # 能力图存在却读不了是读取故障，不是能力图的状态：不论有没有模块 spec 都报 UNKNOWN（与 module_stage 同一行）。
 if [ -e spec/CAPABILITY-MAP.md ] && { [ ! -f spec/CAPABILITY-MAP.md ] || [ ! -r spec/CAPABILITY-MAP.md ]; }; then
+  DIAG_MSG=1
   if [ ! -f spec/CAPABILITY-MAP.md ]; then REASON="not a regular file"; else REASON="no read permission"; fi
   if [ -n "$ZH" ]; then
     if [ ! -f spec/CAPABILITY-MAP.md ]; then REASON="不是普通文件"; else REASON="没有读取权限"; fi
@@ -397,21 +951,25 @@ fi
 # rules-at-nodes：IDLE 要写能力图、MAP_ONLY 要写第一份 Spec，各附那个节点的停点规则（取自 node-rules.md，经 module_stage.py）；
 # 取不到时为空，输出与改前逐字相同。标签的语言跟提示一致，规则正文只有中文。
 STOP_RULES=""
+WF_MODE=""
 if [ ! -f spec/CAPABILITY-MAP.md ] || [ "$SPECS" -eq 0 ]; then
+  WF_MODE="$(config_workflow .)"
   if [ ! -f spec/CAPABILITY-MAP.md ]; then NODE='map-review'; else NODE='spec-review'; fi
-  SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
-  if [ -n "$SECTION" ]; then
-    case "$NODE${ZH:+-zh}" in
-      map-review-zh) LABEL='停点规则（能力图审阅）：' ;;
-      spec-review-zh) LABEL='停点规则（Spec 交审）：' ;;
-      map-review) LABEL='Stop rules (capability map review):' ;;
-      *) LABEL='Stop rules (Spec review):' ;;
-    esac
-    STOP_RULES="
+  if [ "$NODE" != spec-review ] || [ "$WF_MODE" != lite ]; then
+    SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
+    if [ -n "$SECTION" ]; then
+      case "$NODE${ZH:+-zh}" in
+        map-review-zh) LABEL='停点规则（能力图审阅）：' ;;
+        spec-review-zh) LABEL='停点规则（Spec 交审）：' ;;
+        map-review) LABEL='Stop rules (capability map review):' ;;
+        *) LABEL='Stop rules (Spec review):' ;;
+      esac
+      STOP_RULES="
 
 ${LABEL}
 
 ${SECTION}"
+    fi
   fi
   # 状态码（module_stage.py --state-key，与其他阶段同一算法）接在最后；取不到时不加，输出与改前相同。
   if [ ! -f spec/CAPABILITY-MAP.md ]; then KEY_STAGE=IDLE; else KEY_STAGE=MAP_ONLY; fi
@@ -456,6 +1014,11 @@ Suggested next step: confirm with the user that the requirement is complete, the
 fi
 
 if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
+  if [ "$WF_MODE" = lite ]; then
+    NEXT_MAP_ZH="先跟用户确认第一个模块的需求，再在 \`spec/\` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
+  else
+    NEXT_MAP_ZH="先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。"
+  fi
   emit "${HEADER}
 
 当前阶段: **MAP_ONLY**
@@ -463,11 +1026,16 @@ if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
 - 能力图: 已有
 - 模块 Spec: 没有${CONFIG_LINES}
 
-建议下一步: 先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。${STOP_RULES}"
+建议下一步: ${NEXT_MAP_ZH}${STOP_RULES}"
   exit 0
 fi
 
 if [ "$SPECS" -eq 0 ]; then
+  if [ "$WF_MODE" = lite ]; then
+    NEXT_MAP_EN="confirm the first module requirement, then write the first module spec under \`spec/\` (workflow=lite: proceed without review stop)."
+  else
+    NEXT_MAP_EN="confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`."
+  fi
   emit "${HEADER}
 
 Current stage: **MAP_ONLY**
@@ -475,7 +1043,7 @@ Current stage: **MAP_ONLY**
 - Capability map: present
 - Module specs: absent${CONFIG_LINES}
 
-Suggested next step: confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`.${STOP_RULES}"
+Suggested next step: ${NEXT_MAP_EN}${STOP_RULES}"
   exit 0
 fi
 
@@ -488,6 +1056,7 @@ if STAGE="$(python3 "$HOOKDIR/module_stage.py" . ${HOST:+--host "$HOST"} --state
 ${STAGE}" ;;
   esac
 elif [ -n "$ZH" ]; then
+  DIAG_MSG=1
   emit "${HEADER}
 
 当前阶段: **UNKNOWN**
@@ -495,6 +1064,7 @@ elif [ -n "$ZH" ]; then
 - 模块 Spec: ${SPECS}
 - 没能算出模块阶段；运行 ${VERIFY_CMD} 查看详情。"
 else
+  DIAG_MSG=1
   emit "${HEADER}
 
 Current stage: **UNKNOWN**

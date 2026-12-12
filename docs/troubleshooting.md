@@ -158,4 +158,9 @@ grep -n -A3 'marketplaces.spec-guard-marketplace' ~/.codex/config.toml
 | `MODULE_DONE` | `activeModule` 指向的模块已完成，但还有别的模块没做；按提示把 `activeModule` 改成下一个模块（agent 会照提示直接改，你也可以自己改） |
 | 有 Plan 却没有 todo 的提醒 | 这类模块按已完成计；还有活就补 `tasks/<id>/todo.md`，确已交付可在 `plan.md` 加 `<!-- spec-guard: no-todo -->` |
 
+## 本机散装 Claude Hook 切换与回滚
+
+- 如果本机早期曾在 `~/.claude/settings.json` 与 `~/.claude/hooks/` 手动挂接 `stage-axis-gate.sh` 或 `agent-skills-inject.sh`，升级到集成 `skill-bridge` 与纯配置零入侵接入的新版 `spec-guard` 插件后，继续保留这两份全局散装脚本会引起重复注入或门禁双轨冲突。
+- 完整替代对照、三宿主前序验收、配置备份、只停用目标条目而不伤及其他个人 Hook 的操作清单及一键回滚命令，见 [本机 Claude 散装 Hook 停用与回滚 Runbook](migrations/local-claude-hooks-cutover.md)。
+
 还没解决的，按[贡献指南](../CONTRIBUTING.md#报-bug)报 bug，附上 `/spec-guard:phase` 与 `/spec-guard:verify-artifacts` 的输出。

@@ -15,6 +15,8 @@ def main() -> int:
         "plugins/spec-guard/hooks/parallel_*.py",
         "plugins/spec-guard/hooks/test-parallel-*.sh",
         "plugins/spec-guard/hooks/test_parallel_*.py",
+        "tests/test-parallel-*.sh",
+        "tests/test_parallel_*.py",
         "spec/parallel-*.md",
         "tasks/parallel-*",
     ):

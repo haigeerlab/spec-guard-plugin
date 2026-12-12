@@ -21,7 +21,7 @@ from pathlib import Path
 import re
 import sys
 
-TEST_GLOBS = ("plugins/spec-guard/hooks/test*", "scripts/test*")
+TEST_GLOBS = ("tests/**/test*", "scripts/test*")
 SKIP = {"scripts/test-checkers.sh"}
 PY_READS_REPO_DOC = re.compile(
     r"""(?:parents\[\d+\]|\bROOT|\bREPO(?:_ROOT)?)\s*/\s*['"](?:docs/|docs['"]|README|CHANGELOG)""")
@@ -42,7 +42,7 @@ def listed(root):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        paths.update(re.findall(r"(?:plugins|scripts)/\S+?\.(?:py|sh)\b", line))
+        paths.update(re.findall(r"(?:plugins|scripts|tests)/\S+?\.(?:py|sh)\b", line))
     return paths
 
 

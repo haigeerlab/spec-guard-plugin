@@ -46,8 +46,8 @@ git -C "$SG_SCRATCH/normal" config user.name "Probe Identity"
 git -C "$SG_SCRATCH/normal" config remote.origin.url "fixture-only"
 [ "${SG_FAIL:-}" != "$(basename "$0")" ]
 '''
-        for path in ['scripts/validate.sh', 'plugins/spec-guard/hooks/test-phase-guard.sh',
-                     'plugins/spec-guard/hooks/test-verify-artifacts.sh']:
+        for path in ['scripts/validate.sh', 'tests/test-phase-guard.sh',
+                     'tests/test-verify-artifacts.sh']:
             p = work / path
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(probe)

@@ -20,11 +20,14 @@
 usage: check-acceptance-wired.py [repo-root]
 """
 from pathlib import Path
+import re
 import sys
 
-# 验收测试的发现范围。两种命名都查，避免判据盖不住最典型的那个位置。
-TEST_GLOBS = ("plugins/spec-guard/hooks/test*acceptance*.py",
-              "plugins/spec-guard/hooks/test*acceptance*.sh")
+# 验收测试的发现范围。两种命名都查（含子目录），避免判据盖不住任意位置。
+TEST_GLOBS = ("tests/**/test*acceptance*.py",
+              "tests/**/test*acceptance*.sh")
+
+PATH_CHARS = r"[A-Za-z0-9_./-]"
 
 # 可接受的引用位置：运行器，或面向维护者的工作流文档。
 RUNNERS = ("scripts/validate.sh", ".github/workflows/*.yml", ".github/workflows/*.yaml")
@@ -50,7 +53,7 @@ def main() -> int:
     tests = sorted({path for pattern in TEST_GLOBS for path in root.glob(pattern)
                     if path.is_file()})
     if not tests:
-        print("  ❌ 0 个 plugins/spec-guard/hooks/test*acceptance* —— 这是没找到，不是没问题",
+        print("  ❌ 0 个 tests/test*acceptance* —— 这是没找到，不是没问题",
               file=sys.stderr)
         return 1
 
@@ -60,12 +63,16 @@ def main() -> int:
         return 1
     text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sources)
 
-    orphans = [path.name for path in tests if path.name not in text]
+    orphans = []
+    for path in tests:
+        rel = path.relative_to(root).as_posix()
+        if re.search("(?<!%s)%s(?!%s)" % (PATH_CHARS, re.escape(rel), PATH_CHARS), text) is None:
+            orphans.append(rel)
     if orphans:
         print("  ❌ 下列验收测试没有任何运行器或维护者文档说明怎么跑，"
               "等于没有人会再跑它：", file=sys.stderr)
-        for name in orphans:
-            print("     - plugins/spec-guard/hooks/" + name, file=sys.stderr)
+        for rel in orphans:
+            print("     - " + rel, file=sys.stderr)
         print("     在 docs/maintainer-workflow.md 的验证矩阵里补一行（含所需的"
               " SPEC_GUARD_EPIQ_RUNTIME），或接进某个运行器。", file=sys.stderr)
         return 1

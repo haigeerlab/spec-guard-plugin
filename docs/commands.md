@@ -15,33 +15,32 @@ spec-guard 在 Claude Code 里以斜杠命令提供下列功能。Codex 不加�
 
 ### `/spec-guard:setup-convention`
 
-参数：`[local] [--host=codex] [--dry-run] [--replace [--accept-removals]]`
+参数：`[local] [--host=claude|--host=codex|--host=agy] [--lite] [--with-md] [--dry-run] [--replace [--accept-removals]]`
 
-在当前项目安装多模块约定：建 `spec/`、`tasks/`、`.agent/state.json`，在 `CLAUDE.md`（Codex 是 `AGENTS.md`）写入
-[约定块](convention-block.md)。只支持本地文件式工作流，不访问远端。
+在当前项目安装本地多模块约定：默认采用纯 `.agent/config.json` 零 `.md` 模式——写入 `"workflow": "strict"`（传 `--lite` 写 `"lite"`）、建 `spec/`、`tasks/`、`.agent/`、按需建 `.agent/state.json`，**不改写 `CLAUDE.md` / `AGENTS.md`，也不预拷贝空白 `spec/CAPABILITY-MAP.md`**（从干净 `IDLE` 起步）。
 
 - 先 `--dry-run` 预览，确认后再正式运行。
-- `--host=codex`：在 Claude Code 里装 Codex 一侧，约定块写进 `AGENTS.md`；不加时写 `CLAUDE.md`。
-- `--replace` 升级已有约定块。块内本地段（`<!-- BEGIN:spec-guard-local -->` … `<!-- END:spec-guard-local -->`）
-  原样保留；预览逐行列出 `will remove:`／`will add:`，不在现行模板里的删除行标 `[needs --accept-removals]`，
-  不加这个参数时拒绝替换且不改文件。只差空白或折行的段不算删减，预览汇总成一行
-  `will adjust whitespace or line wrapping: N paragraph(s)`。
-- `--replace` 只替换已有块、从不新建：目标文件（Claude 侧 `CLAUDE.md`、Codex 侧 `AGENTS.md`）里没有块时退出 1、不改任何文件和目录，
-  另一侧有块就提示改用那一侧（加或去掉 `--host=codex`），两侧都没有就提示去掉 `--replace` 新建；`--dry-run` 结论相同。
-- 派活规则段已退役：`--dispatch`／`--no-dispatch` 会被拒绝；旧块里带着它时 `--replace` 移除整段，不需要 `--accept-removals`。
+- `--lite`：初始化为无阻塞轻量模式（`workflow: "lite"`）。
+- `--with-md`：显式在 `AGENTS.md` 追加 4 行中性瘦指针块（`<!-- BEGIN:spec-guard -->`）。
+- 已有旧版 `CLAUDE.md` / `AGENTS.md` 声明块时，推荐用 `/spec-guard:migrate-convention` 无损迁到纯配置模式；仍需就地更新老块用 `--replace`（只替换已有块、从不新建，保留 `spec-guard-local` 本地段）。
 - 已有 `.agent/state.json.disabled` 时拒绝新建空状态，先人工核对后改回原名。
 
 ### `/spec-guard:teardown-convention`
 
-参数：`[--host=claude|--host=codex] [--dry-run] [--keep-state] [--accept-removals]`
+参数：`[--host=claude|--host=codex|--host=agy] [--dry-run] [--keep-state] [--accept-removals]`
 
-移除约定块，并把 `.agent/state.json` 改名为 `state.json.disabled`，阶段提示随之停止；`spec/`、`tasks/` 保留。
+停用或移除约定，并实际验证阶段钩子不再注入；`spec/`、`tasks/` 原样保留。
 
 - 每次先 `--dry-run` 预览。
-- `--host=codex`：移除 `AGENTS.md` 里的约定块；不加（或 `--host=claude`）时移除 `CLAUDE.md` 里的。另一侧的块还在时 `state.json` 保留原名，hook 继续激活。
-- 本地段的行留在块原来的位置；本地段以外、不在现行模板里的行要加 `--accept-removals` 才删，否则退出 1、不改任何文件。
-- `--keep-state` 保留 `state.json` 原名，hook 会继续激活（零足迹模式）。
-- 退出码 2：这个项目没启用过约定。
+- 纯配置项目（`.agent/config.json` 含 `workflow=strict|lite`）：将 `"workflow"` 原子改为 `"off"`（保留 `spec/`、`tasks/` 与 `.agent/state.json`），若存在 `AGENTS.md` 瘦指针块一并移除。
+- 历史声明块项目：移除对应宿主（`CLAUDE.md` / `AGENTS.md`）约定块，保留本地段行；无 active `workflow` 时将 `.agent/state.json` 改名为 `state.json.disabled`。另一侧旧块还在时保持激活。
+- `--keep-state` 仅移除声明块、不关闭激活状态；退出码 2 表示未启用约定。
+
+### `/spec-guard:migrate-convention`
+
+参数：`[--dry-run] [--confirm] [--accept-removals] [--json]`
+
+将历史 `CLAUDE.md` / `AGENTS.md` 受管声明块无损迁移为纯 `.agent/config.json` 模式：先全量前置校验，确认加 `--confirm` 后安全移除旧块并原样保留 `<!-- BEGIN:spec-guard-local -->` 本地段与块外正文，补齐 `"workflow"`（未设则默认 `"strict"`，已有值保留），清除退役键 `autonomyTier` / `moduleAutonomy`。**1 字节不碰 `spec/`、`tasks/` 与 `.agent/state.json`**；含非模板手写行时需 `--accept-removals`。
 
 ### `/spec-guard:phase`
 
@@ -106,9 +105,10 @@ spec-guard 在 Claude Code 里以斜杠命令提供下列功能。Codex 不加�
 | `takeover` | 预设 `none`／`design`／`merge`／`autopilot`，或自定义三项（可带 `preset`） | `none` |
 | `moduleTakeover` | 模块 id → 同 `takeover` 的值 | 未设置 |
 | `projectSections` | 文档 → 追加章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置 |
-| `workflow` | `strict`／`lite` | `strict` |
+| `workflow` | `off`／`strict`／`lite` | `strict` |
+| `skillBridge` | `auto`／`pipeline-only`／`off` | `auto` |
 
-`workflow` 设为 `lite` 时启用无阻塞轻量模式（中间阶段不触发门禁阻断，多工作区与交付检查可用 `hooks/lite_cli.py` 的 `status` / `delivery-check` 子命令）；`strict` 保持完整门禁。`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
+`workflow` 设为 `off` 时停用形态 B 注入（覆盖旧块与 `state.json`），设为 `lite` 时启用无阻塞轻量模式（中间阶段不触发门禁阻断，多工作区与交付检查可用 `hooks/lite_cli.py` 的 `status` / `delivery-check` 子命令）；`strict` 保持完整门禁。`skillBridge` 正交控制与 `agent-skills` 的融合模式（`auto` 全双轨、`pipeline-only` 仅形态 B、`off` 停用；环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先）。`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
 `none` 全由你做（每份技术方案都由你批，不需要审的也一样），`design` 让第二审查者审过即放行技术方案（重要需求也一样），`merge` 再加审查通过后自动合并；
 `autopilot` 在 `merge` 之上再把发布设为 `auto-confirm`：需求确认时会问你「做完自动发版吗？」，答是就记成提前授权；它不是出厂默认，要写明才生效，
 装了 autopilot 的项目才用得上。其余发布取值用自定义打开（`human`／`prepare`／`auto-confirm`／`auto`）；自定义对象可带 `"preset"` 从某个预设起改，
@@ -286,6 +286,12 @@ python3 -B hooks/verification.py record --project <路径> --module <id> --repor
 的 token 与主会话轮次。只有给了 `--prices` 才折算金额。退出码 2：todo 没有提交历史，时间窗切不出来
 （不是用量为 0）。
 
+### `/spec-guard:skill-bridge`
+
+参数：`[--host <claude|codex|agy|auto>] [--json]`
+
+只读诊断本机 `agent-skills` 实盘安装清单、三宿主 MCP 配置状态（`configured` / `disabled` / `unknown`）、同域搭档插件与融合路由就绪度。
+
 ## 命令对照
 
 Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法里点出 skill 名（多数是 `spec-guard-ops`），agent 会照那个 skill 里对应的一节去做。
@@ -293,7 +299,7 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 
 | 功能 | Claude Code | Codex（直接对 agent 说） |
 |---|---|---|
-| 安装或移除约定 | `/spec-guard:setup-convention`、`/spec-guard:teardown-convention` | 「用 spec-guard-ops 在这个项目里安装约定」／「用 spec-guard-ops 移除这个项目的约定」 |
+| 安装、迁移或移除约定 | `/spec-guard:setup-convention`、`/spec-guard:migrate-convention`、`/spec-guard:teardown-convention` | 「用 spec-guard-ops 在这个项目里安装约定」／「迁移旧约定块到纯配置」／「移除这个项目的约定」 |
 | 查看阶段、校验产物 | `/spec-guard:phase`、`/spec-guard:verify-artifacts` | 「用 spec-guard-ops 查看阶段」／「用 spec-guard-ops 校验产物」 |
 | 查看或设置项目默认事项后端 | `/spec-guard:tracker-default` | 「用 spec-guard-ops 查看默认事项后端」 |
 | 查看或设置项目配置 | `/spec-guard:config` | 「用 spec-guard-ops 查看项目配置」／「用 spec-guard-ops 把批准节奏设为 combined」 |
@@ -310,4 +316,5 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 本地事项 | `/spec-guard:local-ticket-ledger`、`/spec-guard:ticket` | 「查看本地事项账本状态」／「看看本地事项」／「记一个 bug：……」 |
 | 本地事项核验、归档、恢复与交接 | `/spec-guard:local-ticket-portability` | 「核验本地事项账本」／「把本地事项归档到 <目录>」 |
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
-| 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 <id> 的成本报告」 |
+| 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |
+| 跨宿主融合路由体检 | `/spec-guard:skill-bridge` | 「用 skill-bridge 检查本机 agent-skills 与 MCP 就绪情况」 |

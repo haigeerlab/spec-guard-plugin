@@ -70,7 +70,7 @@ echo ""
 echo "═══ gh --json 字段是否真实存在 ═══"
 # shellcheck disable=SC2046
 python3 scripts/check-gh-json-fields.py \
-  $(find plugins scripts -type f \( -name "*.md" -o -name "*.sh" \)) $(find plugins -type f -name "*.py") || F=1
+  $(find plugins scripts tests -type f \( -name "*.md" -o -name "*.sh" \)) $(find plugins tests -type f -name "*.py") || F=1
 
 echo ""
 echo "═══ 管道 + grep -q（SIGPIPE 陷阱）═══"
@@ -107,11 +107,11 @@ echo ""
 # 不放在这一层的话，改坏这些文档的提交要到 CI 才红。都在两秒内跑完。新增读仓库文档的测试要列进这里，
 # 漏列由 check-doc-regressions-listed.py 拦下。
 DOC_REGRESSIONS=(
-  'python3 -B plugins/spec-guard/hooks/test_hosted_ticket_entry.py'
-  'python3 -B plugins/spec-guard/hooks/test_workflow_checkpoints.py'
-  'python3 -B plugins/spec-guard/hooks/test_sg_design_outline.py'
-  'python3 -B plugins/spec-guard/hooks/test_sg_skill_map.py'
-  '/bin/bash plugins/spec-guard/hooks/test-retire-legacy-tracker-bridge.sh'
+  'python3 -B tests/test_hosted_ticket_entry.py'
+  'python3 -B tests/test_workflow_checkpoints.py'
+  'python3 -B tests/test_sg_design_outline.py'
+  'python3 -B tests/test_sg_skill_map.py'
+  '/bin/bash tests/test-retire-legacy-tracker-bridge.sh'
   'python3 -B scripts/test_autopilot_release.py'
 )
 echo "═══ 读仓库文档的回归 ═══"
@@ -152,75 +152,77 @@ python3 -B scripts/run_steps_parallel.py \
   --section '═══ Proposal 与本地结构回归 ═══' \
   '/bin/bash evals/test-codex-command-roots.sh' \
   '/bin/bash evals/test-codex-skill-teardown-history.sh' \
-  'python3 -B plugins/spec-guard/hooks/test_documentation_baseline.py' \
-  'python3 -B plugins/spec-guard/hooks/test_documentation_impact.py' \
-  'python3 -B plugins/spec-guard/hooks/test_documentation_verification.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_contract.py' \
-  'python3 -B scripts/run_tests_parallel.py plugins/spec-guard/hooks/test_module_cost_report.py' \
-  'python3 -B plugins/spec-guard/hooks/test_capability_map.py' \
+  'python3 -B tests/test_documentation_baseline.py' \
+  'python3 -B tests/test_documentation_impact.py' \
+  'python3 -B tests/test_documentation_verification.py' \
+  'python3 -B tests/test_proposal_contract.py' \
+  'python3 -B scripts/run_tests_parallel.py tests/test_module_cost_report.py' \
+  'python3 -B tests/test_capability_map.py' \
   'python3 -B scripts/test_self_report.py' \
   "${SR_STEP}" \
-  'python3 -B plugins/spec-guard/hooks/test_session_context.py' \
-  'python3 -B plugins/spec-guard/hooks/test_ticket_entry.py' \
-  'python3 -B plugins/spec-guard/hooks/test_local_ledger_adapters.py' \
-  'python3 -B plugins/spec-guard/hooks/test_local_ledger_runtime.py' \
-  'python3 -B scripts/run_tests_parallel.py plugins/spec-guard/hooks/test_local_ticket_portability.py' \
-  'python3 -B plugins/spec-guard/hooks/test_local_ticket_publish.py' \
-  'python3 -B plugins/spec-guard/hooks/test_local_ticket_providers.py' \
-  'python3 -B plugins/spec-guard/hooks/test_local_ticket_imports.py' \
-  'python3 -B plugins/spec-guard/hooks/test_hosted_ticket_read.py' \
-  'python3 -B plugins/spec-guard/hooks/test_hosted_ticket_write.py' \
-  'python3 -B plugins/spec-guard/hooks/test_hosted_ticket_actions.py' \
-  'python3 -B plugins/spec-guard/hooks/test_tracker_provider_contract.py' \
-  'python3 -B plugins/spec-guard/hooks/test_host_config_removal.py' \
-  'python3 -B plugins/spec-guard/hooks/test_agent_relay_probe.py' \
-  'python3 -B plugins/spec-guard/hooks/test_sibling_plugins.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_publication.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_submit.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_tracker_read.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_review.py' \
-  'python3 -B scripts/run_tests_parallel.py plugins/spec-guard/hooks/test_proposal_promotion_proof.py' \
-  'python3 -B plugins/spec-guard/hooks/test_module_insert.py' \
-  'python3 -B plugins/spec-guard/hooks/test_module_stage_sanitization.py' \
-  'python3 -B plugins/spec-guard/hooks/test_module_suspend.py' \
-  'python3 -B plugins/spec-guard/hooks/test_map_view.py' \
-  'python3 -B plugins/spec-guard/hooks/test_review_marker.py' \
-  'python3 -B plugins/spec-guard/hooks/test_spec_baseline.py' \
-  'python3 -B plugins/spec-guard/hooks/test_codex_review.py' \
-  'python3 -B plugins/spec-guard/hooks/test_important_requirement.py' \
-  'python3 -B plugins/spec-guard/hooks/test_flow_v2.py' \
-  'python3 -B plugins/spec-guard/hooks/test_sg_gate_flow.py' \
-  'python3 -B plugins/spec-guard/hooks/test_sg_review_rules.py' \
-  'python3 -B plugins/spec-guard/hooks/test_gate_tick.py' \
-  'python3 -B plugins/spec-guard/hooks/test_formal_deferral.py' \
-  'python3 -B plugins/spec-guard/hooks/test_usage_draft.py' \
-  'python3 -B plugins/spec-guard/hooks/test_verification.py' \
-  'python3 -B plugins/spec-guard/hooks/test_milestone_mark.py' \
-  'python3 -B plugins/spec-guard/hooks/test_stop_rules.py' \
-  'python3 -B plugins/spec-guard/hooks/test_project_link.py' \
-  'python3 -B plugins/spec-guard/hooks/test_tracker_default.py' \
-  'python3 -B plugins/spec-guard/hooks/test_project_config.py' \
-  'python3 -B plugins/spec-guard/hooks/test_lite_workflow.py' \
-  'python3 -B plugins/spec-guard/hooks/test_module_scope.py' \
+  'python3 -B tests/test_session_context.py' \
+  'python3 -B tests/test_ticket_entry.py' \
+  'python3 -B tests/test_local_ledger_adapters.py' \
+  'python3 -B tests/test_local_ledger_runtime.py' \
+  'python3 -B scripts/run_tests_parallel.py tests/test_local_ticket_portability.py' \
+  'python3 -B tests/test_local_ticket_publish.py' \
+  'python3 -B tests/test_local_ticket_providers.py' \
+  'python3 -B tests/test_local_ticket_imports.py' \
+  'python3 -B tests/test_hosted_ticket_read.py' \
+  'python3 -B tests/test_hosted_ticket_write.py' \
+  'python3 -B tests/test_hosted_ticket_actions.py' \
+  'python3 -B tests/test_tracker_provider_contract.py' \
+  'python3 -B tests/test_host_config_removal.py' \
+  'python3 -B tests/test_agent_relay_probe.py' \
+  'python3 -B tests/test_sibling_plugins.py' \
+  'python3 -B tests/test_skill_bridge.py' \
+  'python3 -B tests/test_proposal_publication.py' \
+  'python3 -B tests/test_proposal_submit.py' \
+  'python3 -B tests/test_proposal_tracker_read.py' \
+  'python3 -B tests/test_proposal_review.py' \
+  'python3 -B scripts/run_tests_parallel.py tests/test_proposal_promotion_proof.py' \
+  'python3 -B tests/test_module_insert.py' \
+  'python3 -B tests/test_module_stage_sanitization.py' \
+  'python3 -B tests/test_module_suspend.py' \
+  'python3 -B tests/test_map_view.py' \
+  'python3 -B tests/test_review_marker.py' \
+  'python3 -B tests/test_spec_baseline.py' \
+  'python3 -B tests/test_codex_review.py' \
+  'python3 -B tests/test_important_requirement.py' \
+  'python3 -B tests/test_flow_v2.py' \
+  'python3 -B tests/test_sg_gate_flow.py' \
+  'python3 -B tests/test_sg_review_rules.py' \
+  'python3 -B tests/test_gate_tick.py' \
+  'python3 -B tests/test_formal_deferral.py' \
+  'python3 -B tests/test_usage_draft.py' \
+  'python3 -B tests/test_verification.py' \
+  'python3 -B tests/test_milestone_mark.py' \
+  'python3 -B tests/test_stop_rules.py' \
+  'python3 -B tests/test_project_link.py' \
+  'python3 -B tests/test_tracker_default.py' \
+  'python3 -B tests/test_project_config.py' \
+  'python3 -B tests/test_lite_workflow.py' \
+  'python3 -B tests/test_migrate_convention.py' \
+  'python3 -B tests/test_module_scope.py' \
   'python3 -B scripts/test_release.py' \
-  'python3 -B plugins/spec-guard/hooks/test_checkout_role.py' \
-  'python3 -B plugins/spec-guard/hooks/test_state_paths.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_closeout.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_closeout_providers.py' \
-  'python3 -B plugins/spec-guard/hooks/test_proposal_closeout_local.py' \
+  'python3 -B tests/test_checkout_role.py' \
+  'python3 -B tests/test_state_paths.py' \
+  'python3 -B tests/test_proposal_closeout.py' \
+  'python3 -B tests/test_proposal_closeout_providers.py' \
+  'python3 -B tests/test_proposal_closeout_local.py' \
   --section '═══ Capability history ledger regression ═══' \
-  '/bin/bash plugins/spec-guard/hooks/test-capability-history.sh' \
+  '/bin/bash tests/test-capability-history.sh' \
   --section '═══ Python 3.9 兼容（macOS 自带 python3）═══' \
-  'python3 -B plugins/spec-guard/hooks/test_python_compat.py' \
+  'python3 -B tests/test_python_compat.py' \
   --section '═══ Hook 入口命令回归 ═══' \
-  '/bin/bash plugins/spec-guard/hooks/test-hook-entry.sh' \
-  '/bin/bash plugins/spec-guard/hooks/test-agy-hook-entry.sh' \
+  '/bin/bash tests/test-hook-entry.sh' \
+  '/bin/bash tests/test-agy-hook-entry.sh' \
   --section '═══ Setup/teardown regression ═══' \
-  '/bin/bash plugins/spec-guard/hooks/test-setup-teardown.sh' \
+  '/bin/bash tests/test-setup-teardown.sh' \
   --section '═══ History verification regression ═══' \
-  '/bin/bash plugins/spec-guard/hooks/test-history-verification.sh' \
+  '/bin/bash tests/test-history-verification.sh' \
   --section '═══ History migration regression ═══' \
-  '/bin/bash plugins/spec-guard/hooks/test-history-migration.sh' \
+  '/bin/bash tests/test-history-migration.sh' \
   --section '═══ Codex 真实宿主 smoke 判决器自检（不调用 Codex）═══' \
   '/bin/bash evals/codex-plugin-smoke.sh --selftest' \
   '/bin/bash evals/module-namespace.sh --selftest'

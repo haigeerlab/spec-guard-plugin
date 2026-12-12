@@ -52,28 +52,66 @@ for entry in "Codex history section:$HISTORY_SECTION" "Claude history-integrity:
   done
 done
 
-# 真实回环：在真实的 Codex（AGENTS.md）项目里，把 skill 给出的 teardown 命令行原样跑一遍，
-# 证明其中每个参数都是 teardown-convention.sh 实际接受的，而不是靠读脚本源码推断。
+# 验证 skill 给出的 teardown 命令行与预期固定参数完全一致，并用确定性参数阵列执行（不把 Markdown 交给 eval）
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$REPO_ROOT/plugins/spec-guard"
-PROJECT="$WORK/project"
+DRY_LINE="$(awk '/teardown-convention\.sh/ && /--dry-run/ {print; exit}' <<<"$TEARDOWN_SECTION")"
+REAL_LINE="$(awk '/teardown-convention\.sh/ && !/--dry-run/ {print; exit}' <<<"$TEARDOWN_SECTION")"
+WANT_DRY='CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run'
+WANT_REAL='CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex'
+[ "$DRY_LINE" = "$WANT_DRY" ] || {
+  echo "unexpected dry-run teardown line in spec-guard-ops: $DRY_LINE" >&2
+  exit 1
+}
+[ "$REAL_LINE" = "$WANT_REAL" ] || {
+  echo "unexpected real teardown line in spec-guard-ops: $REAL_LINE" >&2
+  exit 1
+}
+
+PROJECT="$WORK/pure-config-project"
 mkdir -p "$PROJECT"
 git -C "$PROJECT" init -q >/dev/null
-
 CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/setup-convention.sh" local --host=codex >/dev/null
-grep -Fq 'BEGIN:spec-guard-codex-convention' "$PROJECT/AGENTS.md" || {
-  echo "test fixture: setup-convention.sh did not install the Codex convention block" >&2
+python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="strict", d' "$PROJECT/.agent/config.json" || {
+  echo "test fixture: setup-convention.sh did not write workflow=strict" >&2
+  exit 1
+}
+cp "$PROJECT/.agent/config.json" "$WORK/pure-cfg-before"
+cp "$PROJECT/.agent/state.json" "$WORK/pure-state-before"
+DRY_OUT="$(CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run)" || {
+  echo "skill's dry-run teardown failed on pure-config project" >&2
+  exit 1
+}
+grep -Fq 'dry-run' <<<"$DRY_OUT" || {
+  echo "dry-run did not produce dry-run output: $DRY_OUT" >&2
+  exit 1
+}
+cmp -s "$PROJECT/.agent/config.json" "$WORK/pure-cfg-before" && cmp -s "$PROJECT/.agent/state.json" "$WORK/pure-state-before" || {
+  echo "dry-run must not modify pure-config config.json or state.json" >&2
+  exit 1
+}
+CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex >/dev/null || {
+  echo "skill's real teardown failed on pure-config project" >&2
+  exit 1
+}
+python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="off", d' "$PROJECT/.agent/config.json" || {
+  echo "real teardown did not set workflow=off on pure-config project" >&2
   exit 1
 }
 
-DRY_LINE="$(grep 'teardown-convention.sh' <<<"$TEARDOWN_SECTION" | grep -- '--dry-run' | head -1)"
-[ -n "$DRY_LINE" ] || {
-  echo "no --dry-run teardown-convention.sh invocation found in the teardown section" >&2
-  exit 1
-}
-DRY_OUT="$(eval "$DRY_LINE")" || {
-  echo "skill's dry-run teardown invocation failed against a real Codex project: $DRY_LINE" >&2
+# 真实回环 B：历史 AGENTS.md 声明块项目，确认移除声明块
+PROJECT="$WORK/legacy-project"
+mkdir -p "$PROJECT/.agent"
+git -C "$PROJECT" init -q >/dev/null
+printf '%s\n' '{"activeModule":""}' > "$PROJECT/.agent/state.json"
+{
+  printf '%s\n\n' '<!-- BEGIN:spec-guard-codex-convention -->'
+  cat "$ROOT/templates/codex-block-local.md"
+  printf '\n%s\n' '<!-- END:spec-guard-codex-convention -->'
+} > "$PROJECT/AGENTS.md"
+DRY_OUT="$(CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run)" || {
+  echo "skill's dry-run teardown invocation failed against a legacy Codex project" >&2
   exit 1
 }
 grep -Fq 'dry-run' <<<"$DRY_OUT" || {
@@ -84,14 +122,8 @@ grep -Fq 'BEGIN:spec-guard-codex-convention' "$PROJECT/AGENTS.md" || {
   echo "dry-run must not modify AGENTS.md" >&2
   exit 1
 }
-
-REAL_LINE="$(grep 'teardown-convention.sh' <<<"$TEARDOWN_SECTION" | grep -v -- '--dry-run' | head -1)"
-[ -n "$REAL_LINE" ] || {
-  echo "no real (non-dry-run) teardown-convention.sh invocation found in the teardown section" >&2
-  exit 1
-}
-eval "$REAL_LINE" >/dev/null || {
-  echo "skill's real teardown invocation failed against a real Codex project: $REAL_LINE" >&2
+CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex >/dev/null || {
+  echo "skill's real teardown invocation failed against a legacy Codex project" >&2
   exit 1
 }
 if grep -Fq 'BEGIN:spec-guard-codex-convention' "$PROJECT/AGENTS.md"; then

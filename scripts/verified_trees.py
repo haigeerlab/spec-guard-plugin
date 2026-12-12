@@ -17,7 +17,7 @@ import sys
 
 ZERO = set("0")
 QUICK_DIRS = ("spec/", "tasks/", "docs/")
-NOT_QUICK_DIRS = ("plugins/", ".github/", "evals/")
+NOT_QUICK_DIRS = ("plugins/", ".github/", "evals/", "tests/")
 
 
 def git(*args):

@@ -9,9 +9,9 @@ import unittest
 SCRIPT = Path(__file__).resolve().with_name('verify-and-commit.sh')
 SUITES = {
     'validate': 'scripts/validate.sh',
-    'phase-guard': 'plugins/spec-guard/hooks/test-phase-guard.sh',
-    'verify-artifacts': 'plugins/spec-guard/hooks/test-verify-artifacts.sh',
-    'setup-teardown': 'plugins/spec-guard/hooks/test-setup-teardown.sh',
+    'phase-guard': 'tests/test-phase-guard.sh',
+    'verify-artifacts': 'tests/test-verify-artifacts.sh',
+    'setup-teardown': 'tests/test-setup-teardown.sh',
     'pre-push': 'scripts/test_pre_push_environment.py',
     'repo-artifacts': 'plugins/spec-guard/hooks/verify-artifacts.sh',
 }
@@ -185,8 +185,9 @@ class VerifyAndCommitTests(unittest.TestCase):
 
     def test_tier_classifier(self):
         quick = ['spec/x.md', 'tasks/m/plan.md', 'docs/releases/v1-source.json', 'README.md', 'CHANGELOG.md']
-        # evals/ markdown is eval input, not documentation
+        # evals/ and tests/ markdown are test/eval inputs, not documentation
         full = ['plugins/spec-guard/commands/x.md', '.github/ISSUE_TEMPLATE/bug.md', 'evals/dispatch-cost/task.md',
+                'tests/fixture/sample.md',
                 'scripts/a.sh',
                 'scripts/readme.txt', '.gitignore', 'spec', 'docsx/a.md.txt']
         tool = SCRIPT.with_name('verified_trees.py')

@@ -33,10 +33,10 @@
 3. 若存在破坏性行为变更，先在 `docs/migrations/` 提供迁移指南。
 4. 运行 `/bin/bash scripts/validate.sh` 与受改动面影响的聚焦测试，并确认 `agy plugin validate --json ./plugins/spec-guard` 返回 0 个错误。
 5. 若修改 Codex 或 AGY manifest、hook 或技能，运行 `/bin/bash evals/codex-plugin-smoke.sh --selftest` 与
-   `/bin/bash plugins/spec-guard/hooks/test-agy-hook-entry.sh`。
+   `/bin/bash tests/test-agy-hook-entry.sh`。
 6. 最终待发布提交还须在 macOS 用系统 `/bin/bash` 跑上述完整校验，以及
-   `plugins/spec-guard/hooks/test-phase-guard.sh` 和
-   `plugins/spec-guard/hooks/test-verify-artifacts.sh`。记录运行主机与结果；
+   `tests/test-phase-guard.sh` 和
+   `tests/test-verify-artifacts.sh`。记录运行主机与结果；
    Ubuntu CI 不能替代 macOS Bash 3.2 验证，无法运行时标为未验证。
 
 ## 发布（合并之后）
