@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.104.0] - 2026-12-12
+
+### 新增与破坏式升级
+
+- **跨三宿主 `agent-skills` 按需融合层与动态双轨路由（`skill-bridge-core` / `skill-bridge-hooks`）。** 接口升至 **1.29**。
+  - 新增声明式注册中心 `plugins/spec-guard/registry/{skills-catalog.json,host-profiles.json}`、三宿主零子进程只读探针（`sibling_plugins.py`）、纯函数路由引擎 `skill_router.py` 及自检命令 `/spec-guard:skill-bridge`。
+  - 升级 `phase-guard.sh`、`agy-phase-guard.sh`（`PreInvocation` 仅首次 `invocationNum == 0` 门控与 `-B` 冷启动零写入）、`session_context.py`（跨三宿主只读 4 轮 `<!-- sg-spot: ... -->` 冷却）与 `module_stage.py`（移除硬编码 `SKILL_TABLE` 改用 `route_pipeline()`）。
+- **形态 B 纯配置零 `.md` 接入重构与无损一键迁移（`project-setup-v2`）。**
+  - `setup-convention.sh` 默认采用纯 `.agent/config.json`（`workflow: strict|lite` + 正交 `skillBridge`）零 `.md` 接入，显式 `--with-md` 写入 4–5 行中性瘦指针（`templates/thin-pointer.md`）；`teardown-convention.sh` 对纯配置项目改设 `workflow="off"` 保留 `spec/` 与 `tasks/`。
+  - 新增 `migrate_convention.py` 与 `/spec-guard:migrate-convention`（默认 `--dry-run`，`--confirm` 落盘），无损摘除双侧历史声明块、原样保留 `<!-- BEGIN:spec-guard-local -->`、补齐 `workflow` 并移除退役死键。
+- **发布包瘦身与本机 Claude 散装 Hook 收编（`package-hygiene-and-cleanup`）。**
+  - 将全部 72 份测试迁出发布目录至仓库根 `tests/`（发布包体积降低 50.3%），并在 `scripts/check-tests-registered.py` 增设 `plugins/` 零测试硬门禁。
+  - 新增可移植切换手册 [docs/migrations/local-claude-hooks-cutover.md](docs/migrations/local-claude-hooks-cutover.md)，指导在三宿主实测通过后安全备份停用 `~/.claude/hooks/` 中的 `stage-axis-gate.sh` 与 `agent-skills-inject.sh`，并支持单命令选择性 JSON 回滚。
+
 ## [0.103.1] - 2026-12-10
 
 ### 修复与工具链
