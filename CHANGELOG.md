@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.104.1] - 2026-12-12
+
+### 修复与自举迁移
+
+- **放宽宿主全局配置文件读取上限至 `512 KiB`（`#549`）。** 接口保持 **1.29** 不变。
+  - 在 `plugins/spec-guard/hooks/sibling_plugins.py` 新增 `MAX_HOST_CONFIG_BYTES = 524288` 并应用于三宿主全局配置读取点（`settings.json`、`installed_plugins.json`、`config.toml`、`config.json`、`mcp_config.json` 等），修复 Claude Code `~/.claude/settings.json` 超过 `64 KiB` 时被误判为 `unreadable:settings.json` 导致 `skill_router` 探针误报缺失的问题，同时保留项目级小配置 `64 KiB` 上限。
+- **本仓自用 `AGENTS.md` 迁移至纯 `.agent/config.json` 零 `.md` 接入模式（`#548`）。**
+  - 通过 `migrate_convention.py` 摘除 `AGENTS.md` 遗留旧约定块并同步更新 `CLAUDE.md` 与 `tests/test_workflow_checkpoints.py` 断言。
+
 ## [0.104.0] - 2026-12-12
 
 ### 新增与破坏式升级
