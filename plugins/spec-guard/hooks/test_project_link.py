@@ -396,17 +396,108 @@ class Command(unittest.TestCase):
         from project_link import enabled
         hook = str(Path(__file__).with_name("phase-guard.sh"))
         cases = {
-            "claude-block": ("CLAUDE.md", BLOCK),
-            "codex-block": ("AGENTS.md", "  <!-- BEGIN:spec-guard-codex-convention -->  \n"),
-            "state": (".agent/state.json", '{"activeModule": "alpha"}\n'),
-            "prose-mention": ("CLAUDE.md", "本项目不用 `<!-- BEGIN:agent-skills-convention -->` 这个块。\n"),
-            "other-state": (".agent/state.json", '{"session": "x"}\n'),
-            "empty": (None, None),
+            "claude-block": [("CLAUDE.md", BLOCK)],
+            "codex-block": [("AGENTS.md", "  <!-- BEGIN:spec-guard-codex-convention -->  \n")],
+            "thin-pointer": [("AGENTS.md", "<!-- BEGIN:spec-guard -->\n")],
+            "state": [(".agent/state.json", '{"activeModule": "alpha"}\n')],
+            "pure-config-strict": [(".agent/config.json", '{"version": 1, "workflow": "strict"}\n')],
+            "pure-config-lite": [(".agent/config.json", '{"version": 1, "workflow": "lite"}\n')],
+            "config-off-overrides-state": [
+                (".agent/config.json", '{"version": 1, "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+                ("CLAUDE.md", BLOCK),
+            ],
+            "invalid-config-falls-back-to-state": [
+                (".agent/config.json", '{broken\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "trailing-comma-config-falls-back-to-state": [
+                (".agent/config.json", '{"version": 1, "workflow": "off",}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "leading-zero-config-falls-back-to-state": [
+                (".agent/config.json", '{"version": 01, "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "duplicate-key-last-wins": [
+                (".agent/config.json", '{"version": 1, "workflow": "off", "workflow": "strict"}\n'),
+            ],
+            "duplicate-version-float-1.0": [
+                (".agent/config.json", '{"version": 1, "version": 1.0, "workflow": "strict"}\n'),
+            ],
+            "unescaped-newline-in-string-rejected": [
+                (".agent/config.json", '{"version": 1, "note": "a\nb", "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "unescaped-newline-no-state-silent": [
+                (".agent/config.json", '{"version": 1, "note": "a\nb", "workflow": "strict"}\n'),
+            ],
+            "version-exp-10e-1-off-overrides-state": [
+                (".agent/config.json", '{"version": 10e-1, "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "version-exp-0.1e1-strict": [
+                (".agent/config.json", '{"version": 0.1e1, "workflow": "strict"}\n'),
+            ],
+            "nested-depth-64-off-overrides-state": [
+                (".agent/config.json", '{"version": 1, "extra": ' + ('{"k": ' * 63) + '{"leaf": 1}' + ('}' * 63) + ', "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "nested-depth-65-off-falls-back-to-state": [
+                (".agent/config.json", '{"version": 1, "extra": ' + ('{"k": ' * 64) + '{"leaf": 1}' + ('}' * 64) + ', "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "unicode-escaped-workflow-off-overrides-state": [
+                (".agent/config.json", '{"version": 1, "\\u0077orkflow": "\\u006fff"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "version-float-rounding-rejected": [
+                (".agent/config.json", '{"version": 1.0000000000000001, "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "unescaped-tab-in-string-rejected": [
+                (".agent/config.json", '{"version": 1, "note": "a\tb", "workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "invalid-formfeed-whitespace-rejected": [
+                (".agent/config.json", '{"version": 1,\x0c"workflow": "off"}\n'),
+                (".agent/state.json", '{"activeModule": "alpha"}\n'),
+            ],
+            "prose-mention": [("CLAUDE.md", "本项目不用 `<!-- BEGIN:agent-skills-convention -->` 这个块。\n")],
+            "other-state": [(".agent/state.json", '{"session": "x"}\n')],
+            "empty": [],
         }
-        for name, (relative, content) in cases.items():
+        expected = {
+            "claude-block": True,
+            "codex-block": True,
+            "thin-pointer": True,
+            "state": True,
+            "pure-config-strict": True,
+            "pure-config-lite": True,
+            "config-off-overrides-state": False,
+            "invalid-config-falls-back-to-state": True,
+            "trailing-comma-config-falls-back-to-state": True,
+            "leading-zero-config-falls-back-to-state": True,
+            "duplicate-key-last-wins": True,
+            "duplicate-version-float-1.0": True,
+            "unescaped-newline-in-string-rejected": True,
+            "unescaped-newline-no-state-silent": False,
+            "version-exp-10e-1-off-overrides-state": False,
+            "version-exp-0.1e1-strict": True,
+            "nested-depth-64-off-overrides-state": False,
+            "nested-depth-65-off-falls-back-to-state": True,
+            "unicode-escaped-workflow-off-overrides-state": False,
+            "version-float-rounding-rejected": True,
+            "unescaped-tab-in-string-rejected": True,
+            "invalid-formfeed-whitespace-rejected": True,
+            "prose-mention": False,
+            "other-state": False,
+            "empty": False,
+        }
+        for name, files in cases.items():
             target = self.dirs.project.parent / name
             target.mkdir()
-            if relative:
+            for relative, content in files:
                 (target / relative).parent.mkdir(parents=True, exist_ok=True)
                 (target / relative).write_text(content, encoding="utf-8")
             env = {key: value for key, value in os.environ.items()
@@ -414,7 +505,16 @@ class Command(unittest.TestCase):
             env["CLAUDE_PROJECT_DIR"] = str(target)
             done = subprocess.run(["/bin/bash", hook], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=30, env=env)
-            self.assertEqual(enabled(target), bool(done.stdout.strip()), name)
+            self.assertEqual(done.returncode, 0, f"{name} failed (rc={done.returncode}): {done.stderr}\n{done.stdout}")
+            self.assertEqual(enabled(target), expected[name], name)
+            if expected[name]:
+                payload = json.loads(done.stdout)
+                hook_out = payload.get("hookSpecificOutput", {})
+                self.assertEqual(hook_out.get("hookEventName"), "UserPromptSubmit", f"{name} bad hookEventName: {payload}")
+                ctx = hook_out.get("additionalContext", "")
+                self.assertTrue("IDLE" in ctx or "阶段" in ctx, f"{name} expected stage indicator in additionalContext: {payload}")
+            else:
+                self.assertEqual(done.stdout, "", f"{name} expected silent stdout, got: {done.stdout!r}")
 
 
 class Follow(unittest.TestCase):

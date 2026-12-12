@@ -14,24 +14,34 @@ atomic writer.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
+import fcntl
+import hashlib
 import json
 import os
 import re
+import secrets
+import stat
 import subprocess
+import tempfile
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from capability_map import MODULE_ID
 from state_paths import ENV as STATE_ENV, legacy_in_use, state_root
-from tracker_default import _write_atomic, read_default, read_text
+from tracker_default import MAX_BYTES, _write_atomic, read_default, read_text
+
+MAX_DEPTH = 64
 
 RELATIVE_PATH = Path(".agent") / "config.json"
 VERSION = 1
 LANGUAGE_TAG = re.compile(r"[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?\Z")
 CADENCES = ("separate", "combined")
-WORKFLOWS = ("strict", "lite")
+WORKFLOWS = ("off", "strict", "lite")
+SKILL_BRIDGE_MODES = ("auto", "pipeline-only", "off")
 CONCURRENCY = ("off", "on")
 # autonomy-tier: what each tier allows is defined by module-crew; spec-guard only stores, reads and reports it.
 TIERS = ("strict", "standard", "relaxed")
@@ -64,9 +74,10 @@ RELEASE_LIMITS = ("note: the four pipeline plugins (spec-guard, module-crew, del
                   "note: release=auto is only for projects that can roll back quickly; autopilot enforces both limits")
 # config-per-key: a file with one of these problems is unusable as a whole; every other problem
 # belongs to one key and leaves the rest of the file in effect.
-STRUCTURAL = ("unreadable", "not-json", "not-an-object", "version-invalid")
+STRUCTURAL = ("unreadable", "not-json", "not-an-object", "depth-exceeded", "version-invalid")
 DEFAULTS = {"reviewCadence": "separate", "moduleConcurrency": "off", "takeover": "none", "moduleTakeover": {},
-            "takeoverNarrowed": {}, "projectSections": {}, "designReview": "off", "workflow": "strict"}
+            "takeoverNarrowed": {}, "projectSections": {}, "designReview": "off", "workflow": "strict",
+            "skillBridge": "auto"}
 # project-sections: which flow v2 documents a project may extend, and the limits on one section name.
 SECTION_DOCS = {"requirement": ("requirement", "small", "bug"), "design": ("design",), "regression": ("regression",)}
 SECTION_LIMIT, SECTION_COUNT = 40, 10
@@ -206,6 +217,7 @@ VALIDATORS = {
     # design-review: whether a normal flow v2 module's design goes to a second reviewer (old logic and cross-module always do).
     "designReview": lambda value: value in CONCURRENCY,
     "workflow": lambda value: value in WORKFLOWS,
+    "skillBridge": lambda value: value in SKILL_BRIDGE_MODES,
 }
 MANAGED = ("takeoverNarrowed",)
 # takeover-config: retired keys (S101, "autonomyTier 退役吧"), not mapped to takeover.  A file that still has them is
@@ -227,22 +239,37 @@ OWNED_ELSEWHERE = {
 }
 
 
-def load(root: Path) -> tuple[dict[str, Any], list[str]]:
-    """(values, problems).  A STRUCTURAL problem empties `values`; any other problem drops only its key."""
-    text, state = read_text(Path(root) / RELATIVE_PATH)
-    if state == "absent":
-        return {}, []
-    if text is None:
-        return {}, ["unreadable"]
+def _exceeds_depth(document: dict[str, Any], limit: int = MAX_DEPTH) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0) for value in document.values()]
+    while stack:
+        val, depth = stack.pop()
+        if isinstance(val, (dict, list)):
+            nd = depth + 1
+            if nd > limit:
+                return True
+            children = val.values() if isinstance(val, dict) else val
+            for sub in children:
+                stack.append((sub, nd))
+    return False
+
+
+def parse_document(text: str) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
+    """Parse and validate a config document into (values, problems, rest)."""
     try:
         document = json.loads(text)
     except ValueError:
-        return {}, ["not-json"]
+        return {}, ["not-json"], {}
     if not isinstance(document, dict):
-        return {}, ["not-an-object"]
+        return {}, ["not-an-object"], {}
+    if _exceeds_depth(document):
+        return {}, ["depth-exceeded"], {}
     version = document.get("version")
     if isinstance(version, bool) or version != VERSION:
-        return {}, ["version-invalid"]
+        return {}, ["version-invalid"], {}
+    if isinstance(version, float):
+        exact_version = json.loads(text, parse_float=Decimal).get("version")
+        if exact_version != Decimal(VERSION):
+            return {}, ["version-invalid"], {}
     problems = ["unknown-key"] if set(document) - {"version"} - set(VALIDATORS) - set(RETIRED) else []
     if set(document) & set(RETIRED):
         problems.append("retired-key")
@@ -253,6 +280,522 @@ def load(root: Path) -> tuple[dict[str, Any], list[str]]:
                 values[key] = document[key]
             else:
                 problems.append(key + "-invalid")
+    rest = {key: value for key, value in document.items() if key != "version" and key not in values}
+    return values, problems, rest
+
+
+@contextlib.contextmanager
+def project_write_lock(root: Path):
+    """Advisory flock serializing spec-guard writers per project without polluting the repo.
+
+    Serializes `setup`, `teardown`, `migrate`, and `project_config` CLI across concurrent agents;
+    uncoordinated external editors are still detected via (dev, ino, bytes) snapshots + atomic replace.
+    """
+    resolved = str(Path(root).resolve())
+    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()
+    lock_dir = state_root() / "locks"
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        lock_dir = Path(tempfile.gettempdir()) / "spec-guard-locks"
+        lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / ("%s.lock" % digest)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield lock_path
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+@contextlib.contextmanager
+def _verified_parent(path: Path, root: Path | None = None, create_missing: bool = False):
+    """Open `path.parent` without traversing symlinks, yielding `(dir_fd, path.name)`."""
+    dir_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0)
+    if root is None:
+        fd = os.open(path.parent, dir_flags)
+        try:
+            yield fd, path.name
+        finally:
+            os.close(fd)
+        return
+    base = Path(root).resolve()
+    raw_root = Path(root)
+    parent = Path(path).parent
+    try:
+        rel_parent = parent.relative_to(raw_root)
+    except ValueError:
+        try:
+            rel_parent = parent.relative_to(base)
+        except ValueError:
+            rel_parent = parent if not parent.is_absolute() else Path(os.path.relpath(parent, raw_root))
+    cur_fd = os.open(base, dir_flags)
+    try:
+        for part in rel_parent.parts:
+            if part in ("", "."):
+                continue
+            try:
+                next_fd = os.open(part, dir_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if not create_missing:
+                    raise
+                try:
+                    os.mkdir(part, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(part, dir_flags, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = next_fd
+        yield cur_fd, path.name
+    finally:
+        os.close(cur_fd)
+
+
+def verify_agent_dir(root: Path, require_exists: bool = False) -> tuple[bool, str]:
+    """Verify `<root>/.agent` is not a symlink or non-directory (optionally requiring existence)."""
+    try:
+        with _verified_parent(Path(root) / RELATIVE_PATH, root=root, create_missing=False):
+            return True, "ok"
+    except FileNotFoundError:
+        return (not require_exists, "absent")
+    except OSError:
+        return False, "unsafe"
+
+
+def _read_snapshot_in_dir(
+    dir_fd: int, name: str, max_bytes: int | None = MAX_BYTES
+) -> tuple[bytes | None, str, tuple[int, int] | None, int | None]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(name, flags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        try:
+            os.lstat(name, dir_fd=dir_fd)
+            return None, "invalid", None, None
+        except FileNotFoundError:
+            return None, "absent", None, None
+        except OSError:
+            return None, "invalid", None, None
+    except OSError:
+        return None, "invalid", None, None
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return None, "invalid", None, None
+            raw = stream.read(max_bytes + 1) if max_bytes is not None else stream.read()
+    except OSError:
+        return None, "invalid", None, None
+    if max_bytes is not None and len(raw) > max_bytes:
+        return None, "invalid", None, None
+    return raw, "present", (st.st_dev, st.st_ino), (st.st_mode & 0o777)
+
+
+def read_file_snapshot(
+    path: Path, max_bytes: int | None = MAX_BYTES, root: Path | None = None
+) -> tuple[bytes | None, str, tuple[int, int] | None, int | None]:
+    """Read regular file bytes without following symlinks: (raw_bytes, state, (dev, ino), mode)."""
+    try:
+        with _verified_parent(Path(path), root=root, create_missing=False) as (dir_fd, name):
+            return _read_snapshot_in_dir(dir_fd, name, max_bytes=max_bytes)
+    except FileNotFoundError:
+        return None, "absent", None, None
+    except OSError:
+        return None, "invalid", None, None
+
+
+def read_config_snapshot(
+    root: Path,
+) -> tuple[dict[str, Any], list[str], dict[str, Any], bytes, tuple[int, int] | None, int | None, bool]:
+    """Read, decode, and validate `.agent/config.json` in one pass."""
+    raw, state, identity, mode = read_file_snapshot(Path(root) / RELATIVE_PATH, root=root)
+    if state == "absent":
+        return {}, [], {}, b"", None, None, False
+    if raw is None:
+        return {}, ["unreadable"], {}, b"", None, None, True
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return {}, ["unreadable"], {}, raw, identity, mode, True
+    values, problems, rest = parse_document(text)
+    return values, problems, rest, raw, identity, mode, True
+
+
+def _write_atomic_checked(
+    path: Path,
+    content: str | bytes,
+    expected_existed: bool,
+    expected_bytes: bytes = b"",
+    expected_id: tuple[int, int] | None = None,
+    mode: int | None = None,
+    before_replace=None,
+    root: Path | None = None,
+    create_parent: bool = False,
+) -> tuple[bytes, tuple[int, int]]:
+    """Stage temp file via verified dir_fd, run pre-commit hook, check target unchanged, and commit."""
+    encoded = content if isinstance(content, bytes) else content.encode("utf-8")
+    with _verified_parent(Path(path), root=root, create_missing=create_parent) as (dir_fd, name):
+        tmp_name = ".spec-guard-tmp-%s" % secrets.token_hex(8)
+        tmp_flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(tmp_name, tmp_flags, 0o600 if mode is None else mode, dir_fd=dir_fd)
+        completed = False
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
+                if mode is not None:
+                    os.fchmod(handle.fileno(), mode)
+                tmp_st = os.fstat(handle.fileno())
+            tmp_id = (tmp_st.st_dev, tmp_st.st_ino)
+            if before_replace is not None:
+                before_replace(encoded, tmp_id)
+            if not expected_existed:
+                _cur_raw, cur_state, _cur_id, _ = _read_snapshot_in_dir(dir_fd, name, max_bytes=None)
+                if cur_state != "absent":
+                    raise FileExistsError(f"{name} created concurrently")
+                os.link(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                try:
+                    os.unlink(tmp_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+                completed = True
+                return encoded, tmp_id
+            cur_raw, cur_state, cur_id, _ = _read_snapshot_in_dir(dir_fd, name, max_bytes=None)
+            if cur_state != "present" or cur_raw != expected_bytes or (expected_id is not None and cur_id != expected_id):
+                raise FileExistsError(f"{name} changed concurrently")
+            os.replace(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            completed = True
+            return encoded, tmp_id
+        finally:
+            if not completed:
+                try:
+                    os.unlink(tmp_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+
+
+def rollback_file_checked(
+    path: Path,
+    existed: bool,
+    backup_bytes: bytes | None,
+    orig_mode: int | None,
+    expected_written_bytes: bytes | None,
+    expected_written_id: tuple[int, int] | None,
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Verify current file matches what this operation wrote, then restore backup or unlink."""
+    if expected_written_bytes is None or expected_written_id is None:
+        return False, "missing rollback written snapshot"
+    if existed and backup_bytes is None:
+        return False, "missing original backup snapshot"
+    cur_raw, cur_state, cur_id, _ = read_file_snapshot(path, max_bytes=None, root=root)
+    if cur_state != "present" or cur_raw != expected_written_bytes or cur_id != expected_written_id:
+        return False, "modified, replaced, or deleted concurrently"
+    if not existed:
+        try:
+            with _verified_parent(Path(path), root=root, create_missing=False) as (dir_fd, name):
+                chk_raw, chk_state, chk_id, _ = _read_snapshot_in_dir(dir_fd, name, max_bytes=None)
+                if chk_state != "present" or chk_raw != expected_written_bytes or chk_id != expected_written_id:
+                    return False, "modified, replaced, or deleted concurrently"
+                os.unlink(name, dir_fd=dir_fd)
+            return True, ""
+        except OSError as exc:
+            return False, str(exc)
+    if backup_bytes is None:
+        return False, "missing original backup snapshot"
+    try:
+        _, restored_id = _write_atomic_checked(
+            path,
+            backup_bytes,
+            expected_existed=True,
+            expected_bytes=expected_written_bytes,
+            expected_id=expected_written_id,
+            mode=orig_mode,
+            root=root,
+        )
+    except (OSError, FileExistsError) as exc:
+        return False, str(exc)
+    rb_raw, rb_state, rb_id, _ = read_file_snapshot(path, max_bytes=None, root=root)
+    if rb_state != "present" or rb_raw != backup_bytes or rb_id != restored_id:
+        return False, "readback mismatch"
+    return True, ""
+
+
+def rollback_journal_entry(
+    path: Path,
+    existed: bool,
+    before_bytes: bytes | None,
+    before_id: tuple[int, int] | None,
+    orig_mode: int | None,
+    after_bytes: bytes | None,
+    after_id: tuple[int, int] | None,
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Reconcile a pre-commit journal entry against disk state: undo if landed, no-op if never landed."""
+    cur_raw, cur_state, cur_id, _ = read_file_snapshot(path, max_bytes=None, root=root)
+    if (
+        after_bytes is not None
+        and after_id is not None
+        and cur_state == "present"
+        and cur_raw == after_bytes
+        and cur_id == after_id
+    ):
+        return rollback_file_checked(path, existed, before_bytes, orig_mode, after_bytes, after_id, root=root)
+    if not existed and cur_state == "absent":
+        return True, ""
+    if existed and before_bytes is not None and before_id is not None:
+        if cur_state == "present" and cur_raw == before_bytes and cur_id == before_id:
+            return True, ""
+        return False, "modified, replaced, or deleted concurrently"
+    return False, "incomplete rollback journal or concurrent modification"
+
+
+def atomic_move_no_overwrite(
+    src: Path,
+    dst: Path,
+    expected_bytes: bytes,
+    expected_id: tuple[int, int],
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Move `src` -> `dst` inside one verified dir_fd without overwriting an existing `dst`."""
+    try:
+        with _verified_parent(Path(src), root=root, create_missing=False) as (dir_fd, src_name):
+            dst_name = Path(dst).name
+            cur_raw, cur_state, cur_id, _ = _read_snapshot_in_dir(dir_fd, src_name, max_bytes=None)
+            if cur_state != "present" or cur_raw != expected_bytes or cur_id != expected_id:
+                return False, "source changed concurrently"
+            _, dst_state, _, _ = _read_snapshot_in_dir(dir_fd, dst_name, max_bytes=None)
+            if dst_state != "absent":
+                return False, "destination already exists"
+            os.link(src_name, dst_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            chk_raw, chk_state, chk_id, _ = _read_snapshot_in_dir(dir_fd, src_name, max_bytes=None)
+            if chk_state != "present" or chk_raw != expected_bytes or chk_id != expected_id:
+                try:
+                    os.unlink(dst_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+                return False, "source changed during move"
+            try:
+                os.unlink(src_name, dir_fd=dir_fd)
+            except OSError as exc:
+                try:
+                    os.unlink(dst_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+                return False, str(exc)
+            return True, ""
+    except FileExistsError:
+        return False, "destination appeared concurrently"
+    except OSError as exc:
+        return False, str(exc)
+
+
+def rollback_move_checked(
+    src: Path,
+    dst: Path,
+    expected_bytes: bytes | None,
+    expected_id: tuple[int, int] | None,
+    root: Path | None = None,
+) -> tuple[bool, str]:
+    """Undo a forward move when `dst` still holds our file and `src` is absent."""
+    if expected_bytes is None or expected_id is None:
+        return False, "missing move snapshot"
+    try:
+        with _verified_parent(Path(src), root=root, create_missing=False) as (dir_fd, src_name):
+            dst_name = Path(dst).name
+            dst_raw, dst_state, dst_id, _ = _read_snapshot_in_dir(dir_fd, dst_name, max_bytes=None)
+            _, src_state, _, _ = _read_snapshot_in_dir(dir_fd, src_name, max_bytes=None)
+            if src_state != "absent":
+                if src_state == "present":
+                    src_raw, _, src_id, _ = _read_snapshot_in_dir(dir_fd, src_name, max_bytes=None)
+                    if src_raw == expected_bytes and src_id == expected_id:
+                        if dst_state == "absent":
+                            return True, ""
+                        if dst_state == "present" and dst_raw == expected_bytes and dst_id == expected_id:
+                            os.unlink(dst_name, dir_fd=dir_fd)
+                            return True, ""
+                return False, "source path conflict"
+            if dst_state != "present" or dst_raw != expected_bytes or dst_id != expected_id:
+                return False, "destination modified or missing concurrently"
+            os.link(dst_name, src_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            os.unlink(dst_name, dir_fd=dir_fd)
+            return True, ""
+    except (OSError, FileExistsError) as exc:
+        return False, str(exc)
+
+
+class ProjectTransaction:
+    """Shared journaled backup, atomic commit, and idempotent rollback across setup/teardown/migrate."""
+
+    def __init__(self, root: Path, backup_dir: Path) -> None:
+        self.root = Path(root)
+        self.backup_dir = Path(backup_dir)
+        self.journal_path = self.backup_dir / "journal.json"
+        self.journal: list[dict[str, Any]] = []
+        self.created_dirs: list[str] = []
+        self._rolled_back = False
+        self._rollback_ok = False
+        self._rollback_errors: list[str] = []
+
+    def _save_journal(self) -> None:
+        self.journal_path.write_text(json.dumps(self.journal, ensure_ascii=False), encoding="utf-8")
+
+    def record_created_dir(self, rel: str) -> None:
+        self.created_dirs.append(rel)
+
+    def commit_write(
+        self,
+        path: Path,
+        content: str | bytes,
+        existed: bool,
+        before_bytes: bytes,
+        before_id: tuple[int, int] | None,
+        mode: int | None,
+        create_parent: bool = False,
+    ) -> tuple[bytes, tuple[int, int]]:
+        idx = len(self.journal)
+        bak_name: str | None = None
+        if existed:
+            bak_name = f"bak_{idx}.bin"
+            (self.backup_dir / bak_name).write_bytes(before_bytes)
+        entry: dict[str, Any] = {
+            "op": "write",
+            "rel": os.path.relpath(path, self.root),
+            "existed": existed,
+            "bak_name": bak_name,
+            "before_id": list(before_id) if before_id is not None else None,
+            "mode": mode,
+            "after_name": None,
+            "after_id": None,
+        }
+        self.journal.append(entry)
+        self._save_journal()
+
+        def _before_replace(encoded: bytes, tmp_id: tuple[int, int]) -> None:
+            after_name = f"after_{idx}.bin"
+            (self.backup_dir / after_name).write_bytes(encoded)
+            entry["after_name"] = after_name
+            entry["after_id"] = list(tmp_id)
+            self._save_journal()
+
+        return _write_atomic_checked(
+            path,
+            content,
+            expected_existed=existed,
+            expected_bytes=before_bytes,
+            expected_id=before_id,
+            mode=mode,
+            before_replace=_before_replace,
+            root=self.root,
+            create_parent=create_parent,
+        )
+
+    def commit_move(self, src: Path, dst: Path, src_bytes: bytes, src_id: tuple[int, int]) -> None:
+        idx = len(self.journal)
+        bytes_name = f"move_{idx}.bin"
+        (self.backup_dir / bytes_name).write_bytes(src_bytes)
+        entry: dict[str, Any] = {
+            "op": "move",
+            "src_rel": os.path.relpath(src, self.root),
+            "dst_rel": os.path.relpath(dst, self.root),
+            "bytes_name": bytes_name,
+            "id": list(src_id),
+        }
+        self.journal.append(entry)
+        self._save_journal()
+        ok, reason = atomic_move_no_overwrite(src, dst, src_bytes, src_id, root=self.root)
+        if not ok:
+            raise RuntimeError(f"停用 {entry['src_rel']} 失败（{reason}）")
+
+    def mark_clean(self) -> None:
+        (self.backup_dir / "tx_clean").touch()
+
+    def _read_backup_bytes(self, name: str | None) -> tuple[bytes | None, str | None]:
+        if not name:
+            return None, None
+        try:
+            return (self.backup_dir / name).read_bytes(), None
+        except OSError as exc:
+            return None, f"failed reading backup {name}: {exc}"
+
+    def rollback(self) -> tuple[bool, list[str]]:
+        if self._rolled_back:
+            return self._rollback_ok, list(self._rollback_errors)
+        errors: list[str] = []
+        try:
+            for entry in reversed(self.journal):
+                if entry["op"] == "move":
+                    src = self.root / entry["src_rel"]
+                    dst = self.root / entry["dst_rel"]
+                    raw, raw_err = self._read_backup_bytes(entry.get("bytes_name"))
+                    eid = tuple(entry["id"]) if entry.get("id") is not None else None
+                    try:
+                        s_raw, s_state, s_id, _ = read_file_snapshot(src, max_bytes=None, root=self.root)
+                        _, d_state, _, _ = read_file_snapshot(dst, max_bytes=None, root=self.root)
+                    except OSError as exc:
+                        errors.append(f"{entry['src_rel']}: {exc}")
+                        continue
+                    if raw is not None and eid is not None and s_state == "present" and s_raw == raw and s_id == eid and d_state == "absent":
+                        continue
+                    if raw_err is not None:
+                        errors.append(f"{entry['src_rel']}: {raw_err}")
+                        continue
+                    try:
+                        ok, reason = rollback_move_checked(src, dst, raw, eid, root=self.root)
+                    except OSError as exc:
+                        ok, reason = False, str(exc)
+                    if not ok:
+                        errors.append(f"{entry['src_rel']}: {reason}")
+                else:
+                    p = self.root / entry["rel"]
+                    bak_name = entry.get("bak_name")
+                    after_name = entry.get("after_name")
+                    before_bytes, bak_err = self._read_backup_bytes(bak_name)
+                    if bak_err is not None:
+                        errors.append(f"{entry['rel']}: {bak_err}")
+                        continue
+                    after_bytes, after_err = self._read_backup_bytes(after_name)
+                    if after_err is not None:
+                        errors.append(f"{entry['rel']}: {after_err}")
+                        continue
+                    before_id = tuple(entry["before_id"]) if entry.get("before_id") is not None else None
+                    after_id = tuple(entry["after_id"]) if entry.get("after_id") is not None else None
+                    try:
+                        ok, reason = rollback_journal_entry(
+                            p, entry["existed"], before_bytes, before_id, entry["mode"], after_bytes, after_id, root=self.root
+                        )
+                    except OSError as exc:
+                        ok, reason = False, str(exc)
+                    if not ok:
+                        errors.append(f"{entry['rel']}: {reason}")
+            for dname in reversed(self.created_dirs):
+                dpath = self.root / dname
+                try:
+                    if dpath.is_dir() and not dpath.is_symlink() and not any(dpath.iterdir()):
+                        dpath.rmdir()
+                except OSError as exc:
+                    errors.append(f"{dname}: {exc}")
+        finally:
+            self._rollback_errors = list(errors)
+            self._rollback_ok = not errors
+            self._rolled_back = True
+            if self._rollback_ok:
+                self.mark_clean()
+        return self._rollback_ok, list(self._rollback_errors)
+
+
+def load(root: Path) -> tuple[dict[str, Any], list[str]]:
+    """(values, problems).  A STRUCTURAL problem empties `values`; any other problem drops only its key."""
+    text, state = read_text(Path(root) / RELATIVE_PATH)
+    if state == "absent":
+        return {}, []
+    if text is None:
+        return {}, ["unreadable"]
+    values, problems, _rest = parse_document(text)
     return values, problems
 
 
@@ -478,55 +1021,71 @@ def _change(root: Path, key: str, value: str | None, confirm: bool, module: str 
               % (key, "module-autonomy" if key == "moduleAutonomy" else "takeover-config"))
         return 2
     if module is None and value is not None and not VALIDATORS[key](value):
-        print("%s-invalid: see spec/project-config.md for the accepted values" % key)
-        return 2
-    prepared = _prepare(root)
-    if isinstance(prepared, int):
-        return prepared
-    values, rest, before = prepared
-    rest.pop(key, None)
-    updated = dict(values)
-    if module is not None:
-        entries = dict(values.get(key, {}))
-        if value is None:
-            entries.pop(module, None)
+        if key == "workflow":
+            print("workflow-invalid: accepted values are %s" % ", ".join(WORKFLOWS))
+        elif key == "skillBridge":
+            print("skillBridge-invalid: accepted values are %s" % ", ".join(SKILL_BRIDGE_MODES))
         else:
-            entries[module] = value
-        value = entries if entries else None
-    if value is None:
-        updated.pop(key, None)
-    else:
-        updated[key] = value
-    if key in ("takeover", "moduleTakeover"):
-        refused = _keep_narrowed(values, updated)
-        if refused:
-            print(refused)
-            return 2
-        rest.pop("takeoverNarrowed", None)
-    after = render(updated, rest)
-    _print_diff(before, after)
-    shown = (value or {}).get(module) if module is not None else value
-    if key in ("takeover", "moduleTakeover") and shown is not None:
-        items = expand(shown)
-        print("takeover: %s" % _items_line(items))
-        print(_legacy_line(shown))
-        old = values.get("moduleTakeover", {}).get(module) if module is not None else values.get("takeover")
-        for note in (_legacy_notes(old) if old is not None else []):
-            print(note.replace("note: ", "note: before this change, ", 1))
+            print("%s-invalid: see spec/project-config.md for the accepted values" % key)
+        return 2
+    def _apply() -> int:
+        prepared = _prepare_snapshot(root)
+        if isinstance(prepared, int):
+            return prepared
+        values, rest, before, raw_before, id_before, mode_before, existed_before = prepared
+        rest.pop(key, None)
+        updated = dict(values)
+        val = value
         if module is not None:
-            project = expand(values["takeover"]) if "takeover" in values else dict(HUMAN)
-            if takeover_wider(items, project):
-                print("note: %s 的接管档位宽于项目（%s）；spec-guard 不截断，按项目截断由调用方做"
-                      % (module, _items_line(project)))
-        if items["release"] in ("auto-confirm", "auto"):
-            print("\n".join(RELEASE_LIMITS))
-        retired = [name for name in RETIRED if name in rest]
-        if retired:  # M3 rework: the takeover replaces them; say so where the user sets it
-            one = len(retired) == 1
-            print("note: %s %s retired and not in effect; the takeover above replaces %s. Remove with %s"
-                  % (", ".join(retired), "is" if one else "are", "it" if one else "them",
-                     " and ".join("unset --key %s" % name for name in retired)))
-    return _commit(root, updated, rest, after, confirm)
+            entries = dict(values.get(key, {}))
+            if val is None:
+                entries.pop(module, None)
+            else:
+                entries[module] = val
+            val = entries if entries else None
+        if val is None:
+            updated.pop(key, None)
+        else:
+            updated[key] = val
+        if key in ("takeover", "moduleTakeover"):
+            refused = _keep_narrowed(values, updated)
+            if refused:
+                print(refused)
+                return 2
+            rest.pop("takeoverNarrowed", None)
+        after = render(updated, rest)
+        _print_diff(before, after)
+        shown = (val or {}).get(module) if module is not None else val
+        if key in ("takeover", "moduleTakeover") and shown is not None:
+            items = expand(shown)
+            print("takeover: %s" % _items_line(items))
+            print(_legacy_line(shown))
+            old = values.get("moduleTakeover", {}).get(module) if module is not None else values.get("takeover")
+            for note in (_legacy_notes(old) if old is not None else []):
+                print(note.replace("note: ", "note: before this change, ", 1))
+            if module is not None:
+                project = expand(values["takeover"]) if "takeover" in values else dict(HUMAN)
+                if takeover_wider(items, project):
+                    print("note: %s 的接管档位宽于项目（%s）；spec-guard 不截断，按项目截断由调用方做"
+                          % (module, _items_line(project)))
+            if items["release"] in ("auto-confirm", "auto"):
+                print("\n".join(RELEASE_LIMITS))
+            retired = [name for name in RETIRED if name in rest]
+            if retired:  # M3 rework: the takeover replaces them; say so where the user sets it
+                one = len(retired) == 1
+                print("note: %s %s retired and not in effect; the takeover above replaces %s. Remove with %s"
+                      % (", ".join(retired), "is" if one else "are", "it" if one else "them",
+                         " and ".join("unset --key %s" % name for name in retired)))
+        return _commit(
+            root, updated, rest, after, confirm,
+            expected_existed=existed_before, expected_bytes=raw_before,
+            expected_id=id_before, expected_mode=mode_before,
+        )
+
+    if confirm:
+        with project_write_lock(root):
+            return _apply()
+    return _apply()
 
 
 def _scope_value(values: dict[str, Any], scope: str) -> Any:
@@ -568,38 +1127,76 @@ def _print_diff(before: str, after: str) -> None:
     print(diff if diff else "no change: %s already has this value" % RELATIVE_PATH)
 
 
-def _commit(root: Path, updated: dict[str, Any], rest: dict[str, Any], after: str, confirm: bool) -> int:
-    """Preview stops here; --confirm writes atomically and reads back."""
+def _commit(
+    root: Path,
+    updated: dict[str, Any],
+    rest: dict[str, Any],
+    after: str,
+    confirm: bool,
+    expected_existed: bool | None = None,
+    expected_bytes: bytes = b"",
+    expected_id: tuple[int, int] | None = None,
+    expected_mode: int | None = None,
+) -> int:
+    """Preview stops here; --confirm writes atomically inside project lock and reads back."""
     if not confirm:
         print("\npreview only; nothing was written. Re-run with --confirm to apply.")
         return 0
+    if len(after.encode("utf-8")) > MAX_BYTES:
+        print("config-unwritable: %s exceeds %d bytes" % (RELATIVE_PATH, MAX_BYTES))
+        return 2
     path = root / RELATIVE_PATH
     try:
-        path.parent.mkdir(exist_ok=True)
-        _write_atomic(path, after)
-    except OSError:
+        if expected_existed is None:
+            _written, written_id = _write_atomic_checked(
+                path, after, expected_existed=path.is_file(),
+                expected_bytes=path.read_bytes() if path.is_file() else b"",
+                root=root, create_parent=True,
+            )
+        else:
+            _written, written_id = _write_atomic_checked(
+                path, after, expected_existed=expected_existed,
+                expected_bytes=expected_bytes, expected_id=expected_id,
+                mode=expected_mode, root=root, create_parent=True,
+            )
+    except (OSError, FileExistsError):
         print("config-unwritable: %s could not be written" % RELATIVE_PATH)
         return 2
-    if load(root)[0] != updated or _rest(root, updated) != rest:
+    rb_vals, rb_probs, rb_rest, _rb_raw, rb_id, _rb_mode, rb_existed = read_config_snapshot(root)
+    if (
+        not rb_existed
+        or rb_id != written_id
+        or _structural(rb_probs)
+        or rb_vals != updated
+        or rb_rest != rest
+    ):
         print("config-readback-mismatch: %s does not read back as written" % RELATIVE_PATH)
         return 2
     print("\nwrote %s" % RELATIVE_PATH)
     return 0
 
 
-def _prepare(root: Path):
-    """(values, rest, before text) for a write, or an exit code when the file or directory is unusable."""
-    values, problems = load(root)
+def _prepare_snapshot(root: Path):
+    """Read once under verified `.agent` dir: `(values, rest, before, raw, identity, mode, existed)` or exit code."""
+    ok, _state = verify_agent_dir(root, require_exists=False)
+    if not ok:
+        print("agent-directory-unsafe: %s is not a directory in this project" % RELATIVE_PATH.parent)
+        return 2
+    values, problems, rest, raw, identity, mode, existed = read_config_snapshot(root)
     if _structural(problems):
         print("%s is invalid (%s); fix or remove it before changing settings" % (RELATIVE_PATH, ", ".join(problems)))
         return 2
-    directory = root / RELATIVE_PATH.parent
-    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-        print("agent-directory-unsafe: %s is not a directory in this project" % RELATIVE_PATH.parent)
-        return 2
-    path = root / RELATIVE_PATH
-    rest = _rest(root, values) if path.exists() else {}
-    return values, rest, render(values, rest) if path.exists() else ""
+    before = render(values, rest) if existed else ""
+    return values, rest, before, raw, identity, mode, existed
+
+
+def _prepare(root: Path):
+    """(values, rest, before text) for a write, or an exit code when the file or directory is unusable."""
+    res = _prepare_snapshot(root)
+    if isinstance(res, int):
+        return res
+    values, rest, before, _raw, _identity, _mode, _existed = res
+    return values, rest, before
 
 
 def _narrow(root: Path, module: str | None, source: str, reason: str, confirm: bool) -> int:
@@ -613,36 +1210,47 @@ def _narrow(root: Path, module: str | None, source: str, reason: str, confirm: b
     if module is not None and not MODULE_ID.fullmatch(module):
         print("narrow-invalid: --module takes a kebab-case module id")
         return 2
-    prepared = _prepare(root)
-    if isinstance(prepared, int):
-        return prepared
-    values, rest, before = prepared
-    project = values.get("takeover", DEFAULTS["takeover"])
-    entries = dict(values.get("moduleTakeover", {}))
-    scope = SCOPE_PROJECT if module is None else module
-    current = project if module is None else entries.get(module, project)
-    new = narrow_step(current)
-    if new is None:
-        print("already the strictest: %s is %s; nothing to narrow" % (scope, _items_line(expand(current))))
-        return 0
-    updated = dict(values)
-    if module is None:
-        updated["takeover"] = new
-    else:
-        entries[module] = new
-        updated["moduleTakeover"] = entries
-    records = dict(values.get("takeoverNarrowed", {}))
-    first = records.get(scope, {}).get("from", current)
-    records[scope] = {"from": first, "to": new, "source": source, "reason": reason,
-                      "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    updated["takeoverNarrowed"] = records
-    for key in ("takeover", "moduleTakeover", "takeoverNarrowed"):
-        rest.pop(key, None)
-    after = render(updated, rest)
-    _print_diff(before, after)
-    print("narrow %s: %s -> %s" % (scope, _items_line(expand(current)), _items_line(expand(new))))
-    print("takeover: %s" % _items_line(expand(new)))
-    return _commit(root, updated, rest, after, confirm)
+
+    def _apply() -> int:
+        prepared = _prepare_snapshot(root)
+        if isinstance(prepared, int):
+            return prepared
+        values, rest, before, raw_before, id_before, mode_before, existed_before = prepared
+        project = values.get("takeover", DEFAULTS["takeover"])
+        entries = dict(values.get("moduleTakeover", {}))
+        scope = SCOPE_PROJECT if module is None else module
+        current = project if module is None else entries.get(module, project)
+        new = narrow_step(current)
+        if new is None:
+            print("already the strictest: %s is %s; nothing to narrow" % (scope, _items_line(expand(current))))
+            return 0
+        updated = dict(values)
+        if module is None:
+            updated["takeover"] = new
+        else:
+            entries[module] = new
+            updated["moduleTakeover"] = entries
+        records = dict(values.get("takeoverNarrowed", {}))
+        first = records.get(scope, {}).get("from", current)
+        records[scope] = {"from": first, "to": new, "source": source, "reason": reason,
+                          "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        updated["takeoverNarrowed"] = records
+        for key in ("takeover", "moduleTakeover", "takeoverNarrowed"):
+            rest.pop(key, None)
+        after = render(updated, rest)
+        _print_diff(before, after)
+        print("narrow %s: %s -> %s" % (scope, _items_line(expand(current)), _items_line(expand(new))))
+        print("takeover: %s" % _items_line(expand(new)))
+        return _commit(
+            root, updated, rest, after, confirm,
+            expected_existed=existed_before, expected_bytes=raw_before,
+            expected_id=id_before, expected_mode=mode_before,
+        )
+
+    if confirm:
+        with project_write_lock(root):
+            return _apply()
+    return _apply()
 
 
 def main() -> int:

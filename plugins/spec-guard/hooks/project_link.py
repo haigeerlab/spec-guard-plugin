@@ -126,7 +126,8 @@ def resolve(session_root) -> tuple:
 # The activation signals, as phase-guard.sh reads them (has_block / has_state); the two are held together
 # by a regression that feeds the same directories to both.
 _BLOCKS = (("CLAUDE.md", re.compile(r"^\s*<!-- BEGIN:agent-skills-convention -->\s*$")),
-           ("AGENTS.md", re.compile(r"^\s*<!-- BEGIN:spec-guard-codex-convention -->\s*$")))
+           ("AGENTS.md", re.compile(r"^\s*<!-- BEGIN:spec-guard-codex-convention -->\s*$")),
+           ("AGENTS.md", re.compile(r"^\s*<!-- BEGIN:spec-guard -->\s*$")))
 _STATE = re.compile(r'"activeModule"\s*:')
 
 
@@ -138,8 +139,17 @@ def _lines(path: Path) -> list:
 
 
 def enabled(root) -> bool:
-    """Whether `root` carries one of the plugin's own activation signals."""
+    """Whether `root` carries an active spec-guard workflow or convention signal."""
     root = Path(root)
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from project_config import load as load_config
+    workflow = load_config(root)[0].get("workflow")
+    if workflow == "off":
+        return False
+    if workflow in ("strict", "lite"):
+        return True
     return (any(pattern.match(line) for name, pattern in _BLOCKS for line in _lines(root / name))
             or any(_STATE.search(line) for line in _lines(root / ".agent" / "state.json")))
 
@@ -166,8 +176,8 @@ SHARED = ("The link applies to every session that runs in this directory, and ev
 WHY = {"invalid": "the file is neither `{version: 1, project}` nor `{version: 2, sessions, project?}` with valid paths and "
                   "session ids",
        "missing": "the directory it names does not exist or is not a directory",
-       "not-enabled": "the directory it names has no spec-guard convention (no convention block, no "
-                      "`.agent/state.json` with activeModule)"}
+       "not-enabled": "the directory it names has no active spec-guard convention (no active `workflow` in "
+                      "`.agent/config.json`, no convention block, no `.agent/state.json` with activeModule)"}
 
 
 ONE_SESSION = ("This entry applies to session %s only; other sessions in the directory are not affected. Take the id "

@@ -41,77 +41,380 @@ file_has_line() {  # $1=文件 $2=正则
 
 has_block() {  # $1=目录，默认当前目录
   file_has_line "${1:-.}/CLAUDE.md" '^[[:space:]]*<!-- BEGIN:agent-skills-convention -->[[:space:]]*$' ||
-    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard-codex-convention -->[[:space:]]*$'
+    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard-codex-convention -->[[:space:]]*$' ||
+    file_has_line "${1:-.}/AGENTS.md" '^[[:space:]]*<!-- BEGIN:spec-guard -->[[:space:]]*$'
 }
 
 has_state() {  # $1=目录，默认当前目录
   file_has_line "${1:-.}/.agent/state.json" '"activeModule"[[:space:]]*:'
 }
 
+_jp_ws() {
+  local ch=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    case "$ch" in
+      ' '|$'\t'|$'\n'|$'\r') _JP_POS=$((_JP_POS + 1)) ;;
+      *) break ;;
+    esac
+  done
+}
+
+_jp_str() {
+  local ch="" esc="" hex="" oct="" dec="" cp=0
+  [ "${_JP_S:_JP_POS:1}" = '"' ] || return 1
+  _JP_POS=$((_JP_POS + 1))
+  _JP_TOK=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = '"' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      return 0
+    fi
+    if [ "$ch" = '\' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+      esc="${_JP_S:_JP_POS:1}"
+      case "$esc" in
+        '"') _JP_TOK="${_JP_TOK}"'"'; _JP_POS=$((_JP_POS + 1)) ;;
+        '\') _JP_TOK="${_JP_TOK}\\"; _JP_POS=$((_JP_POS + 1)) ;;
+        '/') _JP_TOK="${_JP_TOK}/"; _JP_POS=$((_JP_POS + 1)) ;;
+        b|f|n|r|t) _JP_TOK="${_JP_TOK}\\${esc}"; _JP_POS=$((_JP_POS + 1)) ;;
+        u)
+          hex="${_JP_S:$((_JP_POS + 1)):4}"
+          [[ $hex =~ ^[0-9a-fA-F]{4}$ ]] || return 1
+          cp=$((16#$hex))
+          if [ "$cp" -ge 32 ] && [ "$cp" -le 126 ]; then
+            printf -v oct '%03o' "$cp"
+            printf -v dec "\\$oct"
+            _JP_TOK="${_JP_TOK}${dec}"
+          else
+            _JP_TOK="${_JP_TOK}\\u${hex}"
+          fi
+          _JP_POS=$((_JP_POS + 5))
+          ;;
+        *) return 1 ;;
+      esac
+      continue
+    fi
+    case "$ch" in
+      [[:cntrl:]]) return 1 ;;
+    esac
+    _JP_TOK="${_JP_TOK}${ch}"
+    _JP_POS=$((_JP_POS + 1))
+  done
+  return 1
+}
+
+_jp_digits() {
+  local d=0 ch=""
+  while [ "$_JP_POS" -lt "$_JP_LEN" ]; do
+    ch="${_JP_S:_JP_POS:1}"
+    case "$ch" in
+      [0-9]) _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"; _JP_POS=$((_JP_POS + 1)); d=1 ;;
+      *) break ;;
+    esac
+  done
+  [ "$d" -eq 1 ]
+}
+
+_jp_num() {
+  local ch=""
+  _JP_LAST_VAL=""
+  if [ "${_JP_S:_JP_POS:1}" = '-' ]; then
+    _JP_LAST_VAL="-"
+    _JP_POS=$((_JP_POS + 1))
+  fi
+  [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+  ch="${_JP_S:_JP_POS:1}"
+  if [ "$ch" = '0' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}0"
+    _JP_POS=$((_JP_POS + 1))
+  elif [[ $ch =~ ^[1-9]$ ]]; then
+    _jp_digits || return 1
+  else
+    return 1
+  fi
+  if [ "${_JP_S:_JP_POS:1}" = '.' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}."
+    _JP_POS=$((_JP_POS + 1))
+    _jp_digits || return 1
+  fi
+  ch="${_JP_S:_JP_POS:1}"
+  if [ "$ch" = 'e' ] || [ "$ch" = 'E' ]; then
+    _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"
+    _JP_POS=$((_JP_POS + 1))
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = '+' ] || [ "$ch" = '-' ]; then
+      _JP_LAST_VAL="${_JP_LAST_VAL}${ch}"
+      _JP_POS=$((_JP_POS + 1))
+    fi
+    _jp_digits || return 1
+  fi
+  _JP_LAST_TYPE="num"
+  return 0
+}
+
+_jp_num_is_one() {
+  local s="$1" mant="" exp_str="" exp=0 sign=1 ed="" int_p="" frac_p="" digits="" lead=0 dec_pos=0
+  case "$s" in
+    -*) return 1 ;;
+  esac
+  case "$s" in
+    *e*) mant="${s%%e*}"; exp_str="${s#*e}" ;;
+    *E*) mant="${s%%E*}"; exp_str="${s#*E}" ;;
+    *) mant="$s" ;;
+  esac
+  if [ -n "$exp_str" ]; then
+    case "$exp_str" in
+      +*) ed="${exp_str#+}" ;;
+      -*) sign=-1; ed="${exp_str#-}" ;;
+      *) ed="$exp_str" ;;
+    esac
+    while :; do
+      case "$ed" in
+        0?*) ed="${ed#0}" ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$ed" ] && [ "${#ed}" -le 6 ] || return 1
+    exp=$((sign * ed))
+  fi
+  case "$mant" in
+    *.*) int_p="${mant%%.*}"; frac_p="${mant#*.}" ;;
+    *) int_p="$mant"; frac_p="" ;;
+  esac
+  digits="${int_p}${frac_p}"
+  dec_pos=$(( ${#int_p} + exp ))
+  while :; do
+    case "$digits" in
+      0*) digits="${digits#0}"; lead=$((lead + 1)) ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$digits" in
+      *0) digits="${digits%0}" ;;
+      *) break ;;
+    esac
+  done
+  [ "$digits" = "1" ] && [ $((dec_pos - lead)) -eq 1 ]
+}
+
+_jp_val() {
+  local ch="" k="" vtype=""
+  _jp_ws
+  [ "$_JP_POS" -lt "$_JP_LEN" ] || return 1
+  ch="${_JP_S:_JP_POS:1}"
+  case "$ch" in
+    '"')
+      _jp_str || return 1
+      _JP_LAST_TYPE="str"
+      _JP_LAST_VAL="$_JP_TOK"
+      return 0
+      ;;
+    '{')
+      [ "$_JP_DEPTH" -lt 64 ] || return 1
+      _JP_DEPTH=$((_JP_DEPTH + 1))
+      _JP_POS=$((_JP_POS + 1))
+      _jp_ws
+      if [ "${_JP_S:_JP_POS:1}" = '}' ]; then
+        _JP_POS=$((_JP_POS + 1))
+        _JP_DEPTH=$((_JP_DEPTH - 1))
+        _JP_LAST_TYPE="obj"
+        _JP_LAST_VAL=""
+        return 0
+      fi
+      while :; do
+        _jp_ws
+        _jp_str || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        k="$_JP_TOK"
+        _jp_ws
+        [ "${_JP_S:_JP_POS:1}" = ':' ] || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _JP_POS=$((_JP_POS + 1))
+        _jp_val || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _jp_ws
+        ch="${_JP_S:_JP_POS:1}"
+        if [ "$ch" = ',' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          continue
+        elif [ "$ch" = '}' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          _JP_LAST_TYPE="obj"
+          _JP_LAST_VAL=""
+          return 0
+        else
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          return 1
+        fi
+      done
+      ;;
+    '[')
+      [ "$_JP_DEPTH" -lt 64 ] || return 1
+      _JP_DEPTH=$((_JP_DEPTH + 1))
+      _JP_POS=$((_JP_POS + 1))
+      _jp_ws
+      if [ "${_JP_S:_JP_POS:1}" = ']' ]; then
+        _JP_POS=$((_JP_POS + 1))
+        _JP_DEPTH=$((_JP_DEPTH - 1))
+        _JP_LAST_TYPE="arr"
+        _JP_LAST_VAL=""
+        return 0
+      fi
+      while :; do
+        _jp_val || { _JP_DEPTH=$((_JP_DEPTH - 1)); return 1; }
+        _jp_ws
+        ch="${_JP_S:_JP_POS:1}"
+        if [ "$ch" = ',' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          continue
+        elif [ "$ch" = ']' ]; then
+          _JP_POS=$((_JP_POS + 1))
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          _JP_LAST_TYPE="arr"
+          _JP_LAST_VAL=""
+          return 0
+        else
+          _JP_DEPTH=$((_JP_DEPTH - 1))
+          return 1
+        fi
+      done
+      ;;
+    t)
+      [ "${_JP_S:_JP_POS:4}" = "true" ] || return 1
+      _JP_POS=$((_JP_POS + 4)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="true"; return 0 ;;
+    f)
+      [ "${_JP_S:_JP_POS:5}" = "false" ] || return 1
+      _JP_POS=$((_JP_POS + 5)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="false"; return 0 ;;
+    n)
+      [ "${_JP_S:_JP_POS:4}" = "null" ] || return 1
+      _JP_POS=$((_JP_POS + 4)); _JP_LAST_TYPE="lit"; _JP_LAST_VAL="null"; return 0 ;;
+    -|0|1|2|3|4|5|6|7|8|9)
+      _jp_num || return 1
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+_read_config_v1_bash_fallback() {  # $1=raw_json $2=key $3=allow_regex
+  _JP_S="$1"
+  _JP_POS=0
+  _JP_LEN=${#_JP_S}
+  _JP_DEPTH=0
+  _JP_LAST_TYPE=""
+  _JP_LAST_VAL=""
+  _JP_TOK=""
+  local target="$2" allow="$3" ver_ok=0 key_val="" ch="" k=""
+  _jp_ws
+  [ "${_JP_S:_JP_POS:1}" = '{' ] || return 0
+  _JP_POS=$((_JP_POS + 1))
+  _jp_ws
+  if [ "${_JP_S:_JP_POS:1}" = '}' ]; then
+    _JP_POS=$((_JP_POS + 1))
+    _jp_ws
+    return 0
+  fi
+  while :; do
+    _jp_ws
+    _jp_str || return 0
+    k="$_JP_TOK"
+    _jp_ws
+    [ "${_JP_S:_JP_POS:1}" = ':' ] || return 0
+    _JP_POS=$((_JP_POS + 1))
+    _jp_val || return 0
+    if [ "$k" = "version" ]; then
+      if [ "$_JP_LAST_TYPE" = "num" ] && _jp_num_is_one "$_JP_LAST_VAL"; then
+        ver_ok=1
+      else
+        ver_ok=0
+      fi
+    elif [ "$k" = "$target" ]; then
+      if [ "$_JP_LAST_TYPE" = "str" ] && [[ $_JP_LAST_VAL =~ ^(${allow})$ ]]; then
+        key_val="$_JP_LAST_VAL"
+      else
+        key_val=""
+      fi
+    fi
+    _jp_ws
+    ch="${_JP_S:_JP_POS:1}"
+    if [ "$ch" = ',' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      continue
+    elif [ "$ch" = '}' ]; then
+      _JP_POS=$((_JP_POS + 1))
+      break
+    else
+      return 0
+    fi
+  done
+  _jp_ws
+  [ "$_JP_POS" -eq "$_JP_LEN" ] || return 0
+  [ "$ver_ok" -eq 1 ] && [ -n "$key_val" ] && printf '%s' "$key_val"
+  return 0
+}
+
 _read_config_v1_str() {  # $1=项目目录 $2=键名 $3=允许值正则(竖线分隔)
-  local cfg="${1:-.}/.agent/config.json" key="$2" allow="$3" val=""
-  [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ ! -L "${1:-.}/.agent" ] && [ -r "$cfg" ] || return 0
-  local flat="" line="" n=0
-  while IFS= read -r line || [ -n "$line" ]; do
-    flat="$flat $line"
-    n=$((n + ${#line} + 1))
+  local root="${1:-.}" cfg="${1:-.}/.agent/config.json" key="$2" allow="$3"
+  [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ ! -L "${root}/.agent" ] && [ -r "$cfg" ] || return 0
+  local flat="" line="" n=0 nl=$'\n'
+  while :; do
+    if IFS= read -r line; then
+      flat="${flat}${line}${nl}"
+      n=$((n + ${#line} + 1))
+    elif [ -n "$line" ]; then
+      flat="${flat}${line}"
+      n=$((n + ${#line}))
+    else
+      break
+    fi
     [ "$n" -le 65536 ] || { flat=""; break; }
   done < "$cfg"
-  if [ -n "$flat" ]; then
-    local trimmed="$flat" inner="" rest=""
-    while :; do
-      case "$trimmed" in
-        ' '*|$'\t'*) trimmed="${trimmed#?}" ;;
-        *) break ;;
-      esac
-    done
-    while :; do
-      case "$trimmed" in
-        *' '|*$'\t') trimmed="${trimmed%?}" ;;
-        *) break ;;
-      esac
-    done
+  [ -n "$flat" ] || return 0
+  local trimmed="$flat" inner="" rest=""
+  while :; do
     case "$trimmed" in
-      '{'*'}')
-        inner="${trimmed#\{}"
-        if [[ $trimmed != *'\'* && $inner != *'{'* && $trimmed != *'['* ]]; then
-          local re_v1='[\{,][[:space:]]*"version"[[:space:]]*:[[:space:]]*1[[:space:]]*[,}]'
-          local re_key="[\{,][[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"(${allow})\"[[:space:]]*[,}]"
-          case "$trimmed" in *'"version"'*) ;; *) return 0 ;; esac
-          rest="${trimmed#*\"version\"}"
-          case "$rest" in *'"version"'*) return 0 ;; esac
+      ' '*|$'\t'*|$'\n'*|$'\r'*) trimmed="${trimmed#?}" ;;
+      *) break ;;
+    esac
+  done
+  while :; do
+    case "$trimmed" in
+      *' '|*$'\t'|*$'\n'|*$'\r') trimmed="${trimmed%?}" ;;
+      *) break ;;
+    esac
+  done
+  case "$trimmed" in
+    *\\*) ;;
+    '{'*'}')
+      inner="${trimmed#\{}"
+      local ws=$' \t\n\r'
+      local json_val='("[^"\\[:cntrl:]]*"|-?(0|[1-9][0-9]*)|true|false|null)'
+      local json_pair="\"[^\"\\\\[:cntrl:]]+\"[${ws}]*:[${ws}]*${json_val}"
+      local json_flat="^\{[${ws}]*(${json_pair}([${ws}]*,[${ws}]*${json_pair})*)?[${ws}]*\}$"
+      if [[ $inner != *'{'* && $trimmed != *'['* && $trimmed =~ $json_flat ]]; then
+        local re_v1="[\\{,][${ws}]*\"version\"[${ws}]*:[${ws}]*1[${ws}]*[,}]"
+        local re_key="[\\{,][${ws}]*\"${key}\"[${ws}]*:[${ws}]*\"(${allow})\"[${ws}]*[,}]"
+        local dup=0
+        case "$trimmed" in *'"version"'*) ;; *) return 0 ;; esac
+        rest="${trimmed#*\"version\"}"
+        case "$rest" in *'"version"'*) dup=1 ;; esac
+        if [ "$dup" -eq 0 ]; then
           [[ $trimmed =~ $re_v1 ]] || return 0
           case "$trimmed" in *"\"${key}\""*) ;; *) return 0 ;; esac
           rest="${trimmed#*\"${key}\"}"
-          case "$rest" in *"\"${key}\""*) return 0 ;; esac
-          if [[ $trimmed =~ $re_key ]]; then
-            printf '%s' "${BASH_REMATCH[1]}"
+          case "$rest" in *"\"${key}\""*) dup=1 ;; esac
+          if [ "$dup" -eq 0 ]; then
+            if [[ $trimmed =~ $re_key ]]; then
+              printf '%s' "${BASH_REMATCH[1]}"
+            fi
+            return 0
           fi
-          return 0
-        fi ;;
-    esac
-  fi
-  if command -v python3 >/dev/null 2>&1; then
-    val="$(python3 -B -c '
-import json, os, stat, sys
-p, key, allow = sys.argv[1], sys.argv[2], sys.argv[3].split("|")
-flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-try:
-    fd = os.open(p, flags)
-    with os.fdopen(fd, "rb") as h:
-        st = os.fstat(h.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 65536:
-            raise SystemExit(0)
-        d = json.loads(h.read(65537).decode("utf-8"))
-    if isinstance(d, dict) and type(d.get("version")) is int and d.get("version") == 1:
-        v = d.get(key)
-        if v in allow:
-            print(v)
-except Exception:
-    pass
-' "$cfg" "$key" "$allow" 2>/dev/null)" || val=""
-    printf '%s' "$val"
-  fi
+        fi
+      fi ;;
+  esac
+  _read_config_v1_bash_fallback "$trimmed" "$key" "$allow"
 }
 
 config_workflow() {  # $1=目录；输出 off/strict/lite 或空
@@ -648,21 +951,25 @@ fi
 # rules-at-nodes：IDLE 要写能力图、MAP_ONLY 要写第一份 Spec，各附那个节点的停点规则（取自 node-rules.md，经 module_stage.py）；
 # 取不到时为空，输出与改前逐字相同。标签的语言跟提示一致，规则正文只有中文。
 STOP_RULES=""
+WF_MODE=""
 if [ ! -f spec/CAPABILITY-MAP.md ] || [ "$SPECS" -eq 0 ]; then
+  WF_MODE="$(config_workflow .)"
   if [ ! -f spec/CAPABILITY-MAP.md ]; then NODE='map-review'; else NODE='spec-review'; fi
-  SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
-  if [ -n "$SECTION" ]; then
-    case "$NODE${ZH:+-zh}" in
-      map-review-zh) LABEL='停点规则（能力图审阅）：' ;;
-      spec-review-zh) LABEL='停点规则（Spec 交审）：' ;;
-      map-review) LABEL='Stop rules (capability map review):' ;;
-      *) LABEL='Stop rules (Spec review):' ;;
-    esac
-    STOP_RULES="
+  if [ "$NODE" != spec-review ] || [ "$WF_MODE" != lite ]; then
+    SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
+    if [ -n "$SECTION" ]; then
+      case "$NODE${ZH:+-zh}" in
+        map-review-zh) LABEL='停点规则（能力图审阅）：' ;;
+        spec-review-zh) LABEL='停点规则（Spec 交审）：' ;;
+        map-review) LABEL='Stop rules (capability map review):' ;;
+        *) LABEL='Stop rules (Spec review):' ;;
+      esac
+      STOP_RULES="
 
 ${LABEL}
 
 ${SECTION}"
+    fi
   fi
   # 状态码（module_stage.py --state-key，与其他阶段同一算法）接在最后；取不到时不加，输出与改前相同。
   if [ ! -f spec/CAPABILITY-MAP.md ]; then KEY_STAGE=IDLE; else KEY_STAGE=MAP_ONLY; fi
@@ -707,6 +1014,11 @@ Suggested next step: confirm with the user that the requirement is complete, the
 fi
 
 if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
+  if [ "$WF_MODE" = lite ]; then
+    NEXT_MAP_ZH="先跟用户确认第一个模块的需求，再在 \`spec/\` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
+  else
+    NEXT_MAP_ZH="先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。"
+  fi
   emit "${HEADER}
 
 当前阶段: **MAP_ONLY**
@@ -714,11 +1026,16 @@ if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
 - 能力图: 已有
 - 模块 Spec: 没有${CONFIG_LINES}
 
-建议下一步: 先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。${STOP_RULES}"
+建议下一步: ${NEXT_MAP_ZH}${STOP_RULES}"
   exit 0
 fi
 
 if [ "$SPECS" -eq 0 ]; then
+  if [ "$WF_MODE" = lite ]; then
+    NEXT_MAP_EN="confirm the first module requirement, then write the first module spec under \`spec/\` (workflow=lite: proceed without review stop)."
+  else
+    NEXT_MAP_EN="confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`."
+  fi
   emit "${HEADER}
 
 Current stage: **MAP_ONLY**
@@ -726,7 +1043,7 @@ Current stage: **MAP_ONLY**
 - Capability map: present
 - Module specs: absent${CONFIG_LINES}
 
-Suggested next step: confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`.${STOP_RULES}"
+Suggested next step: ${NEXT_MAP_EN}${STOP_RULES}"
   exit 0
 fi
 

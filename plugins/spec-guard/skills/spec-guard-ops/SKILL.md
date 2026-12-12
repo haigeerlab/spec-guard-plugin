@@ -77,18 +77,18 @@ python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --json
 
 ## setup
 
-只安装本地多模块目录约定；先用 `--dry-run` 预览。用户确认后才省略它（AGY 宿主可用 `--host=agy`，同样写入 `AGENTS.md`）：
+只安装本地多模块目录约定；默认写入 `.agent/config.json`（`"workflow": "strict"`，传 `--lite` 写 `"lite"`）、按需建 `spec/` 与 `tasks/` 与 `.agent/state.json`，**不改写 `CLAUDE.md` / `AGENTS.md`，也不预拷贝空白 `spec/CAPABILITY-MAP.md`**（从干净 `IDLE` 起步）；先用 `--dry-run` 预览，用户确认后去掉 `--dry-run`。仅显式加 `--with-md` 时才写入 4 行中性瘦指针块（`<!-- BEGIN:spec-guard -->`）；AGY 宿主可用 `--host=agy`：
 
 ```bash
 CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/setup-convention.sh" local --host=codex --dry-run
-CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/setup-convention.sh" local --host=agy --dry-run
+CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/setup-convention.sh" local --host=agy --lite --dry-run
 ```
 
-已有声明块要升级时追加 `--replace`（只替换已有块、从不新建；原样转述差异）。块内 `<!-- BEGIN:spec-guard-local -->` 与 `<!-- END:spec-guard-local -->` 之间的本地段原样保留；非本地段/模板行标 `[needs --accept-removals]`，由用户决定移进本地段或同意删除后追加 `--accept-removals`；仅空白或折行差异汇总为 `will adjust whitespace or line wrapping: N paragraph(s)`，不需要 `--accept-removals`。`--dispatch`／`--no-dispatch` 已退役（退出 2）；旧块带着派活段时 `--replace` 预览单列 `retired build-task-dispatch rule section will be removed` 并移除整段。遗留 `.agent/state.json` 不得用 setup 覆盖。
+可选参数：`--with-md`（追加 `AGENTS.md` 瘦指针，不能与 `--replace` 混用）、`--lite`（初始化为无阻塞 `workflow=lite`）。已有声明块要迁移到纯配置模式请优先用下面 `migrate` 一节；仍需就地升级老块时追加 `--replace`（只替换已有块、从不新建；原样转述差异）。块内 `<!-- BEGIN:spec-guard-local -->` 与 `<!-- END:spec-guard-local -->` 之间的本地段原样保留；非本地段/模板行标 `[needs --accept-removals]`，由用户决定移进本地段或同意删除后追加 `--accept-removals`；仅空白或折行差异汇总为 `will adjust whitespace or line wrapping: N paragraph(s)`，不需要 `--accept-removals`。`--dispatch`／`--no-dispatch` 已退役（退出 2）；遗留 `.agent/state.json.disabled` 时拒绝新建。
 
 ## teardown
 
-移除约定前先确认用户真的要移除，说明会删 `AGENTS.md` 里 `BEGIN`/`END` 标记间内容（标记外不动；本地段内容保留且去掉标记；非模板手写行需 `--accept-removals`），并将 `.agent/state.json` 改名为 `.agent/state.json.disabled`（只删声明块留 `state.json` 会切到零足迹模式），随后实际跑 `phase-guard.sh` 验证。不碰 `spec/`、`tasks/`、远端 Issue 与本地事项账本。先 `--dry-run` 预览，原样转述输出：
+移除约定前先确认用户真的要移除，说明会停用纯配置接入（把 `.agent/config.json` 的 `workflow` 设为 `"off"`，保留 `spec/`、`tasks/` 与 `.agent/state.json`）或移除 `AGENTS.md` 里瘦指针/旧声明块（标记外不动；本地段内容保留且去掉标记；非模板手写行需 `--accept-removals`），并在纯旧式项目中将 `.agent/state.json` 改名为 `.agent/state.json.disabled`，随后实际跑 `phase-guard.sh` 验证。不碰 `spec/`、`tasks/`、远端 Issue 与本地事项账本。先 `--dry-run` 预览，原样转述输出：
 
 ```bash
 CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run
@@ -100,7 +100,19 @@ CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --h
 CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex
 ```
 
-仅用户明确要求零足迹模式时加 `--keep-state`；退出码 2 表示未启用约定。
+仅用户明确要求保留激活信号（仅移除块）时加 `--keep-state`；退出码 2 表示未启用约定。
+
+## migrate
+
+将历史 `CLAUDE.md` / `AGENTS.md` 受管声明块无损迁移为纯 `.agent/config.json` 模式并清理退役键（`autonomyTier`、`moduleAutonomy`）；默认只预览，确认后加 `--confirm` 落盘，保留 `<!-- BEGIN:spec-guard-local -->` 本地自定义行，**绝不触碰 `spec/`、`tasks/` 与 `.agent/state.json`**：
+
+```bash
+python3 -B "$ROOT/hooks/migrate_convention.py" --project "$PROJECT" --dry-run
+python3 -B "$ROOT/hooks/migrate_convention.py" --project "$PROJECT" --confirm
+python3 -B "$ROOT/hooks/migrate_convention.py" --project "$PROJECT" --confirm --accept-removals --json
+```
+
+预览列出需要 `--accept-removals` 的非模板行时，停下让用户移入本地段或明确同意删除后才附加 `--accept-removals --confirm`。
 
 ## phase and verify
 
@@ -166,8 +178,9 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 - `moduleTakeover`：按模块覆盖；`set --key moduleTakeover --module <id> --value <值>`／`unset`。
 - 出事收窄：`project_config.py narrow --source <autopilot|module-crew|user> --reason <一行> [--module <id>] [--confirm]`。
 - 接管模块越界检查：`module_scope.py check --module <id> --format json`。
-- `autonomyTier`、`moduleAutonomy`：已退役，只可 `unset`。
-- `workflow`：`strict`（默认）或 `lite`（无阻塞轻量模式）；轻量状态快照与交付检查：`python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json`、`python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json`。
+- `autonomyTier`、`moduleAutonomy`：已退役，只可 `unset`（或用 `hooks/migrate_convention.py` 一键清理）。
+- `workflow`：`off`（停用形态 B 注入，覆盖历史块与 `state.json`）、`strict`（默认）或 `lite`（无阻塞轻量模式）；轻量状态快照与交付检查：`python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json`、`python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json`。
+- `skillBridge`：`auto`（默认，形态 A Spot + 形态 B Pipeline）、`pipeline-only` 或 `off`；环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先。
 
 设置或取消先预览，确认后才加 `--confirm`（详细规则与兼容性见详表）：
 

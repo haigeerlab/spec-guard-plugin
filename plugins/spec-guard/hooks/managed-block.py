@@ -10,9 +10,29 @@ import sys
 import tempfile
 
 
+class BlockError(Exception):
+    """Invalid block or marker structure."""
+
+
 def fail(message):
     print("声明块无效：%s" % message, file=sys.stderr)
     raise SystemExit(1)
+
+
+def _fail_with(message, error_cls=None):
+    if error_cls is not None:
+        raise error_cls(message)
+    fail(message)
+
+
+def locate_lines(lines, begin, end, error_cls=None):
+    begins = [index for index, line in enumerate(lines) if line.strip() == begin]
+    ends = [index for index, line in enumerate(lines) if line.strip() == end]
+    if len(begins) != 1 or len(ends) != 1:
+        _fail_with("BEGIN 和 END 必须各恰好出现一次（当前 %d/%d）" % (len(begins), len(ends)), error_cls)
+    if begins[0] >= ends[0]:
+        _fail_with("BEGIN 必须位于 END 之前", error_cls)
+    return begins[0], ends[0]
 
 
 def locate(path, begin, end):
@@ -21,28 +41,23 @@ def locate(path, begin, end):
             lines = handle.readlines()
     except OSError as error:
         fail("无法读取 %s：%s" % (path, error))
-    begins = [index for index, line in enumerate(lines) if line.strip() == begin]
-    ends = [index for index, line in enumerate(lines) if line.strip() == end]
-    if len(begins) != 1 or len(ends) != 1:
-        fail("BEGIN 和 END 必须各恰好出现一次（当前 %d/%d）" % (len(begins), len(ends)))
-    if begins[0] >= ends[0]:
-        fail("BEGIN 必须位于 END 之前")
-    return lines, begins[0], ends[0]
+    start, finish = locate_lines(lines, begin, end)
+    return lines, start, finish
 
 
 LOCAL_BEGIN = "<!-- BEGIN:spec-guard-local -->"
 LOCAL_END = "<!-- END:spec-guard-local -->"
 
 
-def local_section(block):
+def local_section(block, error_cls=None):
     """(start, end) indexes of the one local section inside block lines, or None; malformed -> fail."""
     begins = [index for index, line in enumerate(block) if line.strip() == LOCAL_BEGIN]
     ends = [index for index, line in enumerate(block) if line.strip() == LOCAL_END]
     if not begins and not ends:
         return None
     if len(begins) != 1 or len(ends) != 1 or begins[0] >= ends[0]:
-        fail("本地段标记 %s / %s 必须各恰好出现一次且 BEGIN 在前（当前 %d/%d）"
-             % (LOCAL_BEGIN, LOCAL_END, len(begins), len(ends)))
+        _fail_with("本地段标记 %s / %s 必须各恰好出现一次且 BEGIN 在前（当前 %d/%d）"
+                   % (LOCAL_BEGIN, LOCAL_END, len(begins), len(ends)), error_cls)
     return begins[0], ends[0]
 
 
@@ -117,6 +132,80 @@ def _blank_changes(old, new):
     return added, removed
 
 
+def plan_remove_lines(lines, begin, end, known_names, error_cls=None, preserve_whitespace=False):
+    """Compute removal preview & output from in-memory lines without touching disk."""
+    start, finish = locate_lines(lines, begin, end, error_cls=error_cls)
+    block = lines[start + 1:finish]
+    section = local_section(block, error_cls=error_cls)
+    inner = block[section[0] + 1:section[1]] if section else []
+    current = block[:section[0]] + block[section[1] + 1:] if section else block
+    if inner and not inner[-1].endswith(("\n", "\r")):
+        inner[-1] += "\n"
+    known_text = _known(known_names)
+    removed = _units(current)
+    needs_accept = [unit[0] for unit in removed if unit[1] not in known_text]
+    output = lines[:start] + inner + lines[finish + 1:]
+    if not preserve_whitespace:
+        # Retain the historical one-blank-line normalization when no local section was kept,
+        # never stripping blank lines that belong inside `spec-guard-local`.
+        if not inner:
+            if len(output) > start > 0 and output[start - 1].strip() == "" and start < len(output) and output[start].strip() == "":
+                del output[start]
+        # 末尾块最多回收 1 个安装分隔空行：原文件以 \n 结尾时逐字节还原；
+        # 原文件无末尾换行时，安装会补齐行尾 \n 与分隔空行，拆除仅回收分隔空行并保留规范行尾 \n。
+        if start == len(output) and start > 0 and output[start - 1].strip() == "":
+            del output[start - 1]
+    return {
+        "total_lines": finish - start + 1,
+        "removed": removed,
+        "needs_accept": needs_accept,
+        "known_text": known_text,
+        "has_local_section": bool(section),
+        "kept_local_lines": len(_text(inner)),
+        "removed_count": finish - start + 1 - len(inner),
+        "output_text": "".join(output),
+    }
+
+
+def plan_replace_lines(lines, begin, end, body_lines, known_names, error_cls=None):
+    """Compute block replacement preview & output from in-memory lines without touching disk."""
+    start, finish = locate_lines(lines, begin, end, error_cls=error_cls)
+    body = list(body_lines)
+    if body and not body[-1].endswith(("\n", "\r")):
+        body[-1] += "\n"
+    block = lines[start + 1:finish]
+    section = local_section(block, error_cls=error_cls)
+    local = block[section[0]:section[1] + 1] if section else []
+    current = block[:section[0]] + block[section[1] + 1:] if section else block
+    if local and not local[-1].endswith(("\n", "\r")):
+        local[-1] += "\n"
+    # reflow-tolerant-replace: compared per list item or paragraph, ignoring line wrapping and whitespace.
+    new_units, old_units = _units(body), _units(current)
+    new_keys, old_keys = _keys(new_units), _keys(old_units)
+    removed = [unit for unit in old_units if unit[1] not in new_keys]
+    added = [unit[0] for unit in new_units if unit[1] not in old_keys]
+    # whitespace-only-preview: units kept by the comparison above whose text as written still changes.
+    new_raws = set((unit[1], unit[2]) for unit in new_units)
+    rewrapped = sum(1 for unit in old_units if unit[1] in new_keys and (unit[1], unit[2]) not in new_raws)
+    known_text = _known(known_names)
+    needs_accept = [unit[0] for unit in removed if unit[1] not in known_text]
+    inner = compose(body, local)
+    blank_added, blank_removed = _blank_changes(block, inner)
+    return {
+        "removed": removed,
+        "added": added,
+        "rewrapped": rewrapped,
+        "known_text": known_text,
+        "needs_accept": needs_accept,
+        "blank_added": blank_added,
+        "blank_removed": blank_removed,
+        "unchanged": inner == block,
+        "local_lines": len(local),
+        "replaced_count": finish - start - 1,
+        "output_text": "".join(lines[: start + 1] + inner + lines[finish:]),
+    }
+
+
 def _options(rest, action):
     """[--known FILE]... [--accept-removals] [--dry-run] [--check] -> (known, accept, dry, check)."""
     rest = list(rest)
@@ -183,6 +272,7 @@ def main(argv):
     action, path, begin, end = argv[1:5]
     lines, start, finish = locate(path, begin, end)
     if action == "validate":
+        local_section(lines[start + 1:finish])
         print(finish - start + 1)
         return
     if action == "replace":
@@ -195,81 +285,45 @@ def main(argv):
         known, accept, dry, check = _options(argv[6:], "replace")
         with open(argv[5], "r", encoding="utf-8", newline="") as handle:
             body = handle.readlines()
-        if body and not body[-1].endswith(("\n", "\r")):
-            body[-1] += "\n"
-        block = lines[start + 1:finish]
-        section = local_section(block)
-        local = block[section[0]:section[1] + 1] if section else []
-        current = block[:section[0]] + block[section[1] + 1:] if section else block
-        if local and not local[-1].endswith(("\n", "\r")):
-            local[-1] += "\n"
-        # reflow-tolerant-replace: compared per list item or paragraph, ignoring line wrapping and whitespace.
-        new_units, old_units = _units(body), _units(current)
-        new_keys, old_keys = _keys(new_units), _keys(old_units)
-        removed = [unit for unit in old_units if unit[1] not in new_keys]
-        added = [unit[0] for unit in new_units if unit[1] not in old_keys]
-        # whitespace-only-preview: units kept by the comparison above whose text as written still changes.
-        new_raws = set((unit[1], unit[2]) for unit in new_units)
-        rewrapped = sum(1 for unit in old_units if unit[1] in new_keys and (unit[1], unit[2]) not in new_raws)
-        known_text = _known(known)
-        needs_accept = [unit[0] for unit in removed if unit[1] not in known_text]
-        inner = compose(body, local)
+        plan = plan_replace_lines(lines, begin, end, body, known)
         if dry:
-            for shown, key, _raw in removed:
-                print("will remove: %s%s" % (shown, "" if key in known_text else "   [needs --accept-removals]"))
-            for line in added:
+            for shown, key, _raw in plan["removed"]:
+                print("will remove: %s%s" % (shown, "" if key in plan["known_text"] else "   [needs --accept-removals]"))
+            for line in plan["added"]:
                 print("will add: %s" % line)
-            if rewrapped:
-                print("will adjust whitespace or line wrapping: %d paragraph(s)" % rewrapped)
-            blank_added, blank_removed = _blank_changes(block, inner)
-            if blank_added or blank_removed:
-                print("will adjust blank lines: add %d, remove %d" % (blank_added, blank_removed))
-            if inner == block:
+            if plan["rewrapped"]:
+                print("will adjust whitespace or line wrapping: %d paragraph(s)" % plan["rewrapped"])
+            if plan["blank_added"] or plan["blank_removed"]:
+                print("will adjust blank lines: add %d, remove %d" % (plan["blank_added"], plan["blank_removed"]))
+            if plan["unchanged"]:
                 print("block content unchanged")
-            if local:
-                print("keeps the local section (%d lines)" % len(local))
+            if plan["local_lines"]:
+                print("keeps the local section (%d lines)" % plan["local_lines"])
             return
-        if needs_accept and not accept:
-            _refuse(needs_accept)
+        if plan["needs_accept"] and not accept:
+            _refuse(plan["needs_accept"])
         if check:
             return
-        atomic_write(path, "".join(lines[: start + 1] + inner + lines[finish:]))
-        print(finish - start - 1)
+        atomic_write(path, plan["output_text"])
+        print(plan["replaced_count"])
         return
     if action == "remove":
         # remove <file> <begin> <end> [--known FILE]... [--accept-removals] [--dry-run]
         # teardown-local-section: the local section's lines stay where the block was (markers dropped);
         # removing any other line that is not in a --known template needs --accept-removals.
         known, accept, dry, _check = _options(argv[5:], "remove")
-        block = lines[start + 1:finish]
-        section = local_section(block)
-        inner = block[section[0] + 1:section[1]] if section else []
-        current = block[:section[0]] + block[section[1] + 1:] if section else block
-        if inner and not inner[-1].endswith(("\n", "\r")):
-            inner[-1] += "\n"
-        known_text = _known(known)
-        removed = _units(current)
-        needs_accept = [unit[0] for unit in removed if unit[1] not in known_text]
+        plan = plan_remove_lines(lines, begin, end, known)
         if dry:
-            for shown, key, _raw in removed:
-                print("will remove: %s%s" % (shown, "" if key in known_text else "   [needs --accept-removals]"))
-            if section:
-                print("keeps the local section in place (%d lines)" % len(_text(inner)))
+            for shown, key, _raw in plan["removed"]:
+                print("will remove: %s%s" % (shown, "" if key in plan["known_text"] else "   [needs --accept-removals]"))
+            if plan["has_local_section"]:
+                print("keeps the local section in place (%d lines)" % plan["kept_local_lines"])
             return
-        if needs_accept and not accept:
-            _refuse(needs_accept)
-        output = lines[:start] + inner + lines[finish + 1:]
-        # Retain the historical one-blank-line normalization, while rejecting
-        # malformed input before touching any file.
-        while len(output) > start > 0 and output[start - 1].strip() == "" and start < len(output) and output[start].strip() == "":
-            del output[start]
-        # setup appends a separating blank line before a block at the end of a file;
-        # reclaim it so an install/remove round trip leaves the file byte-identical.
-        if start == len(output) and start > 0 and output[start - 1].strip() == "":
-            del output[start - 1]
-        atomic_write(path, "".join(output))
+        if plan["needs_accept"] and not accept:
+            _refuse(plan["needs_accept"])
+        atomic_write(path, plan["output_text"])
         # removed line count, then the number of local-section lines left in place
-        print("%d %d" % (finish - start + 1 - len(inner), len(_text(inner))))
+        print("%d %d" % (plan["removed_count"], plan["kept_local_lines"]))
         return
     raise SystemExit("unknown action: %s" % action)
 

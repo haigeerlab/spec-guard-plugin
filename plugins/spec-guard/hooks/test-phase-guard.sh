@@ -3233,6 +3233,81 @@ ctx_lo="$(raw_of <<<"$out_lo")"
 grep -F '没有启用 spec-guard' >/dev/null <<<"$ctx_lo" || fail "指向目标 workflow=off 时应给出未启用诊断: $ctx_lo"
 echo "  ✅ workflow=strict|lite 纯配置激活与 workflow=off 覆盖旧激活信号（含指向目标与形态 A 保留）"; PASS=$((PASS + 1))
 
+# No-Python fast-path parity for multiline workflow=strict, workflow=off, and invalid literal LF
+NOPY_BIN="$WORK/no-py-cfg-bin"
+mkdir -p "$NOPY_BIN"
+for tool in bash git grep; do ln -sf "$(command -v "$tool")" "$NOPY_BIN/$tool"; done
+! PATH="$NOPY_BIN" command -v python3 >/dev/null 2>&1 || fail "夹具 PATH 不得包含 python3"
+WF_NOPY_STRICT="$WORK/wf-nopy-strict"; mkdir -p "$WF_NOPY_STRICT/.agent"
+printf '{\n  "version": 1,\n  "workflow": "strict"\n}\n' > "$WF_NOPY_STRICT/.agent/config.json"
+out_nopy_strict="$(env -u SPEC_GUARD_HOST PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_STRICT" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+grep -F 'python3' >/dev/null <<<"$(raw_of <<<"$out_nopy_strict")" || fail "无 Python 分支 multiline workflow=strict 应匹配快路径激活并报缺 python3: $out_nopy_strict"
+WF_NOPY_OFF="$WORK/wf-nopy-off"; mkdir -p "$WF_NOPY_OFF/.agent"
+printf '{\n  "version": 1,\n  "workflow": "off"\n}\n' > "$WF_NOPY_OFF/.agent/config.json"
+printf '%s\n' '{"activeModule":"alpha"}' > "$WF_NOPY_OFF/.agent/state.json"
+out_nopy_off="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_OFF" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+[ -z "$out_nopy_off" ] || fail "无 Python 分支 multiline workflow=off 应覆盖 state.json 保持静默: $out_nopy_off"
+WF_NOPY_LF="$WORK/wf-nopy-lf"; mkdir -p "$WF_NOPY_LF/.agent"
+printf '{"version": 1, "note": "bad\nline", "workflow": "strict"}\n' > "$WF_NOPY_LF/.agent/config.json"
+out_nopy_lf="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_LF" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+[ -z "$out_nopy_lf" ] || fail "无 Python 分支另一字段含字面换行时必须拒绝非法 JSON 而不激活: $out_nopy_lf"
+WF_NOPY_NEST_OFF="$WORK/wf-nopy-nest-off"; mkdir -p "$WF_NOPY_NEST_OFF/.agent"
+printf '{"version": 1, "moduleTakeover": {"beta": {"workflow": "strict", "release": "auto"}}, "workflow": "off"}\n' > "$WF_NOPY_NEST_OFF/.agent/config.json"
+printf '%s\n' '{"activeModule":"alpha"}' > "$WF_NOPY_NEST_OFF/.agent/state.json"
+out_nopy_nest_off="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_NEST_OFF" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+[ -z "$out_nopy_nest_off" ] || fail "无 Python 分支嵌套冲突后置 workflow=off 应覆盖 state.json 与嵌套同名键保持静默: $out_nopy_nest_off"
+WF_NOPY_NEST_STRICT="$WORK/wf-nopy-nest-strict"; mkdir -p "$WF_NOPY_NEST_STRICT/.agent"
+printf '{"version": 1, "moduleTakeover": {"beta": {"workflow": "off"}}, "workflow": "strict"}\n' > "$WF_NOPY_NEST_STRICT/.agent/config.json"
+out_nopy_nest_strict="$(env -u SPEC_GUARD_HOST PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_NEST_STRICT" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+grep -F 'python3' >/dev/null <<<"$(raw_of <<<"$out_nopy_nest_strict")" || fail "无 Python 分支含嵌套干扰与后置 workflow=strict 应激活并报缺 python3: $out_nopy_nest_strict"
+WF_NOPY_NEST_ONLY="$WORK/wf-nopy-nest-only"; mkdir -p "$WF_NOPY_NEST_ONLY/.agent"
+printf '{"version": 1, "moduleTakeover": {"beta": {"workflow": "strict"}}}\n' > "$WF_NOPY_NEST_ONLY/.agent/config.json"
+out_nopy_nest_only="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_NEST_ONLY" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+[ -z "$out_nopy_nest_only" ] || fail "无 Python 分支仅嵌套含 workflow 不得当成顶层激活: $out_nopy_nest_only"
+WF_NOPY_UESC_OFF="$WORK/wf-nopy-uesc-off"; mkdir -p "$WF_NOPY_UESC_OFF/.agent"
+printf '%s\n' '{"version": 1, "\u0077orkflow": "\u006fff"}' > "$WF_NOPY_UESC_OFF/.agent/config.json"
+grep -Fq '\u0077orkflow' "$WF_NOPY_UESC_OFF/.agent/config.json" || fail "夹具未保留 JSON Unicode 转义序列"
+printf '%s\n' '{"activeModule":"alpha"}' > "$WF_NOPY_UESC_OFF/.agent/state.json"
+out_nopy_uesc_off="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_UESC_OFF" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+[ -z "$out_nopy_uesc_off" ] || fail "无 Python 分支合法 Unicode 转义 workflow=off 应覆盖 state.json 保持静默: $out_nopy_uesc_off"
+WF_NOPY_UESC_STRICT="$WORK/wf-nopy-uesc-strict"; mkdir -p "$WF_NOPY_UESC_STRICT/.agent"
+printf '%s\n' '{"version": 1, "\u0077orkflow": "\u0073trict"}' > "$WF_NOPY_UESC_STRICT/.agent/config.json"
+grep -Fq '\u0077orkflow' "$WF_NOPY_UESC_STRICT/.agent/config.json" || fail "夹具未保留 JSON Unicode 转义序列"
+out_nopy_uesc_strict="$(env -u SPEC_GUARD_HOST PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_NOPY_UESC_STRICT" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+grep -F 'python3' >/dev/null <<<"$(raw_of <<<"$out_nopy_uesc_strict")" || fail "无 Python 分支合法 Unicode 转义 workflow=strict 应激活并报缺 python3: $out_nopy_uesc_strict"
+set +e
+out_py_nest_off="$(PATH="$PY_SHIM:$PATH" sb_run "$WF_NOPY_NEST_OFF" '{"prompt":"hi"}' "$SB_CLAUDE")"
+rc_py_nest_off=$?
+out_py_uesc_off="$(PATH="$PY_SHIM:$PATH" sb_run "$WF_NOPY_UESC_OFF" '{"prompt":"hi"}' "$SB_CLAUDE")"
+rc_py_uesc_off=$?
+set -e
+[ "$rc_py_nest_off" -eq 0 ] && [ -z "$out_py_nest_off" ] \
+  && [ "$rc_py_uesc_off" -eq 0 ] && [ -z "$out_py_uesc_off" ] \
+  || fail "Python 存在时嵌套/Unicode 转义 workflow=off 均应退出 0 且静默"
+check_py_cnt "Python 存在时嵌套与 Unicode 转义 workflow=off 同走 Bash 0 Python" 0
+grep -F 'IDLE' >/dev/null <<<"$(raw_of <<<"$(sb_run "$WF_NOPY_UESC_STRICT" '{"prompt":"p"}' "$SB_CLAUDE")")" \
+  || fail "Python 存在时合法 Unicode 转义 workflow=strict 应激活并报 IDLE"
+WF_EXP_OFF="$WORK/wf-exp-off"; mkdir -p "$WF_EXP_OFF/.agent"
+printf '%s\n' '{"version": 10e-1, "workflow": "off"}' > "$WF_EXP_OFF/.agent/config.json"
+printf '%s\n' '{"activeModule":"alpha"}' > "$WF_EXP_OFF/.agent/state.json"
+set +e
+out_exp_off_nopy="$(env -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_EXP_OFF" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+rc_exp_off_nopy=$?
+out_exp_off_py="$(PATH="$PY_SHIM:$PATH" sb_run "$WF_EXP_OFF" '{"prompt":"hi"}' "$SB_CLAUDE")"
+rc_exp_off_py=$?
+set -e
+[ "$rc_exp_off_nopy" -eq 0 ] && [ -z "$out_exp_off_nopy" ] \
+  && [ "$rc_exp_off_py" -eq 0 ] && [ -z "$out_exp_off_py" ] \
+  || fail "指数版本号 10e-1 + workflow=off 无论有无 Python 均应退出 0 且静默"
+check_py_cnt "指数版本号 10e-1 + workflow=off 0 Python" 0
+WF_EXP_STRICT="$WORK/wf-exp-strict"; mkdir -p "$WF_EXP_STRICT/.agent"
+printf '%s\n' '{"version": 0.1e1, "workflow": "strict"}' > "$WF_EXP_STRICT/.agent/config.json"
+out_exp_nopy="$(env -u SPEC_GUARD_HOST PATH="$NOPY_BIN" CLAUDE_PROJECT_DIR="$WF_EXP_STRICT" "$NOPY_BIN/bash" "$HOOKDIR/phase-guard.sh" </dev/null 2>&1)"
+grep -F 'python3' >/dev/null <<<"$(raw_of <<<"$out_exp_nopy")" \
+  && grep -F 'IDLE' >/dev/null <<<"$(raw_of <<<"$(sb_run "$WF_EXP_STRICT" '{"prompt":"p"}' "$SB_CLAUDE")")" \
+  || fail "指数版本号 0.1e1 + workflow=strict 无论有无 Python 均应激活"
+echo "  ✅ 无 Python 分支多行、嵌套优先、Unicode 转义、指数版本号 workflow=strict|off 与字符串换行校验对齐"; PASS=$((PASS + 1))
+
 # 3. Active Form B project: same-turn Pipeline + Spot deduplication & 4-turn transcript cooldown + compaction reset
 DUAL="$WORK/dual-proj"
 mkdir -p "$DUAL/.agent" "$DUAL/spec" "$DUAL/tasks/alpha"

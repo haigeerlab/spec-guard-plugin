@@ -64,6 +64,14 @@ class LiteWorkflowTest(unittest.TestCase):
             self.assertEqual((values.get("workflow"), problems), ("lite", []))
 
             (root / ".agent" / "config.json").write_text(
+                json.dumps({"version": 1, "workflow": "off"}), encoding="utf-8"
+            )
+            values, problems = project_config.load(root)
+            self.assertEqual((values.get("workflow"), problems), ("off", []))
+            st_off = lite_cli.project_status(root)
+            self.assertEqual(st_off["workflow"], "off")
+
+            (root / ".agent" / "config.json").write_text(
                 json.dumps({"version": 1, "workflow": "unknown-mode"}), encoding="utf-8"
             )
             values, problems = project_config.load(root)
@@ -165,6 +173,47 @@ class LiteWorkflowTest(unittest.TestCase):
             self.assertIn("src/pages/Home.tsx", dc["layers"]["视图与页面"])
             self.assertIn("S1 支持查询与状态汇报", dc["acceptanceCriteria"])
             self.assertTrue(any("未勾选 todo" in w for w in dc["warnings"]))
+
+    def test_phase_guard_map_only_lite_vs_strict(self):
+        hook = str(HERE / "phase-guard.sh")
+        with tempfile.TemporaryDirectory() as strict_tmp, tempfile.TemporaryDirectory() as lite_tmp:
+            for root_str, wf in ((strict_tmp, "strict"), (lite_tmp, "lite")):
+                root = Path(root_str)
+                (root / ".agent").mkdir()
+                (root / ".agent" / "config.json").write_text(
+                    json.dumps({"version": 1, "artifactLanguage": "en", "workflow": wf}),
+                    encoding="utf-8",
+                )
+                (root / "spec").mkdir()
+                (root / "spec" / "CAPABILITY-MAP.md").write_text(MAP_TEXT, encoding="utf-8")
+
+            import os
+            base_env = {k: v for k, v in os.environ.items() if k not in ("PLUGIN_ROOT", "SPEC_GUARD_HOST")}
+            strict_out = subprocess.run(
+                ["/bin/bash", hook],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={**base_env, "CLAUDE_PROJECT_DIR": strict_tmp},
+            )
+            lite_out = subprocess.run(
+                ["/bin/bash", hook],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={**base_env, "CLAUDE_PROJECT_DIR": lite_tmp},
+            )
+            self.assertEqual(strict_out.returncode, 0)
+            self.assertEqual(lite_out.returncode, 0)
+            strict_ctx = json.loads(strict_out.stdout)["hookSpecificOutput"]["additionalContext"]
+            lite_ctx = json.loads(lite_out.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("MAP_ONLY", strict_ctx)
+            self.assertIn("Stop rules (Spec review):", strict_ctx)
+            self.assertIn("MAP_ONLY", lite_ctx)
+            self.assertIn("workflow=lite: proceed without review stop", lite_ctx)
+            self.assertNotIn("Stop rules (Spec review):", lite_ctx)
 
 
 if __name__ == "__main__":

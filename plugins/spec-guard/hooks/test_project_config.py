@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from project_config import STRUCTURAL, load, module_concurrency, summary
+from project_config import ProjectTransaction, STRUCTURAL, load, module_concurrency, read_file_snapshot, summary
 
 SCRIPT = str(Path(__file__).with_name("project_config.py"))
 CLAUDE_BLOCK = ("<!-- BEGIN:agent-skills-convention -->\n%s<!-- END:agent-skills-convention -->\n")
@@ -93,7 +93,9 @@ class Load(unittest.TestCase):
         self.assertEqual(self.check({"version": True}), ({}, ["version-invalid"]))
         self.assertEqual(self.check(raw="{not json"), ({}, ["not-json"]))
         self.assertEqual(self.check(raw="[1, 2]"), ({}, ["not-an-object"]))
-        self.assertEqual(set(STRUCTURAL), {"unreadable", "not-json", "not-an-object", "version-invalid"})
+        deep65 = '{"version": 1, "extra": ' + ('{"k": ' * 64) + '{"leaf": 1}' + ('}' * 64) + '}'
+        self.assertEqual(self.check(raw=deep65), ({}, ["depth-exceeded"]))
+        self.assertEqual(set(STRUCTURAL), {"unreadable", "not-json", "not-an-object", "depth-exceeded", "version-invalid"})
 
     def test_unknown_key_drops_only_itself(self):
         self.assertEqual(self.check({"version": 1, "artifactLanguage": "en", "extra": 1}),
@@ -196,7 +198,9 @@ class Summary(unittest.TestCase):
             items = {item["key"]: item for item in summary(project.root)}
         self.assertEqual(set(items), {"artifactLanguage", "reviewCadence", "moduleConcurrency",
                                       "takeover", "moduleTakeover", "takeoverNarrowed",
-                                      "projectSections", "designReview", "workflow", "trackerDefault"})
+                                      "projectSections", "designReview", "workflow", "skillBridge",
+                                      "trackerDefault"})
+        self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]), ("auto", "default"))
         self.assertEqual((items["designReview"]["value"], items["designReview"]["source"]), ("off", "default"))
         self.assertEqual((items["workflow"]["value"], items["workflow"]["source"]), ("strict", "default"))
         self.assertEqual((items["artifactLanguage"]["value"], items["artifactLanguage"]["source"]),
@@ -850,6 +854,101 @@ class MachineState(unittest.TestCase):
             old.mkdir(parents=True)
             out = self.show(Path(home))
         self.assertIn("legacy directory still read: %s" % old, out)
+
+
+class WorkflowAndSkillBridge(unittest.TestCase):
+    def test_workflow_off_and_skill_bridge(self):
+        with Project() as project:
+            code, out = project.run("set", "--key", "workflow", "--value", "off", "--confirm")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(load(project.root), ({"workflow": "off"}, []))
+            before_bad = project.config.read_bytes()
+            code, out = project.run("set", "--key", "workflow", "--value", "nope", "--confirm")
+            self.assertEqual(code, 2, out)
+            self.assertIn("workflow-invalid", out)
+            self.assertEqual(project.config.read_bytes(), before_bad)
+
+        # Relative --project argument from parent directory must write inside that directory, not repo/repo.
+        with tempfile.TemporaryDirectory() as parent:
+            repo = Path(parent) / "repo"
+            repo.mkdir()
+            done = subprocess.run(
+                [sys.executable, "-B", SCRIPT, "set", "--key", "workflow", "--value", "strict",
+                 "--project", "repo", "--confirm"],
+                cwd=parent, capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertTrue((repo / ".agent" / "config.json").is_file())
+            self.assertFalse((repo / "repo").exists())
+            self.assertEqual(load(repo), ({"workflow": "strict"}, []))
+
+        with Project() as project:
+            for mode in ("auto", "pipeline-only", "off"):
+                code, out = project.run("set", "--key", "skillBridge", "--value", mode, "--confirm")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(load(project.root), ({"skillBridge": mode}, []))
+                items = {item["key"]: item for item in summary(project.root)}
+                self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]),
+                                 (mode, ".agent/config.json"))
+            code, out = project.run("unset", "--key", "skillBridge", "--confirm")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(load(project.root), ({}, []))
+
+        with Project() as project:
+            code, out = project.run("set", "--key", "skillBridge", "--value", "bogus", "--confirm")
+            self.assertEqual(code, 2, out)
+            self.assertIn("skillBridge-invalid", out)
+            self.assertFalse(project.config.exists())
+
+        with Project({"version": 1, "workflow": "lite", "skillBridge": "bogus", "artifactLanguage": "zh-CN"}) as project:
+            values, problems = load(project.root)
+            self.assertEqual(values, {"workflow": "lite", "artifactLanguage": "zh-CN"})
+            self.assertEqual(problems, ["skillBridge-invalid"])
+            items = {item["key"]: item for item in summary(project.root)}
+            self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]),
+                             ("auto", "default (config invalid)"))
+
+    def test_near_max_bytes_overflow_refused_without_corrupting_existing(self):
+        pad = "x" * 65500
+        with Project({"version": 1, "note": pad}) as project:
+            before = project.config.read_bytes()
+            code, out = project.run("set", "--key", "workflow", "--value", "strict", "--confirm")
+            self.assertNotEqual(code, 0, out)
+            self.assertEqual(project.config.read_bytes(), before)
+            values, problems = load(project.root)
+            self.assertEqual((values, problems), ({}, ["unknown-key"]))
+
+    def test_transaction_rollback_continues_when_one_backup_unreadable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            root.mkdir()
+            bak_dir = Path(tmp) / "bak"
+            bak_dir.mkdir()
+            a = root / "CLAUDE.md"
+            b = root / "AGENTS.md"
+            a.write_bytes(b"orig-a\n")
+            b.write_bytes(b"orig-b\n")
+            _, _, a_id, a_mode = read_file_snapshot(a, max_bytes=None, root=root)
+            _, _, b_id, b_mode = read_file_snapshot(b, max_bytes=None, root=root)
+            tx = ProjectTransaction(root, bak_dir)
+            tx.commit_write(a, b"new-a\n", True, b"orig-a\n", a_id, a_mode)
+            tx.commit_write(b, b"new-b\n", True, b"orig-b\n", b_id, b_mode)
+
+            # Corrupt second backup into a directory so reading it raises OSError during rollback.
+            bad_bak = bak_dir / tx.journal[1]["bak_name"]
+            bad_bak.unlink()
+            bad_bak.mkdir()
+
+            ok1, errs1 = tx.rollback()
+            self.assertFalse(ok1)
+            self.assertTrue(any("AGENTS.md" in e for e in errs1), errs1)
+            self.assertEqual(a.read_bytes(), b"orig-a\n")
+            self.assertEqual(b.read_bytes(), b"new-b\n")
+            self.assertFalse((bak_dir / "tx_clean").exists())
+
+            ok2, errs2 = tx.rollback()
+            self.assertFalse(ok2)
+            self.assertEqual(errs2, errs1)
 
 
 if __name__ == "__main__":

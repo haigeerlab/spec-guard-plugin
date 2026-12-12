@@ -91,11 +91,11 @@ ACTIVE="$WORK/active"
 mkdir -p "$ACTIVE"
 git -C "$ACTIVE" init -q
 CLAUDE_PROJECT_DIR="$ACTIVE" /bin/bash "$HOOKDIR/setup-convention.sh" local --host=agy >/dev/null
-printf '%s\n' '{"version":1,"artifactLanguage":"zh-CN"}' > "$ACTIVE/.agent/config.json"
+printf '%s\n' '{"version":1,"workflow":"strict","artifactLanguage":"zh-CN"}' > "$ACTIVE/.agent/config.json"
 
 run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"PreInvocation\"}"
-assert_injects_agy "已激活项目 PreInvocation 注入阶段提示" "MAP_ONLY" "/spec-guard:"
-ok "已激活项目 PreInvocation 输出合法 AGY injectSteps JSON"
+assert_injects_agy "已激活项目 PreInvocation 注入阶段提示" "IDLE" "/spec-guard:"
+ok "已激活项目 PreInvocation 输出合法 AGY injectSteps JSON（默认 IDLE 起步）"
 
 # Also check BUILDING/DONE stage wording uses AGY skill style (not /spec-guard:add-module)
 mkdir -p "$ACTIVE/spec" "$ACTIVE/tasks/alpha"
@@ -140,8 +140,11 @@ run_agy "$PRE_CMD" "{\"conversationId\":\"agy-conv-99\",\"workspacePaths\":[\"$S
 assert_injects_agy "AGY conversationId 匹配会话级项目指向" "关联项目" ""
 ok "AGY conversationId 正确匹配会话级项目指向"
 
-# 9. teardown --host=agy cleanly disables convention
+# 9. teardown --host=agy cleanly sets workflow=off while preserving state.json
 CLAUDE_PROJECT_DIR="$ACTIVE" /bin/bash "$HOOKDIR/teardown-convention.sh" --host=agy >/dev/null
+python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="off", d' "$ACTIVE/.agent/config.json" \
+  || fail "teardown --host=agy 后 .agent/config.json workflow 应为 off"
+[ -f "$ACTIVE/.agent/state.json" ] || fail "纯配置 teardown 应保留 .agent/state.json"
 rm -rf "$ACTIVE/.epiq"
 run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"PreInvocation\"}"
 assert_empty_agy "teardown --host=agy 后 PreInvocation 恢复 {}"
@@ -156,7 +159,7 @@ mkdir -p "$ACTIVE_GATE/.epiq"
 printf '%s\n' '{"projectId":"demo","stateBranch":"__epiq_state__","createdAt":"2026-01-01T00:00:00Z"}' > "$ACTIVE_GATE/.epiq/project.json"
 for ok_inv in "0" "null"; do
   run_agy "$PRE_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":${ok_inv},\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"PreInvocation\"}"
-  assert_injects_agy "invocationNum=${ok_inv} 放行" "MAP_ONLY" ""
+  assert_injects_agy "invocationNum=${ok_inv} 放行" "IDLE" ""
 done
 for bad_inv in "1" "2" "\"1\"" "true"; do
   run_agy "$PRE_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":${bad_inv},\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"PreInvocation\"}"
@@ -214,8 +217,8 @@ OUT_PAYLOAD_SS_LEDGER="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLU
 python3 -B -c '
 import json, sys
 msg = json.loads(sys.argv[1])["injectSteps"][0]["systemMessage"]["systemMessage"]
-assert "waiting-on-me" not in msg and "MAP_ONLY" in msg, msg
-' "$OUT_PAYLOAD_SS_LEDGER" || true
+assert "waiting-on-me" not in msg and "IDLE" in msg, msg
+' "$OUT_PAYLOAD_SS_LEDGER" || fail "payload SessionStart 在活跃项目应输出阶段提示（IDLE）而非账本提醒: $OUT_PAYLOAD_SS_LEDGER"
 
 # Payload hookEventName=SessionStart on inactive workspace with agent-skills must forward SessionStart to phase-guard.sh (no Spot)
 OUT_PAYLOAD_SS_SPOT="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \

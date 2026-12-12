@@ -202,6 +202,7 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B plugins/spec-guard/hooks/test_tracker_default.py' \
   'python3 -B plugins/spec-guard/hooks/test_project_config.py' \
   'python3 -B plugins/spec-guard/hooks/test_lite_workflow.py' \
+  'python3 -B plugins/spec-guard/hooks/test_migrate_convention.py' \
   'python3 -B plugins/spec-guard/hooks/test_module_scope.py' \
   'python3 -B scripts/test_release.py' \
   'python3 -B plugins/spec-guard/hooks/test_checkout_role.py' \
