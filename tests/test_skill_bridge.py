@@ -548,10 +548,64 @@ class ProbeAndSecurityTests(HostFixture):
 
     def test_oversized_mcp_config_degrades_safely(self):
         big = self.agy / "mcp_config.json"
-        big.write_text('{"mcpServers":{"chrome-devtools":{"command":"npx"}}}' + (" " * 70000), encoding="utf-8")
+        pad = " " * (sibling_plugins.MAX_HOST_CONFIG_BYTES + 1024)
+        big.write_text('{"mcpServers":{"chrome-devtools":{"command":"npx"}}}' + pad, encoding="utf-8")
         mcps, diags = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "agy")
         self.assertEqual(mcps, {})
         self.assertTrue(any("unreadable:mcp_config.json" in d for d in diags))
+
+    def test_host_config_over_64kib_reads_and_over_512kib_degrades(self):
+        skills_root = self.claude / "plugins" / "cache" / "addy-agent-skills" / "agent-skills" / "0.6.19"
+        delegate_root = self.claude / "plugins" / "cache" / "delegate-marketplace" / "delegate" / "0.18.0"
+        self.populate_skills(skills_root)
+        self.write_json(skills_root / ".claude-plugin" / "plugin.json", {"name": "agent-skills", "version": "0.6.19"})
+        self.write_json(delegate_root / ".claude-plugin" / "plugin.json", {"name": "delegate", "version": "0.18.0"})
+        self.write_json(self.claude / "plugins" / "installed_plugins.json", {
+            "version": 2,
+            "plugins": {
+                "agent-skills@addy-agent-skills": [{"installPath": str(skills_root), "version": "0.6.19"}],
+                "delegate@delegate-marketplace": [{"installPath": str(delegate_root), "version": "0.18.0"}],
+            },
+        })
+
+        large_settings = {
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "x" * 70000}]}]},
+            "enabledPlugins": {"agent-skills@addy-agent-skills": True, "delegate@delegate-marketplace": True},
+        }
+        self.write_json(self.claude / "settings.json", large_settings)
+        self.assertGreater(
+            (self.claude / "settings.json").stat().st_size,
+            sibling_plugins.MAX_CONFIG_BYTES,
+        )
+
+        cl = sibling_plugins.detect_agent_skills(self.project, "claude")
+        self.assertTrue(cl["installed"])
+        self.assertEqual(cl["version"], "0.6.19")
+        self.assertEqual(cl["diagnostics"], [])
+        self.assertTrue(sibling_plugins.detect_companions(self.project, "claude")["delegate"])
+
+        self.write_json(self.claude / ".claude.json", {
+            "padding": "p" * 70000,
+            "mcpServers": {"context7": {"url": "https://mcp.context7.com/mcp"}},
+        })
+        cl_mcps, cl_diags = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "claude")
+        self.assertEqual(cl_mcps.get("context7"), "configured")
+        self.assertEqual(cl_diags, [])
+
+        (self.codex / "config.toml").write_text(
+            f'# {"p" * 70000}\n[mcp_servers.context7]\nurl = "https://mcp.context7.com/mcp"\n',
+            encoding="utf-8",
+        )
+        cx_mcps, cx_diags = sibling_plugins.detect_mcp_servers_with_diagnostics(self.project, "codex")
+        self.assertEqual(cx_mcps.get("context7"), "configured")
+        self.assertEqual(cx_diags, [])
+
+        (self.claude / "settings.json").write_text(
+            json.dumps(large_settings) + (" " * sibling_plugins.MAX_HOST_CONFIG_BYTES),
+            encoding="utf-8",
+        )
+        over = sibling_plugins.detect_agent_skills(self.project, "claude")
+        self.assertIn("unreadable:settings.json", over["diagnostics"])
 
     def test_mcp_three_states_and_scope_precedence(self):
         # AGY: plugin enables chrome_devtools -> global configures context7 -> project disables chrome-devtools
