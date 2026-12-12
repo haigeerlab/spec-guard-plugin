@@ -492,10 +492,9 @@ class CheckpointContractTests(unittest.TestCase):
         return text[start:] if end < 0 else text[start:end]
 
     def block_surfaces(self):
-        # stop-rule-and-ac: every copy of the convention block, including this repository's own AGENTS.md.
+        # stop-rule-and-ac: every copy of the convention block (this repository migrated its own AGENTS.md to `.agent/config.json`).
         yield from (self.plugin / "templates").glob("*-block-local.md")
         yield REPO_ROOT / "docs" / "convention-block.md"
-        yield REPO_ROOT / "AGENTS.md"
 
     def test_an_external_blocker_goes_back_to_the_user(self):
         # stop-rule-and-ac: the same module and goal, not the same gate; a rewording or a new one-off permission is no new goal.
