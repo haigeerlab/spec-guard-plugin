@@ -671,6 +671,28 @@ ledger_root_note() {
   elif [ "${1:-}" = zh ]; then printf '%s' "调用账本工具时都传 \`repoRoot\` 为 \`${root}\`。"
   else printf '%s' " Pass \`repoRoot\` = \`${root}\` to every ledger tool call."; fi
 }
+_fallback_hook_json() {  # $1=EVENT $2=message
+  if [ "${SPEC_GUARD_AGY_OUTPUT:-}" = 1 ]; then
+    printf '%s\n' '{"injectSteps":[{"systemMessage":{"systemMessage":"'"$2"'"}}]}'
+  else
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"'"$1"'","additionalContext":"'"$2"'"}}'
+  fi
+}
+
+_format_hook_json() {  # $1=EVENT $2=text
+  printf '%s' "$2" | python3 -B -c '
+import json, sys
+text = sys.stdin.read()
+if len(sys.argv) > 2 and sys.argv[2] == "1":
+    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}, ensure_ascii=False))
+else:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": sys.argv[1],
+        "additionalContext": text,
+    }}))
+' "$1" "${SPEC_GUARD_AGY_OUTPUT:-}" 2>/dev/null
+}
+
 fresh_out() {
   [ -f .epiq/project.json ] || exit 0
   local text='This project has the local ticket ledger enabled: first list the open issues tagged `waiting-on-me`, `waiting-on-them` or `waiting-on-user`; carry on with the `waiting-on-me` ones, follow up once on the `waiting-on-them` ones if needed, and hand the `waiting-on-user` ones to the user, then continue with what the user asked. If there are none, just continue.'
@@ -681,7 +703,7 @@ fresh_out() {
   else
     text="${text}$(ledger_root_note)"
   fi
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"'"${text}"'"}}'
+  _fallback_hook_json SessionStart "${text}"
   exit 0
 }
 # receipt-hint-on-message：有账本、且这一轮是别的会话转来的消息时，建议下一步之前多一行当场记账的提醒。
@@ -725,13 +747,7 @@ if [ -n "$LEDGER_ONLY" ]; then
     raw_may_match_spot && [ -n "$HOOK_INPUT" ] && run_spot_only . "$HOOK_INPUT"
     exit 0
   fi
-  printf '%s' "$LEDGER_TEXT" | python3 -B -c '
-import json, sys
-print(json.dumps({"hookSpecificOutput": {
-    "hookEventName": sys.argv[1],
-    "additionalContext": sys.stdin.read(),
-}}))
-' "$EVENT" 2>/dev/null
+  _format_hook_json "$EVENT" "$LEDGER_TEXT" || true
   exit 0
 fi
 if [ -n "$FRESH" ]; then
@@ -742,7 +758,7 @@ fi
 
 # 已启用却缺 python3 时不能静默：静默会被当成“未启用”。这段 JSON 手写转义，不依赖 python3。
 if ! command -v python3 >/dev/null 2>&1; then
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"'"$EVENT"'","additionalContext":"spec-guard: 本项目已启用约定，但 python3 不可用，本轮没有阶段注入。这不是「未启用」；安装 python3 后恢复。"}}'
+  _fallback_hook_json "$EVENT" "spec-guard: 本项目已启用约定，但 python3 不可用，本轮没有阶段注入。这不是「未启用」；安装 python3 后恢复。"
   exit 0
 fi
 
@@ -774,16 +790,10 @@ ${COMPACT_NOTE}"
 
 ${SPOT_EXTRA}"
   fi
-  out="$(printf '%s' "$text" | python3 -B -c '
-import json, sys
-print(json.dumps({"hookSpecificOutput": {
-    "hookEventName": sys.argv[1],
-    "additionalContext": sys.stdin.read(),
-}}))
-' "$EVENT" 2>/dev/null)" || out=""
+  out="$(_format_hook_json "$EVENT" "$text")" || out=""
   case "$out" in
     '{'*) printf '%s\n' "$out" ;;
-    *) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"'"$EVENT"'","additionalContext":"spec-guard: 本项目已启用约定，但 python3 无法运行，本轮没有阶段注入。这不是「未启用」；修复 python3 后恢复。"}}' ;;
+    *) _fallback_hook_json "$EVENT" "spec-guard: 本项目已启用约定，但 python3 无法运行，本轮没有阶段注入。这不是「未启用」；修复 python3 后恢复。" ;;
   esac
 }
 

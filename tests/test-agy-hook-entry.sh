@@ -233,4 +233,71 @@ OUT_PAYLOAD_SS_SPOT="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_PAYLOAD_SS_SPOT" || fail "payload SessionStart 应传给共享 Hook 并抑制未激活 Spot: $OUT_PAYLOAD_SS_SPOT"
 ok "payload 指定 SessionStart 正确透传至共享 Hook 且不触发 Spot"
 
+# 13. SPEC_GUARD_AGY_OUTPUT=1 emits AGY injectSteps directly; unset preserves hookSpecificOutput
+OUT_DIRECT_ACTIVE="$(cd "$ACTIVE_GATE" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT \
+  SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$ACTIVE_GATE" \
+  /bin/bash "$HOOKDIR/phase-guard.sh" <<<"{\"cwd\":\"$ACTIVE_GATE\",\"prompt\":\"继续\"}" 2>&1)"
+python3 -B -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert "hookSpecificOutput" not in d, d
+assert "IDLE" in d["injectSteps"][0]["systemMessage"]["systemMessage"], d
+' "$OUT_DIRECT_ACTIVE" || fail "SPEC_GUARD_AGY_OUTPUT=1 活跃项目应直出 AGY injectSteps JSON: $OUT_DIRECT_ACTIVE"
+
+OUT_CLAUDE_ACTIVE="$(cd "$ACTIVE_GATE" && env -u SPEC_GUARD_AGY_OUTPUT -u CLAUDE_PLUGIN_ROOT \
+  SPEC_GUARD_HOST=claude CLAUDE_PROJECT_DIR="$ACTIVE_GATE" \
+  /bin/bash "$HOOKDIR/phase-guard.sh" <<<"{\"cwd\":\"$ACTIVE_GATE\",\"prompt\":\"继续\"}" 2>&1)"
+python3 -B -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert "injectSteps" not in d, d
+assert d["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit", d
+assert "IDLE" in d["hookSpecificOutput"]["additionalContext"], d
+' "$OUT_CLAUDE_ACTIVE" || fail "未设 SPEC_GUARD_AGY_OUTPUT 时应保持 Claude/Codex hookSpecificOutput: $OUT_CLAUDE_ACTIVE"
+
+OUT_DIRECT_SPOT="$(cd "$INACTIVE" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT \
+  ANTIGRAVITY_CONFIG_DIR="$AGY_CFG" AGENTS_SKILLS_DIR="$WORK/empty-shared-skills" \
+  SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$INACTIVE" \
+  /bin/bash "$HOOKDIR/phase-guard.sh" <<<"{\"cwd\":\"$INACTIVE\",\"prompt\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
+python3 -B -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert "hookSpecificOutput" not in d, d
+assert "browser-testing-with-devtools" in d["injectSteps"][0]["systemMessage"]["systemMessage"], d
+' "$OUT_DIRECT_SPOT" || fail "SPEC_GUARD_AGY_OUTPUT=1 未激活 Spot 应直出 AGY injectSteps JSON: $OUT_DIRECT_SPOT"
+ok "SPEC_GUARD_AGY_OUTPUT=1 直出 AGY injectSteps 且保持 Claude/Codex 输出完全兼容"
+
+# 14. Fast-path short-circuit: invocationNum=1 incurs 0 python3 calls; agy-phase-guard.sh has no post-convert wrapper
+REAL_PY="$(command -v python3)"
+SPY_BIN="$WORK/py-spy-bin"
+SPY_LOG="$WORK/py-calls.log"
+mkdir -p "$SPY_BIN"
+cat > "$SPY_BIN/python3" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$SPY_LOG"
+exec "$REAL_PY" "\$@"
+EOF
+chmod +x "$SPY_BIN/python3"
+
+: > "$SPY_LOG"
+OUT_FAST_SKIP="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  PATH="$SPY_BIN:$PATH" PLUGIN_ROOT="$PLUGIN_COPY" \
+  /bin/sh -c "./hooks/agy-phase-guard.sh" <<<"{\"conversationId\":\"fast1\",\"invocationNum\":1,\"cwd\":\"$ACTIVE_GATE\",\"workspacePaths\":[\"$ACTIVE_GATE\"]}" 2>&1)"
+python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_FAST_SKIP" || fail "快路径 invocationNum=1 应输出 {}: $OUT_FAST_SKIP"
+PY_CALLS_SKIP="$(wc -l < "$SPY_LOG" | tr -d ' ')"
+[ "$PY_CALLS_SKIP" -eq 0 ] || fail "invocationNum=1 快路径不应启动任何 python3 进程，实际调用 ${PY_CALLS_SKIP} 次"
+
+: > "$SPY_LOG"
+OUT_FAST_FIRST="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  PATH="$SPY_BIN:$PATH" PLUGIN_ROOT="$PLUGIN_COPY" \
+  /bin/sh -c "./hooks/agy-phase-guard.sh" <<<"{\"conversationId\":\"fast2\",\"invocationNum\":0,\"cwd\":\"$ACTIVE_GATE\",\"workspacePaths\":[\"$ACTIVE_GATE\"]}" 2>&1)"
+python3 -B -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert "IDLE" in d["injectSteps"][0]["systemMessage"]["systemMessage"], d
+' "$OUT_FAST_FIRST" || fail "invocationNum=0 应输出合法 AGY injectSteps JSON: $OUT_FAST_FIRST"
+PYC_FOUND_AFTER="$(find "$PLUGIN_COPY/hooks" -name "__pycache__")"
+[ -z "$PYC_FOUND_AFTER" ] || fail "fast-path 冷启动不得产生 __pycache__: $PYC_FOUND_AFTER"
+ok "invocationNum!=0 纯 Bash 零 Python 短路与冷启动零 __pycache__ 验证通过"
+
 echo "AGY hook entry regression passed (${PASS} cases)"

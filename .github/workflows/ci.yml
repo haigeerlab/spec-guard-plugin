@@ -145,7 +145,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haigeerlab/autopilot-hub
-          ref: 6c715d495c52a7e760f8f4217eee64e1945a8eb4
+          ref: 438d41308fa75edac091f48e36af3c5b7ce388e9
           path: .hub
           persist-credentials: false
       - name: 安装 ruff（官方发布包，核对 sha256）

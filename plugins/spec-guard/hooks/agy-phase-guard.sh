@@ -31,9 +31,10 @@ print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": sys.stdin.
 
 _agy_nopy_top_gate() {
   # Inspect only top-level depth-1 keys ("hookEventName", "invocationNum") in bash 3.2 without external processes.
-  local s="$1" len="${#1}" i=0 depth=0 in_str=0 esc=0
+  # $2="fast" means python3 is available: short-circuit ONLY on unambiguous valid top-level non-zero invocationNum.
+  local s="$1" mode="${2:-strict}" len="${#1}" i=0 depth=0 in_str=0 esc=0
   local next_key=0 col_key=0 got_key=0 val_mode=0 key="" val=""
-  local top_evt="" top_inv="" has_inv=0 esc_key=0 ch=""
+  local top_evt="" top_inv="" has_inv=0 esc_key=0 esc_val=0 ch=""
   while [ "$i" -lt "$len" ]; do
     ch="${s:$i:1}"
     i=$((i + 1))
@@ -41,14 +42,14 @@ _agy_nopy_top_gate() {
       if [ "$esc" -eq 1 ]; then
         esc=0
         if [ "$col_key" -eq 1 ]; then esc_key=1; key="${key}${ch}"
-        elif [ "$val_mode" -eq 1 ] && [ "$depth" -eq 1 ]; then val="${val}${ch}"; fi
+        elif [ "$val_mode" -eq 1 ] && [ "$depth" -eq 1 ]; then esc_val=1; val="${val}${ch}"; fi
         continue
       fi
       case "$ch" in
         '\')
           esc=1
           if [ "$col_key" -eq 1 ]; then esc_key=1
-          elif [ "$val_mode" -eq 1 ] && [ "$depth" -eq 1 ]; then val="${val}${ch}"; fi ;;
+          elif [ "$val_mode" -eq 1 ] && [ "$depth" -eq 1 ]; then esc_val=1; val="${val}${ch}"; fi ;;
         '"')
           in_str=0
           if [ "$col_key" -eq 1 ]; then
@@ -79,7 +80,9 @@ _agy_nopy_top_gate() {
       '{'|'[')
         if [ "$depth" -eq 0 ]; then
           [ "$ch" = '{' ] || {
-            case "$s" in *'"invocationNum"'*) empty_out ;; esac
+            if [ "$mode" = strict ]; then
+              case "$s" in *'"invocationNum"'*) empty_out ;; esac
+            fi
             return 0
           }
           depth=1; next_key=1; continue
@@ -114,6 +117,23 @@ _agy_nopy_top_gate() {
         fi ;;
     esac
   done
+  if [ "$mode" = fast ]; then
+    [ "$depth" -eq 0 ] && [ "$in_str" -eq 0 ] && [ "$esc_key" -eq 0 ] && [ "$esc_val" -eq 0 ] || return 0
+    while [ "$i" -lt "$len" ]; do
+      case "${s:$i:1}" in
+        ' '|$'\t'|$'\n'|$'\r') i=$((i + 1)) ;;
+        *) return 0 ;;
+      esac
+    done
+    [ "$top_evt" != '"SessionStart"' ] || return 0
+    if [ "$has_inv" -eq 1 ]; then
+      case "$top_inv" in
+        0|null) ;;
+        *) empty_out ;;
+      esac
+    fi
+    return 0
+  fi
   if [ -z "$IS_SESSION_START" ] && [ "$top_evt" = '"SessionStart"' ]; then
     IS_SESSION_START=1
   fi
@@ -148,16 +168,30 @@ if ! command -v python3 >/dev/null 2>&1; then
   fi
   [ -n "$PROJECT_DIR" ] || empty_out
   if [ -n "$IS_SESSION_START" ] && [ "${1:-}" != SessionStart ]; then
-    OUT="$(SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" SessionStart </dev/null 2>/dev/null)" || empty_out
+    OUT="$(SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" SessionStart </dev/null 2>/dev/null)" || empty_out
   else
-    OUT="$(SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" "$@" </dev/null 2>/dev/null)" || empty_out
+    OUT="$(SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" "$@" </dev/null 2>/dev/null)" || empty_out
   fi
   [ -n "$OUT" ] || empty_out
-  printf '%s\n' '{"injectSteps":[{"systemMessage":{"systemMessage":"spec-guard: 本项目已启用约定，但 python3 不可用，本轮没有阶段注入。这不是「未启用」；安装 python3 后恢复。"}}]}'
+  case "$OUT" in
+    '{'*) printf '%s\n' "$OUT" ;;
+    *) printf '%s\n' '{"injectSteps":[{"systemMessage":{"systemMessage":"spec-guard: 本项目已启用约定，但 python3 不可用，本轮没有阶段注入。这不是「未启用」；安装 python3 后恢复。"}}]}' ;;
+  esac
   exit 0
 fi
 
-PARSED="$(python3 -B -c '
+RAW="" RAW_MORE="" USE_RAW=""
+if [ -z "$IS_SESSION_START" ] && [ ! -t 0 ]; then
+  USE_RAW=1
+  IFS= read -r -n 65536 -d '' -t 1 RAW; rc=$?
+  if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then RAW_MORE=1; fi
+  if [ -z "$RAW_MORE" ] && [ -n "$RAW" ]; then
+    _agy_nopy_top_gate "$RAW" fast
+  fi
+fi
+
+_agy_parse_input() {
+  python3 -B -c '
 import json, os, select, sys, time
 
 def read_stdin(fd):
@@ -223,7 +257,27 @@ if isinstance(lui, str) and lui and "prompt" not in norm:
 print("1" if is_ss else "")
 print(project_dir)
 print(json.dumps(norm, ensure_ascii=False))
-' "$IS_SESSION_START" 2>/dev/null)" || PARSED=""
+' "$IS_SESSION_START" 2>/dev/null
+}
+
+if [ -n "$USE_RAW" ]; then
+  PARSED="$({ printf '%s' "$RAW"
+    [ -z "$RAW_MORE" ] || python3 -B -c '
+import os, select, time
+deadline = time.monotonic() + 1.0
+while True:
+    left = deadline - time.monotonic()
+    if left <= 0 or not select.select([0], [], [], left)[0]:
+        break
+    chunk = os.read(0, 65536)
+    if not chunk:
+        break
+    os.write(1, chunk)
+' 2>/dev/null
+  } | _agy_parse_input)" || PARSED=""
+else
+  PARSED="$(_agy_parse_input)" || PARSED=""
+fi
 
 PAYLOAD_SS="${PARSED%%$'\n'*}"
 PARSED_REST=""
@@ -235,9 +289,9 @@ case "$PARSED_REST" in *$'\n'*) NORM_INPUT="${PARSED_REST#*$'\n'}" ;; esac
 [ -n "$PROJECT_DIR" ] || empty_out
 
 if [ -n "$PAYLOAD_SS" ] && [ "${1:-}" != SessionStart ]; then
-  OUT="$(printf '%s' "$NORM_INPUT" | SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" SessionStart 2>/dev/null)"
+  OUT="$(printf '%s' "$NORM_INPUT" | SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" SessionStart 2>/dev/null)"
 else
-  OUT="$(printf '%s' "$NORM_INPUT" | SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" "$@" 2>/dev/null)"
+  OUT="$(printf '%s' "$NORM_INPUT" | SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$HOOKDIR/phase-guard.sh" "$@" 2>/dev/null)"
 fi
 RC=$?
 if [ "$RC" -ne 0 ]; then
@@ -245,20 +299,7 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 [ -n "$OUT" ] || empty_out
-
-CONVERTED="$(printf '%s' "$OUT" | python3 -B -c '
-import json, sys
-raw = sys.stdin.read().strip()
-if not raw:
-    print("{}")
-    raise SystemExit(0)
-data = json.loads(raw)
-ctx = (data.get("hookSpecificOutput") or {}).get("additionalContext")
-if isinstance(ctx, str) and ctx:
-    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": ctx}}]}, ensure_ascii=False))
-else:
-    print("{}")
-' 2>/dev/null)" || CONVERTED=""
-
-[ -n "$CONVERTED" ] || empty_out
-printf '%s\n' "$CONVERTED"
+case "$OUT" in
+  '{'*) printf '%s\n' "$OUT" ;;
+  *) empty_out ;;
+esac

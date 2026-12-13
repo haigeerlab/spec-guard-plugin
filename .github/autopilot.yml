@@ -1,0 +1,35 @@
+version: 1
+enabled: true
+migration_mode: true
+profile: lite
+forge: github
+template: plugin
+takeover:
+  design: reviewer
+  merge: auto
+  release: auto-confirm
+t4_policy:
+  mode: anti-mistake
+  allowed_approvers: []
+checks:
+  full: "/bin/bash scripts/validate.sh"
+  quick: "/bin/bash scripts/validate.sh --quick"
+risk:
+  T4:
+    - "scripts/validate.sh"
+    - "scripts/check-*.py"
+    - "scripts/release*.py"
+    - "scripts/autopilot_release.py"
+  T3:
+    - "plugins/spec-guard/hooks/**"
+release:
+  mode: solo
+  driver: plugin
+  pluginDir: plugins/spec-guard
+  pluginName: spec-guard
+  marketplace: .claude-plugin/marketplace.json
+  interfaceJson: plugins/spec-guard/interface.json
+  manifests:
+    - plugins/spec-guard/.claude-plugin/plugin.json
+    - plugins/spec-guard/.codex-plugin/plugin.json
+    - plugins/spec-guard/.antigravity-plugin/plugin.json
