@@ -1,6 +1,6 @@
 version: 1
 enabled: true
-migration_mode: true
+migration_mode: false
 profile: lite
 forge: github
 template: plugin
@@ -19,7 +19,6 @@ risk:
     - "scripts/validate.sh"
     - "scripts/check-*.py"
     - "scripts/release*.py"
-    - "scripts/autopilot_release.py"
   T3:
     - "plugins/spec-guard/hooks/**"
 release:
