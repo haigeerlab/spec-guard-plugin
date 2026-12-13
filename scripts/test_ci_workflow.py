@@ -15,12 +15,16 @@ LICENSE = REPO / "LICENSE"
 HAS_YAML = importlib.util.find_spec("yaml") is not None
 SUMMARY = "CI required"
 SHA_PIN = re.compile(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$")
-# autopilot module 1 A6: the two hub callers need exactly what the hub's reusable workflow asks for, nothing more.
+# autopilot module 1 A6 / v2 Stage 3A: hub callers need exact permissions matching reusable workflows, nothing more.
 HUB_CALLERS = {
     "haigeerlab/autopilot-hub/.github/workflows/admission.yml":
         {"contents": "read", "checks": "write", "pull-requests": "write", "issues": "write"},
     "haigeerlab/autopilot-hub/.github/workflows/degrade.yml":
         {"contents": "read", "issues": "write", "pull-requests": "read", "actions": "read"},
+    "haigeerlab/autopilot-hub/.github/workflows/t4-guard.yml":
+        {"contents": "read", "pull-requests": "read", "issues": "read", "checks": "write"},
+    "haigeerlab/autopilot-hub/.github/workflows/rules.yml":
+        {"contents": "read", "checks": "write", "pull-requests": "read"},
 }
 
 

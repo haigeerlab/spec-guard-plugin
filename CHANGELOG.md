@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.104.4] - 2026-12-13
+
+### 优化与架构收敛
+
+- **合并 Antigravity（AGY）Hook 热路径，消除冗余子进程开销（`phase-guard-fast-path`）。** 接口保持 **1.29** 不变。
+  - 在 `plugins/spec-guard/hooks/phase-guard.sh` 与 `plugins/spec-guard/hooks/skill_router.py` 支持内部环境变量 `SPEC_GUARD_AGY_OUTPUT=1`，直接输出 AGY `{"injectSteps":[{"systemMessage":{"systemMessage":...}}]}` JSON（未设置时保持 Claude Code / Codex `hookSpecificOutput` 完全不变），彻底移除 `plugins/spec-guard/hooks/agy-phase-guard.sh` 末尾的二次 Python 输出转换进程。
+  - 在 `plugins/spec-guard/hooks/agy-phase-guard.sh` 为确定的非零 `invocationNum`（`invocationNum != 0` 且非 `null`）普通小负载增加纯 Bash 零 Python 提前短路（`fast` 模式），遇到模糊、转义或超长负载自动交回 `python3` 完整解析，并在 `tests/test-agy-hook-entry.sh` 补充直出协议与零 Python 计数回归测试。
+- **加法接入 Autopilot v2 治理与守卫工作流（Stage 3A，保持 `migration_mode: true`）。**
+  - 新增 `.github/autopilot.yml`（精确对齐 `.github/autopr/*` 风险档位与 `checks.full`）、`.github/CODEOWNERS`、`.github/workflows/t4-guard.yml` 与 `.github/workflows/autopilot-rules.yml`，并将全部 workflow 的 `autopilot-hub` 引用升钉至 `438d413`。
+
 ## [0.104.3] - 2026-12-12
 
 ### 修复

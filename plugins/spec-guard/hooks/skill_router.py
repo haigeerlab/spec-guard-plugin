@@ -714,12 +714,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=False))
         elif args.hook_output:
             if result["text"]:
-                print(json.dumps({
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": result["text"],
-                    },
-                }, ensure_ascii=False))
+                if os.environ.get("SPEC_GUARD_AGY_OUTPUT") == "1":
+                    print(json.dumps({
+                        "injectSteps": [{"systemMessage": {"systemMessage": result["text"]}}],
+                    }, ensure_ascii=False))
+                else:
+                    print(json.dumps({
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": result["text"],
+                        },
+                    }, ensure_ascii=False))
         elif result["text"]:
             print(result["text"])
         return 0
