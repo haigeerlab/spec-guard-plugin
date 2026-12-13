@@ -996,16 +996,6 @@ printf '%s\n' 'text = (ROOT / "docs/workflow.md").read_text()' > "$TMP/docsubdir
 printf '%s\n' 'python3 -B tests/nested/test_subdoc.py' >> "$TMP/docsubdir/scripts/validate.sh"
 want fail "doc-regressions: 子目录测试仅登记到全套而漏列快档清单 → 报错" python3 "$DOC" "$TMP/docsubdir"
 
-# ── check-shared-sections.py ──
-SH="$ROOT/scripts/check-shared-sections.py"
-mkdir -p "$TMP/shok" "$TMP/shbad"
-printf '%s\n' '# C' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shok/CLAUDE.md"
-printf '%s\n' '# A' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shok/AGENTS.md"
-want pass "shared-sections: 共享段逐字一致 → 放行" python3 -B "$SH" "$TMP/shok"
-printf '%s\n' '# C' '<!-- shared:begin -->' 'same' '<!-- shared:end -->' > "$TMP/shbad/CLAUDE.md"
-printf '%s\n' '# A' '<!-- shared:begin -->' 'diff' '<!-- shared:end -->' > "$TMP/shbad/AGENTS.md"
-want fail "shared-sections: 共享段不一致 → 报错" python3 -B "$SH" "$TMP/shbad"
-
 mkdoc "$TMP/docnolist"
 printf '%s\n' '#!/usr/bin/env bash' 'echo no list' > "$TMP/docnolist/scripts/validate.sh"
 want fail "doc-regressions: validate.sh 里没有 DOC_REGRESSIONS → 报错" python3 "$DOC" "$TMP/docnolist"

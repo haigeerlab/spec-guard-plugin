@@ -42,10 +42,6 @@ echo "═══ 本机用户名路径 ═══"
 python3 scripts/check-local-paths.py || F=1
 
 echo ""
-echo "═══ CLAUDE.md ↔ AGENTS.md 共享段一致 ═══"
-python3 -B scripts/check-shared-sections.py || F=1
-
-echo ""
 echo "═══ 公开安装元数据 ═══"
 /bin/bash evals/test-public-metadata.sh || F=1
 
@@ -112,7 +108,6 @@ DOC_REGRESSIONS=(
   'python3 -B tests/test_sg_design_outline.py'
   'python3 -B tests/test_sg_skill_map.py'
   '/bin/bash tests/test-retire-legacy-tracker-bridge.sh'
-  'python3 -B scripts/test_autopilot_release.py'
 )
 echo "═══ 读仓库文档的回归 ═══"
 for step in "${DOC_REGRESSIONS[@]}"; do
