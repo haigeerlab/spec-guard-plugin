@@ -773,7 +773,7 @@ def route_sensing(
         if marker_id in blocked:
             continue
         readiness = _check_learned_readiness(entry, project, host, env_snapshot)
-        tpl_key = "learnedReady" if readiness in ("ready", "unknown") else "learnedMissing"
+        tpl_key = "learnedReady" if readiness == "ready" else "learnedMissing"
         tpl = sensing_profile.get(f"{tpl_key}{suffix}") or ""
         if not tpl:
             continue

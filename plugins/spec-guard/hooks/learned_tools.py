@@ -63,7 +63,7 @@ class StoreError(Exception):
 
 def sanitize_text(value: str, limit: int = MAX_NOTE_CHARS) -> str:
     cleaned = " ".join(_CONTROL_CHARS.sub(" ", str(value or "")).split())
-    return cleaned[:limit]
+    return cleaned[:limit].strip()
 
 
 def utc_now() -> datetime:
@@ -213,19 +213,62 @@ def _normalize_entry(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _reject_inside_git_repo(target: Path) -> None:
+    """Refuse creating or writing learned-tools state inside a git repository working tree."""
+    try:
+        resolved = Path(os.path.abspath(str(target.parent))).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise StoreError("unreadable-path", f"cannot inspect path {target.parent.name}: {exc}") from exc
+    for ancestor in (resolved, *resolved.parents):
+        try:
+            if (ancestor / ".git").exists():
+                raise StoreError(
+                    "state-inside-repo",
+                    "refusing to place learned-tools state inside a git repository",
+                )
+        except OSError as exc:
+            raise StoreError("unreadable-path", f"cannot inspect path {ancestor.name}: {exc}") from exc
+
+
+def _parse_and_normalize_store(raw_bytes: bytes) -> tuple[dict[str, Any], list[str]]:
+    diagnostics: list[str] = []
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return _empty_store(), ["invalid-store:learned-tools:json"]
+
+    if not isinstance(data, dict) or data.get("schemaVersion") != SCHEMA_VERSION or not isinstance(data.get("entries"), list):
+        return _empty_store(), ["invalid-store:learned-tools:schema"]
+
+    raw_entries = data["entries"]
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    if len(raw_entries) > MAX_ENTRIES:
+        diagnostics.append("truncated:learned-tools")
+    for item in raw_entries[:MAX_ENTRIES]:
+        norm = _normalize_entry(item)
+        if norm is None:
+            diagnostics.append("invalid-entry:learned-tools")
+            continue
+        if norm["id"] in seen_ids:
+            continue
+        seen_ids.add(norm["id"])
+        entries.append(norm)
+    return {"schemaVersion": SCHEMA_VERSION, "entries": entries}, diagnostics
+
+
 def _read_store_checked(path: Path) -> tuple[dict[str, Any], list[str], bool]:
     """Read and validate store file strictly. Returns `(store, diagnostics, exists_on_disk)`."""
-    diagnostics: list[str] = []
     try:
         _check_no_symlink_components(path)
     except StoreError as exc:
         return _empty_store(), [f"{exc.code}:learned-tools"], True
 
     if not path.exists():
-        return _empty_store(), diagnostics, False
+        return _empty_store(), [], False
 
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         fd = os.open(str(path), flags)
     except OSError as exc:
         return _empty_store(), [f"unreadable:learned-tools:{type(exc).__name__}"], True
@@ -243,29 +286,8 @@ def _read_store_checked(path: Path) -> tuple[dict[str, Any], list[str], bool]:
 
     if len(raw) > MAX_STORE_BYTES:
         return _empty_store(), ["oversized:learned-tools"], True
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return _empty_store(), ["invalid-store:learned-tools:json"], True
-
-    if not isinstance(data, dict) or data.get("schemaVersion") != SCHEMA_VERSION or not isinstance(data.get("entries"), list):
-        return _empty_store(), ["invalid-store:learned-tools:schema"], True
-
-    raw_entries = data["entries"]
-    entries: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    if len(raw_entries) > MAX_ENTRIES:
-        diagnostics.append("truncated:learned-tools")
-    for item in raw_entries[:MAX_ENTRIES]:
-        norm = _normalize_entry(item)
-        if norm is None:
-            diagnostics.append("invalid-entry:learned-tools")
-            continue
-        if norm["id"] in seen_ids:
-            continue
-        seen_ids.add(norm["id"])
-        entries.append(norm)
-    return {"schemaVersion": SCHEMA_VERSION, "entries": entries}, diagnostics, True
+    store, diagnostics = _parse_and_normalize_store(raw)
+    return store, diagnostics, True
 
 
 def load_store(path: Path | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -291,7 +313,8 @@ def is_dismiss_active(entry: dict[str, Any], now: datetime | None = None) -> boo
 
 @contextmanager
 def _locked_store_dir(target: Path) -> Iterator[None]:
-    """Ensure parent dir exists (non-symlink) and serialize confirm writes with flock."""
+    """Ensure parent dir exists (outside git repos, non-symlink) and serialize confirm writes with flock."""
+    _reject_inside_git_repo(target)
     _check_no_symlink_components(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     _check_no_symlink_components(target)
@@ -310,11 +333,19 @@ def _locked_store_dir(target: Path) -> Iterator[None]:
             os.close(fd)
 
 
-def _atomic_write_store(target: Path, data: dict[str, Any]) -> None:
+def _serialize_and_validate(data: dict[str, Any]) -> bytes:
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     encoded = payload.encode("utf-8")
     if len(encoded) > MAX_STORE_BYTES:
         raise StoreError("oversized-store", f"store exceeds {MAX_STORE_BYTES} bytes")
+    parsed, diags = _parse_and_normalize_store(encoded)
+    if diags or parsed != data:
+        raise StoreError("invalid-store", "store failed pre-write normalization consistency check")
+    return encoded
+
+
+def _atomic_write_store(target: Path, data: dict[str, Any]) -> None:
+    encoded = _serialize_and_validate(data)
     tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tools-", suffix=".tmp", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -485,14 +516,14 @@ def _format_list_text(payload: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Manage spec-guard local learned-tools store")
+    parser = argparse.ArgumentParser(description="Manage spec-guard local learned-tools store", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_list = sub.add_parser("list", help="List local learned-tools entries (read-only)")
+    p_list = sub.add_parser("list", help="List local learned-tools entries (read-only)", allow_abbrev=False)
     p_list.add_argument("--status", default="all", choices=("all", "adopted", "dismissed"))
     p_list.add_argument("--json", action="store_true", dest="as_json")
 
-    p_adopt = sub.add_parser("adopt", help="Preview or confirm adding/updating an adopted tool mapping")
+    p_adopt = sub.add_parser("adopt", help="Preview or confirm adding/updating an adopted tool mapping", allow_abbrev=False)
     p_adopt.add_argument("--id", required=True)
     p_adopt.add_argument("--domain", required=True)
     p_adopt.add_argument("--kind", required=True)
@@ -502,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     p_adopt.add_argument("--confirm", action="store_true")
     p_adopt.add_argument("--json", action="store_true", dest="as_json")
 
-    p_dismiss = sub.add_parser("dismiss", help="Preview or confirm dismissing a recommendation with cooldown")
+    p_dismiss = sub.add_parser("dismiss", help="Preview or confirm dismissing a recommendation with cooldown", allow_abbrev=False)
     p_dismiss.add_argument("--id", required=True)
     p_dismiss.add_argument("--domain", required=True)
     p_dismiss.add_argument("--kind", default="mcp")
@@ -513,12 +544,12 @@ def main(argv: list[str] | None = None) -> int:
     p_dismiss.add_argument("--confirm", action="store_true")
     p_dismiss.add_argument("--json", action="store_true", dest="as_json")
 
-    p_remove = sub.add_parser("remove", help="Preview or confirm removing one entry by id")
+    p_remove = sub.add_parser("remove", help="Preview or confirm removing one entry by id", allow_abbrev=False)
     p_remove.add_argument("--id", required=True)
     p_remove.add_argument("--confirm", action="store_true")
     p_remove.add_argument("--json", action="store_true", dest="as_json")
 
-    p_reset = sub.add_parser("reset", help="Preview or confirm clearing all learned-tools entries")
+    p_reset = sub.add_parser("reset", help="Preview or confirm clearing all learned-tools entries", allow_abbrev=False)
     p_reset.add_argument("--confirm", action="store_true")
     p_reset.add_argument("--json", action="store_true", dest="as_json")
 
@@ -591,8 +622,10 @@ def main(argv: list[str] | None = None) -> int:
                 }
 
         if not args.confirm:
+            _reject_inside_git_repo(target)
             cur_store = _load_strict_for_write(target)
-            _next_store, meta = mutate(cur_store)
+            next_store, meta = mutate(cur_store)
+            _serialize_and_validate(next_store)
             payload = {
                 "schemaVersion": SCHEMA_VERSION,
                 "path": str(target),

@@ -258,13 +258,13 @@ Plan 写完即自动批准，越界、碰 T4 路径、不可逆操作照旧停�
 
 - **读什么**：
   - 每轮对话开头，钩子只读当前项目里的能力图、模块 Spec、Plan、todo、`.agent/` 下的配置和本地 git 引用（不 fetch）。
-  - 在交审检查点，还会读本机的插件记录，看 delegate 装没装。
+  - 在交审检查点或按需融合/体检轮次，还会只读本机宿主插件与 MCP 配置记录，以及本机学习档案 `~/.spec-guard/learned-tools/tools.json`（可用 `SPEC_GUARD_STATE_DIR` 覆盖）。
   - 宿主给的会话记录只读尾部：最近的用量数字（在模块边界提示释放上下文）、钩子自己上一次注入的状态码（状态没变就只给一行）
     和压缩标记；Codex 另读第一条记录，判断是不是无人值守运行。不读你和 agent 的对话内容。
   - 启用了本地事项账本的项目，钩子只看 `.epiq/project.json` 在不在，不读账本内容。
   - 没有启用约定、只有账本的项目，也会在会话开始、清空、压缩后和别的会话转来消息时出账本提醒。
-- **写什么**：钩子不写任何文件。命令在你看过预览、明确确认后才写：项目里的 `spec/`、`tasks/`、`.agent/` 和
-  `CLAUDE.md`／`AGENTS.md` 的约定块；本机状态写在 `~/.spec-guard/`（可用 `SPEC_GUARD_STATE_DIR` 改位置）。
+- **写什么**：钩子不写任何文件。命令在你看过预览、明确确认（或加 `--confirm`）后才写：项目里的 `spec/`、`tasks/`、`.agent/` 和
+  `CLAUDE.md`／`AGENTS.md` 的约定块；本机状态（含学习档案）写在 `~/.spec-guard/`（可用 `SPEC_GUARD_STATE_DIR` 改位置，禁止落入业务仓库）。
 - **什么时候联网**：只在你明确调用下面这些功能时。Proposal 相关命令、选了 GitHub/GitLab 的 `ticket`、本地事项的
   归档、恢复与交接，通过本机的 `gh`／`glab` 和 `git ls-remote`／`git fetch` 访问 GitHub／GitLab，用的是它们已有的登录；
   启用本地事项账本时，用 `npm ci` 按随包的锁文件安装运行时。钩子和 `map`、`phase`、`verify-artifacts`、`review-mark`、

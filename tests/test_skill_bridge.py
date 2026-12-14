@@ -1667,6 +1667,9 @@ class SensoryToolingBridgeTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="sg-sensory-"))
         self.project = self.tmp / "proj"
         self.project.mkdir()
+        env = mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state")})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -1916,6 +1919,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
             "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state"),
             "SPEC_GUARD_HOST": "agy",
             "PATH": f"{py_shim}:{env.get('PATH', '')}",
         })
@@ -2002,6 +2006,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
             "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-doc"),
         })
         with mock.patch.dict(os.environ, env, clear=False):
             report = skill_router.doctor(self.project, "agy", root=PLUGIN_ROOT)
@@ -2041,6 +2046,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "ANTIGRAVITY_CONFIG_DIR": str(self.tmp / "no-agy"),
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "HOME": str(self.tmp / "empty-home"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-pipe"),
             "SG_STAGE_TEXT": "- Skill：优先执行 `browser-testing-with-devtools`。\n<!-- spec-guard-state: abcd1234 -->",
         })
         payload = json.dumps(
@@ -2084,7 +2090,10 @@ class LearnedToolsCliTests(HostFixture):
         buf = io.StringIO()
         err = io.StringIO()
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            rc = learned_tools.main(list(argv))
+            try:
+                rc = learned_tools.main(list(argv))
+            except SystemExit as exc:
+                rc = int(exc.code) if isinstance(exc.code, int) else 2
         out = buf.getvalue().strip()
         return rc, (json.loads(out) if out else {})
 
@@ -2195,6 +2204,103 @@ class LearnedToolsCliTests(HostFixture):
             )[0],
             2,
         )
+
+    def test_abbreviations_long_triggers_limits_fifo_readback_and_repo_isolation(self):
+        # 1. Option abbreviations (e.g. --conf for --confirm) must be rejected (exit 2) without writing
+        rc_abbr, _ = self._run_cli("reset", "--conf", "--json")
+        self.assertEqual(rc_abbr, 2)
+        store_file = self.tmp / "sg-state" / "learned-tools" / "tools.json"
+        self.assertFalse(store_file.exists())
+
+        # 2. Boundary trigger (63 'a' + space + 'b') stays idempotent across write + readback
+        boundary_trigger = ("a" * 63) + " b"
+        rc_long, data_long = self._run_cli(
+            "adopt", "--id", "long-trig", "--domain", "cloudflare", "--kind", "cli",
+            "--tool", "wrangler", "--trigger", boundary_trigger, "--confirm", "--json",
+        )
+        self.assertEqual(rc_long, 0, data_long)
+        self.assertTrue(data_long["written"])
+        self.assertEqual(data_long["entry"]["triggers"], ["a" * 63])
+
+        # 3. Byte-size cap & entry-count cap are enforced consistently on both preview and confirm (original untouched)
+        before_bytes = store_file.read_bytes()
+        with mock.patch.object(learned_tools, "MAX_STORE_BYTES", len(before_bytes) + 10):
+            rc_p, data_p = self._run_cli(
+                "adopt", "--id", "over-bytes", "--domain", "figma", "--kind", "mcp",
+                "--tool", "figma", "--trigger", "figma layout", "--json",
+            )
+            rc_c, data_c = self._run_cli(
+                "adopt", "--id", "over-bytes", "--domain", "figma", "--kind", "mcp",
+                "--tool", "figma", "--trigger", "figma layout", "--confirm", "--json",
+            )
+        self.assertEqual(rc_p, 2)
+        self.assertEqual(rc_c, 2)
+        self.assertEqual(data_p["error"], "oversized-store")
+        self.assertEqual(data_c["error"], "oversized-store")
+        self.assertEqual(store_file.read_bytes(), before_bytes)
+
+        with mock.patch.object(learned_tools, "MAX_ENTRIES", 1):
+            rc_ec, data_ec = self._run_cli(
+                "adopt", "--id", "over-count", "--domain", "linear", "--kind", "mcp",
+                "--tool", "linear", "--trigger", "linear issue", "--confirm", "--json",
+            )
+        self.assertEqual(rc_ec, 2)
+        self.assertEqual(data_ec["error"], "capacity-reached")
+        self.assertEqual(store_file.read_bytes(), before_bytes)
+
+        # 4. Readback verification mismatch returns exit 4
+        with mock.patch.object(
+            learned_tools,
+            "_read_store_checked",
+            side_effect=[
+                ({"schemaVersion": 1, "entries": []}, [], False),
+                ({"schemaVersion": 1, "entries": [{"id": "tampered"}]}, [], True),
+            ],
+        ):
+            rc_rb, data_rb = self._run_cli(
+                "adopt", "--id", "rb-check", "--domain", "linear", "--kind", "mcp",
+                "--tool", "linear", "--trigger", "linear issue", "--confirm", "--json",
+            )
+        self.assertEqual(rc_rb, 4)
+        self.assertEqual(data_rb["error"], "write-verify-failed")
+
+        # 5. Unopened FIFO does not block read-only load_store()
+        fifo_dir = self.tmp / "fifo-state" / "learned-tools"
+        fifo_dir.mkdir(parents=True)
+        fifo_path = fifo_dir / "tools.json"
+        os.mkfifo(str(fifo_path))
+        t0 = time.monotonic()
+        fifo_store, fifo_diags = learned_tools.load_store(fifo_path)
+        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertEqual(fifo_store["entries"], [])
+        self.assertTrue(fifo_diags)
+
+        # 6. SPEC_GUARD_STATE_DIR inside a git repository (direct, relative, or '..'-normalized) is refused before mkdir/lock
+        biz_repo = self.tmp / "biz-repo"
+        (biz_repo / ".git").mkdir(parents=True)
+        norm_parent = self.tmp / "outside-parent"
+        norm_parent.mkdir()
+        candidates = [
+            (str(biz_repo / "direct-state"), str(self.tmp)),
+            ("rel-state", str(biz_repo)),
+            (str(norm_parent / ".." / "biz-repo" / "dotdot-state"), str(self.tmp)),
+        ]
+        orig_cwd = os.getcwd()
+        try:
+            for state_val, run_cwd in candidates:
+                os.chdir(run_cwd)
+                with mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": state_val}):
+                    for confirm_args in ((), ("--confirm",)):
+                        rc_in, data_in = self._run_cli(
+                            "adopt", "--id", "in-repo", "--domain", "cf", "--kind", "cli",
+                            "--tool", "wrangler", "--trigger", "cf", *confirm_args, "--json",
+                        )
+                        self.assertEqual(rc_in, 2, (state_val, confirm_args, data_in))
+                        self.assertEqual(data_in["error"], "state-inside-repo")
+                target_check = Path(run_cwd) / state_val if not Path(state_val).is_absolute() else Path(state_val)
+                self.assertFalse(target_check.exists())
+        finally:
+            os.chdir(orig_cwd)
 
 
 class ToolSensingLearningTests(HostFixture):
@@ -2440,6 +2546,69 @@ class ToolSensingLearningTests(HostFixture):
         self.assertEqual(rep["learnedTools"]["adopted"], 1)
         self.assertIn("本机学习档案", skill_router.format_doctor_text(rep, zh=True))
         self.assertIn("learnedTools:", skill_router.format_doctor_text(rep, zh=False))
+
+        # Adopted skill missing locally must route to learnedMissing (unknown), NOT learnedReady
+        policy = skill_router.load_sensing_policy(PLUGIN_ROOT)
+        _cat, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(LearnedToolsCliTests._run_cli(
+                "adopt", "--id", "missing-skill", "--domain", "frontend", "--kind", "skill",
+                "--tool", "absent-skill", "--trigger", "排版审计", "--confirm", "--json",
+            )[0], 0)
+            store_skill, _ = learned_tools.load_store()
+        res_skill_miss = skill_router.route_sensing(
+            "做一次排版审计", self.project, "agy", self._snap(skills={}), policy, profiles, store_skill, zh=True,
+        )
+        self.assertEqual(res_skill_miss["readiness"], "unknown")
+        self.assertIn("未配置或已禁用", res_skill_miss["text"])
+
+    def test_bash_prefilter_alignment_for_gh_gworkspace_and_unit_test_zero_python(self):
+        fake_home = self.tmp / "home-v2-align"
+        agy_cfg = fake_home / ".gemini" / "config"
+        (agy_cfg / "plugins").mkdir(parents=True)
+        py_shim = self.tmp / "py-shim-v2-align"
+        py_cnt = self.tmp / "py-count-v2-align.txt"
+        py_shim.mkdir()
+        (py_shim / "python3").write_text(f"#!/bin/sh\necho x >> '{py_cnt}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        os.chmod(py_shim / "python3", 0o755)
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
+            "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-v2-align"),
+            "SPEC_GUARD_HOST": "agy",
+            "PATH": f"{py_shim}:{env.get('PATH', '')}",
+        })
+
+        # Unit-test prompt mentioning Docker must stay at 0 python3 launches
+        p_ut = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下 Docker 解析器的单元测试"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_ut.returncode, 0)
+        self.assertEqual(p_ut.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+
+        # Standalone 'configure gh' and '同步 Google Sheets' must pass Bash prefilter and route accurately
+        for prompt_txt, expected_marker in (
+            ("configure gh", "sensing-github"),
+            ("同步 Google Sheets", "sensing-google-workspace"),
+        ):
+            py_cnt.unlink(missing_ok=True)
+            proc = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "lastUserInput": prompt_txt}, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(expected_marker, ctx, prompt_txt)
+            self.assertEqual(len(py_cnt.read_text(encoding="utf-8").splitlines()), 1, prompt_txt)
 
 
 if __name__ == "__main__":

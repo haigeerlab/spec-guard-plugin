@@ -602,7 +602,14 @@ raw_may_match_sensing() {  # $1=raw hook json; pure bash 3.2 prefilter for V2 do
   _extract_prompt_for_prefilter "${1:-}" || return 1
   [ -n "$_PF_TEXT" ] || return 0
   case "$_PF_TEXT" in
-    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[cC][lL][iI]*|*云服务*|*设计稿*|*工单*|*容器*|*集群*|*模拟器*|*真机*|*开源*|*轮子*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*[dD][rR][oO][iI][dD]*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*|*推荐*|*有没有*)
+    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '*[tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
+      return 1 ;;
+  esac
+  if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH]|[cC][fF]|[rR]2|[dD]1|[pP][rR])($|[^A-Za-z0-9_]) ]]; then
+    return 0
+  fi
+  case "$_PF_TEXT" in
+    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[cC][lL][iI]*|*云服务*|*设计稿*|*工单*|*容器*|*集群*|*模拟器*|*真机*|*开源*|*轮子*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*[dD][rR][oO][iI][dD]*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][oO][oO][gG][lL][eE]*[dD][oO][cC][sS]*|*[gG][oO][oO][gG][lL][eE]*[dD][rR][iI][vV][eE]*|*[gG][oO][oO][gG][lL][eE]*[sS][hH][eE][eE][tT][sS]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*|*推荐*|*有没有*)
       return 0 ;;
   esac
   return 1
