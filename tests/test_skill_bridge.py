@@ -106,6 +106,14 @@ class RegistryTests(unittest.TestCase):
         self.assertFalse(profiles["hosts"]["codex"]["supportsPluginPersonas"])
         self.assertTrue(profiles["hosts"]["claude"]["supportsPluginPersonas"])
         self.assertTrue(profiles["hosts"]["agy"]["supportsPluginPersonas"])
+        self.assertIn("${id}", profiles["hosts"]["codex"]["invokeTemplate"])
+        self.assertIn("${id}", profiles["hosts"]["codex"]["invokeTemplateNoPath"])
+
+        raw_prof = (PLUGIN_ROOT / "registry" / "host-profiles.json").read_text(encoding="utf-8")
+        raw_sense = (PLUGIN_ROOT / "registry" / "sensing-policy.json").read_text(encoding="utf-8")
+        for forbidden in ("nativeCapabilities", '"role"', "orca", "peekaboo:agent", "@{id}"):
+            self.assertNotIn(forbidden, raw_prof)
+        self.assertNotRegex(raw_sense, r"(?<![a-z])droid(?![a-z])")
 
 
 class HostFixture(unittest.TestCase):
@@ -1790,23 +1798,17 @@ class SensoryToolingBridgeTests(unittest.TestCase):
                     # Semantic safety boundary assertions (must reject inversion)
                     if cap_id == "desktop-control":
                         if state == "configured":
-                            self.assertIn("禁用 `peekaboo:agent`" if host != "agy" else "禁止调用需外部密钥的 `peekaboo:agent`", res["text"])
+                            self.assertIn("外部密钥", res["text"])
                             self.assertIn("交人", res["text"])
                         else:
                             self.assertTrue("严禁" in res["text"] or "不静默" in res["text"] or "询问" in res["text"], res["text"])
                         if host == "agy":
-                            self.assertTrue(
-                                "禁止未经授权拉起无关第三方桌面 Harness" in res["text"]
-                                or "严禁未经授权拉起无关第三方桌面 Harness" in res["text"]
-                                or "严禁静默安装软件或未经授权拉起无关第三方桌面 Harness" in res["text"],
-                                res["text"],
-                            )
-                            self.assertIn("orca open", res["text"])
+                            self.assertIn("未经授权拉起第三方桌面自动化程序", res["text"])
                     elif cap_id == "user-browser":
                         if state == "configured":
                             self.assertTrue("交人" in res["text"] or "交用户" in res["text"], res["text"])
                             if host == "agy":
-                                self.assertIn("禁止调用 `orca-computer-use`", res["text"])
+                                self.assertIn("不先派原生 `browser` 子代理撞登录墙", res["text"])
                         elif state == "absent":
                             self.assertTrue("未经批准禁止" in res["text"] or "不静默安装" in res["text"], res["text"])
                             if host == "agy":
@@ -2352,7 +2354,7 @@ class ToolSensingLearningTests(HostFixture):
         # Step 1: local CLI present -> prefer CLI, do not push redundant MCP
         with mock.patch("shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}" if name == "wrangler" else None):
             res_cli = skill_router.route_sensing(
-                "帮我部署一个 Cloudflare Workers 服务",
+                "有没有推荐接入 Cloudflare Workers 的插件或工具",
                 self.project, "agy", self._snap(), policy, profiles, empty_store, zh=True,
             )
         self.assertEqual(res_cli["mode"], "cli")
@@ -2588,22 +2590,28 @@ class ToolSensingLearningTests(HostFixture):
             "PATH": f"{py_shim}:{env.get('PATH', '')}",
         })
 
-        # Unit-test prompt mentioning Docker must stay at 0 python3 launches
-        p_ut = subprocess.run(
-            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
-            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下 Docker 解析器的单元测试"}, ensure_ascii=False),
-            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
-        )
-        self.assertEqual(p_ut.returncode, 0)
-        self.assertEqual(p_ut.stdout.strip(), "")
-        self.assertFalse(py_cnt.exists())
+        # Negative samples (bare PR/GitHub/CLI/unit-test) must stay at 0 python3 launches & silent
+        for neg_prompt in (
+            "帮我提个 GitHub PR",
+            "构建一个插件 CLI",
+            "configure gh",
+            "跑一下 Docker 解析器的单元测试",
+        ):
+            py_cnt.unlink(missing_ok=True)
+            p_neg = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "lastUserInput": neg_prompt}, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+            )
+            self.assertEqual(p_neg.returncode, 0, neg_prompt)
+            self.assertEqual(p_neg.stdout.strip(), "", neg_prompt)
+            self.assertFalse(py_cnt.exists(), neg_prompt)
 
-        # Standalone 'configure gh', '同步 Google Sheets' and 'configure Docker unit for latest deployment'
-        # must pass Bash prefilter and route accurately
+        # Explicit tool/integration requests must pass Bash prefilter and route accurately
         for prompt_txt, expected_marker in (
-            ("configure gh", "sensing-github"),
-            ("同步 Google Sheets", "sensing-google-workspace"),
-            ("configure Docker unit for latest deployment", "sensing-docker"),
+            ("有没有推荐的 GitHub 插件", "sensing-github"),
+            ("接入 Google Sheets 同步数据", "sensing-google-workspace"),
+            ("有没有好用的 Docker MCP", "sensing-docker"),
         ):
             py_cnt.unlink(missing_ok=True)
             proc = subprocess.run(
@@ -3139,6 +3147,172 @@ class WorkflowDistillationTests(HostFixture):
         with mock.patch.dict(os.environ, {"SPEC_GUARD_SKILL_BRIDGE": ""}, clear=False), contextlib.redirect_stdout(out_off):
             skill_router.main(["spot", "--project", str(self.project), "--host", "claude", "--prompt", "沉淀成 SOP", "--json"])
         self.assertEqual(json.loads(out_off.getvalue())["lines"], [])
+
+
+class Phase1HostFusionTests(HostFixture):
+    """Phase 1 regression tests: Codex $skill syntax, pipeline overrides, autopilot avoidance, and /plan read-only guard."""
+
+    def test_codex_uses_dollar_skill_syntax(self):
+        self.install_agent_skills("codex")
+        catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        env_snapshot = skill_router.probe_environment(self.project, "codex")
+        res = skill_router.route_spot("单测报错了，帮忙定位根因并修掉", "codex", env_snapshot, catalog, profiles)
+        self.assertIn("$debugging-and-error-recovery", res["text"])
+        self.assertNotIn("@debugging-and-error-recovery", res["text"])
+
+    def test_route_pipeline_renders_override_notes_across_hosts(self):
+        catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        for host in ("agy", "codex", "claude"):
+            self.install_agent_skills(host)
+            env_snap = skill_router.probe_environment(self.project, host)
+            res = skill_router.route_pipeline("design", host, env_snap, catalog, profiles, zh=True)
+            self.assertIn("补足 /plan", res["line"], host)
+        env_claude = skill_router.probe_environment(self.project, "claude")
+        res_claude = skill_router.route_pipeline("design", "claude", env_claude, catalog, profiles, zh=True)
+        self.assertIn("security-auditor", res_claude["line"])
+        self.assertIn("/security-review", res_claude["line"])
+
+    def test_autopilot_avoids_duplicate_generic_distill(self):
+        gh = self.project / ".github"
+        gh.mkdir(parents=True, exist_ok=True)
+        (gh / "autopilot.yml").write_text("version: 1\nenabled: true\n", encoding="utf-8")
+        out_on = io.StringIO()
+        with contextlib.redirect_stdout(out_on):
+            skill_router.main([
+                "spot", "--project", str(self.project), "--host", "claude",
+                "--prompt", "今天部署脚本踩坑绕弯半天才通，帮我复盘一下", "--json",
+            ])
+        self.assertEqual(json.loads(out_on.getvalue())["distillation"], [])
+
+        (gh / "autopilot.yml").write_text("version: 1\nenabled: false\n", encoding="utf-8")
+        out_off = io.StringIO()
+        with contextlib.redirect_stdout(out_off):
+            skill_router.main([
+                "spot", "--project", str(self.project), "--host", "claude",
+                "--prompt", "今天部署脚本踩坑绕弯半天才通，帮我复盘一下", "--json",
+            ])
+        self.assertEqual(json.loads(out_off.getvalue())["distillation"], ["distill-reflect"])
+
+    def test_plan_mode_readonly_guard_and_two_phase_hints(self):
+        (self.project / ".agent").mkdir(exist_ok=True)
+        (self.project / ".agent" / "config.json").write_text(
+            json.dumps({"version": 1, "workflow": "strict", "artifactLanguage": "zh-CN"}),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.update({
+            "CLAUDE_PROJECT_DIR": str(self.project),
+            "SPEC_GUARD_HOST": "claude",
+            "SPEC_GUARD_SKILL_BRIDGE": "off",
+        })
+        env.pop("SPEC_GUARD_PERMISSION_MODE", None)
+
+        def _run_hook(payload: dict, host_override: str = "claude") -> str:
+            run_env = dict(env, SPEC_GUARD_HOST=host_override)
+            if host_override != "claude":
+                run_env.pop("CLAUDE_PROJECT_DIR", None)
+            p = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps(payload, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=run_env, timeout=10,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+
+        # 1. IDLE in Claude Plan Mode vs normal mode
+        idle_plan = _run_hook({"cwd": str(self.project), "prompt": "规划新功能", "permission_mode": "plan"})
+        self.assertIn("只读 Plan Mode", idle_plan)
+        self.assertNotIn("再写能力图并交审", idle_plan)
+        idle_exec = _run_hook({"cwd": str(self.project), "prompt": "开始落盘"})
+        self.assertIn("再写能力图并交审", idle_exec)
+        m_plan = re.search(r"<!-- spec-guard-state: ([0-9a-f]{8}) -->", idle_plan)
+        m_exec = re.search(r"<!-- spec-guard-state: ([0-9a-f]{8}) -->", idle_exec)
+        self.assertIsNotNone(m_plan)
+        self.assertIsNotNone(m_exec)
+        self.assertNotEqual(m_plan.group(1), m_exec.group(1))
+
+        # 2. MAP_ONLY in Claude Plan Mode
+        (self.project / "spec").mkdir(exist_ok=True)
+        (self.project / "spec" / "CAPABILITY-MAP.md").write_text(
+            "# Capability Map: t\n\n| Module id | Responsibility | Depends on |\n|---|---|---|\n"
+            "| a | x | — |\n| b | x | a |\n\nBuild order: a → b\n",
+            encoding="utf-8",
+        )
+        map_plan = _run_hook({"cwd": str(self.project), "prompt": "规划模块", "permission_mode": "plan"})
+        self.assertIn("只读 Plan Mode", map_plan)
+        self.assertNotIn("写第一份模块 Spec", map_plan)
+
+        # 3. NEEDS_SPEC (with spec/b.md present so SPECS > 0): Claude Plan Mode vs AGY/Codex two-phase hint
+        (self.project / "spec" / "b.md").write_text("# b\n\n<!-- spec-guard: review approved -->\n\n## Objective\n\nb\n", encoding="utf-8")
+        (self.project / ".agent" / "state.json").write_text(json.dumps({"activeModule": "a"}), encoding="utf-8")
+        spec_plan = _run_hook({"cwd": str(self.project), "prompt": "规划 a", "permission_mode": "plan"})
+        self.assertIn("只读 Plan Mode", spec_plan)
+        self.assertNotIn("写 `spec/a.md`", spec_plan)
+        for h in ("agy", "codex"):
+            h_spec = _run_hook({"cwd": str(self.project), "lastUserInput": "规划 a"}, host_override=h)
+            self.assertIn("宿主 Plan Mode", h_spec, h)
+
+        # 4. NEEDS_PLAN: Claude Plan Mode vs AGY/Codex two-phase hint
+        (self.project / "spec" / "a.md").write_text(
+            "# a\n\n## Objective\n\nt\n",
+            encoding="utf-8",
+        )
+        plan_plan = _run_hook({"cwd": str(self.project), "prompt": "拆任务", "permission_mode": "plan"})
+        self.assertIn("只读 Plan Mode", plan_plan)
+        self.assertNotIn("写 `tasks/a/plan.md`", plan_plan)
+        for h in ("agy", "codex"):
+            h_plan = _run_hook({"cwd": str(self.project), "lastUserInput": "拆任务"}, host_override=h)
+            self.assertIn("宿主 Plan Mode", h_plan, h)
+
+    def test_spot_unit_test_and_git_prompts_not_blocked_and_english_sensing_prefilter(self):
+        env = os.environ.copy()
+        env.update({
+            "CLAUDE_PROJECT_DIR": str(self.project),
+            "SPEC_GUARD_HOST": "claude",
+            "SPEC_GUARD_SKILL_BRIDGE": "auto",
+        })
+        # Before agent-skills is installed, English sensing prompt must pass raw_may_match_sensing
+        p_sense = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "prompt": "which mcp works for Figma?"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_sense.returncode, 0, p_sense.stderr)
+        ctx_sense = json.loads(p_sense.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("sensing-figma", ctx_sense)
+
+        self.install_agent_skills("claude")
+        cases = (
+            ("帮我给这个模块编写单元测试", "test-driven-development"),
+            ("write unit tests for parser.py", "test-driven-development"),
+            ("帮我审查一下 git diff", "code-review-and-quality"),
+            ("帮我用 git rebase 合并提交历史", "git-workflow-and-versioning"),
+        )
+        for prompt, expected_skill in cases:
+            p = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "prompt": prompt}, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            ctx = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(expected_skill, ctx, prompt)
+
+    def test_has_active_autopilot_edge_cases(self):
+        target_dir = self.tmp / "ext-gh"
+        target_dir.mkdir()
+        (target_dir / "autopilot.yml").write_text("version: 1\nenabled: true\n", encoding="utf-8")
+        gh = self.project / ".github"
+        os.symlink(target_dir, gh)
+        self.assertFalse(skill_router._has_active_autopilot(self.project))
+
+        gh.unlink()
+        gh.mkdir(parents=True, exist_ok=True)
+        (gh / "autopilot.yml").write_text("version: 1\nmeta:\n  enabled: false\n", encoding="utf-8")
+        self.assertTrue(skill_router._has_active_autopilot(self.project))
+
+        (gh / "autopilot.yml").write_text("version: 1\nenabled: False\n", encoding="utf-8")
+        self.assertFalse(skill_router._has_active_autopilot(self.project))
 
 
 if __name__ == "__main__":
