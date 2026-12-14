@@ -1421,9 +1421,14 @@ class GateFlowRules(unittest.TestCase):
     def test_milestone_under_autopilot(self):
         start = self.text.index("### 里程碑停点")
         body = self.text[start:self.text.index("\n## ", start)]
-        for phrase in ("`autopilot`", "不阻塞", "`milestoneStop.blocking` 为 `false`", "`milestone-mark`", "其余情况照下文停下"):
+        for phrase in ("`workflow: \"lite\"`", "不阻塞", "`milestoneStop.blocking` 为 `false`", "`milestone-mark`",
+                       "`autopilot`", "`milestoneStop.blocking` 为 `true`", "开头批 1 次整体 + 每个里程碑末尾停 1 次验收",
+                       "实拍截图", "改动清单"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, body)
+        draft_start = self.text.index("## 用法草案")
+        draft_body = self.text[draft_start:self.text.index("\n### 里程碑停点", draft_start)]
+        self.assertIn("半成品", draft_body)
 
 
 class LeanDesignAndGuardInvariants(unittest.TestCase):

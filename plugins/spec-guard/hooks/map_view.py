@@ -736,7 +736,7 @@ def render(data: dict, root: Path, expand_all: bool) -> str:
     elif stop:
         lines.append("里程碑停点：%s 的 %s（模块 %s 已全部完成，未确认%s）"
                      % (clean(stop["file"]), clean(stop["milestone"]), clean("、".join(stop["modules"])),
-                        "" if stop.get("blocking", True) else "；autopilot 档，不阻塞"))
+                        "" if stop.get("blocking", True) else "；workflow=lite，不阻塞"))
     head = data["head"]
     merged = ("%d 个提交（相对 %s）" % (head["unmerged"]["count"], head["unmerged"]["base"])
               if head["unmerged"] else "判断不了")
