@@ -1,5 +1,6 @@
 """sg-gate-flow (autopilot module 4): the autopilot preset, release pre-authorisation, the overall design gate, the
 non-blocking milestone and the say-first line.  No network; every project is a temporary git repository."""
+import contextlib
 import json
 import os
 import subprocess
@@ -364,7 +365,7 @@ class OverallConsistency(unittest.TestCase):
 
 
 class MilestoneBlocking(unittest.TestCase):
-    """R6: a finished, unconfirmed milestone does not hold autopilot modules back."""
+    """strict + autopilot blocks on finished, unconfirmed milestones; only workflow=lite stays non-blocking."""
 
     def look(self, config):
         with MapProject(config, ids=("a", "b", "c")) as project:
@@ -379,24 +380,195 @@ class MilestoneBlocking(unittest.TestCase):
             stop = map_view.build(project.root)["milestoneStop"]
             return line, step, stop
 
-    def test_autopilot_reports_without_stopping(self):
+    def test_strict_autopilot_stops_at_milestone(self):
+        base = self.look(None)
+        self.assertIs(base[2]["blocking"], True)
+        self.assertIn("里程碑停点", base[0])
+        self.assertIn("先不开下一个模块", base[1])
         for config in ({"takeover": "autopilot"},
                        {"takeover": {"preset": "autopilot", "release": "human"}},
                        {"takeover": "none", "moduleTakeover": {"a": "autopilot", "b": "autopilot"}}):
             with self.subTest(config=config):
                 line, step, stop = self.look(config)
+                self.assertEqual((line, step, stop), base)
+                self.assertNotIn("不阻塞", line)
+
+    def test_lite_workflow_stays_non_blocking(self):
+        for config in ({"workflow": "lite"},
+                       {"workflow": "lite", "takeover": "autopilot"}):
+            with self.subTest(config=config):
+                line, step, stop = self.look(config)
+                self.assertIn("workflow=lite", line)
                 self.assertIn("不阻塞", line)
+                self.assertNotIn("autopilot 档", line)
                 self.assertEqual(step, "")
                 self.assertIs(stop["blocking"], False)
 
     def test_anything_else_stops_as_before(self):
         base = self.look(None)
-        self.assertIs(base[2]["blocking"], True)
-        self.assertIn("先不开下一个模块", base[1])
         for config in ({"takeover": "merge"}, {"takeover": {"merge": "auto", "release": "auto-confirm"}},
                        {"takeover": "autopilot", "moduleTakeover": {"b": "merge"}}):
             with self.subTest(config=config):
                 self.assertEqual(self.look(config), base)
+
+
+def review_record(sha="0" * 12, reviewer="host", blocking=0):
+    if reviewer == "codex":
+        return "<!-- spec-guard: codex-review round=1 blocking=%d sha256=%s -->" % (blocking, sha)
+    if reviewer == "none":
+        return "<!-- spec-guard: requirement-review reviewer=none sha256=%s reason=无可用审查者 -->" % sha
+    return "<!-- spec-guard: requirement-review reviewer=host blocking=%d sha256=%s -->" % (blocking, sha)
+
+
+def v2_design(body="- 新增 `src/a/mod.py`"):
+    return "# 技术方案\n\n" + "".join(
+        "## %s\n\n%s\n\n" % (name, body if name == "影响面" else "不涉及")
+        for name in DOC_SECTIONS["design"]["zh"]
+    )
+
+
+def v2_regression():
+    return "# 回归文档\n\n## 用例清单\n\n不涉及\n\n## 成功标准对照\n\n不涉及\n\n## 受影响的老功能\n\n不涉及\n"
+
+
+def v2_plan():
+    return "# Plan\n\n## 任务\n\n- task 1\n\n## 检查点\n\n不涉及\n"
+
+
+class MilestoneAutopilotPassthrough(unittest.TestCase):
+    """strict + autopilot: modules in a usage-draft milestone run through without module stops until the milestone ends."""
+
+    @contextlib.contextmanager
+    def setup_milestone_project(self, config=None, ids=("a", "b"), draft_modules=("a", "b")):
+        cfg = {"takeover": "autopilot", "artifactLanguage": "zh-CN"} if config is None else config
+        with MapProject(cfg, ids=ids) as project:
+            if draft_modules:
+                project.write("spec/usage/demo.md", draft(list(draft_modules)))
+            yield project
+
+    def test_needs_spec_and_review_first_for_normal_milestone_module(self):
+        with self.setup_milestone_project() as project:
+            self.assertTrue(module_stage.milestone_autopilot(project.root, "a"))
+            self.assertIsNone(module_stage.stop_node(project.root, "a", "NEEDS_SPEC", "none", "none"))
+            hint = module_stage.describe(project.root)
+            self.assertIn("NEEDS_SPEC", hint)
+            self.assertNotIn("停点规则（Spec 交审）", hint)
+            self.assertIn("M1", hint)
+
+            # Writing a normal v2 requirement without review record still stops at spec-review for first-round review.
+            project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n\n## 目标\n\nx\n")
+            self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "pending")
+            self.assertEqual(module_stage.stop_node(project.root, "a", "NEEDS_DESIGN", "none", "none"), "spec-review")
+
+    def test_reviewed_normal_module_passes_through_until_milestone_stop(self):
+        with self.setup_milestone_project() as project:
+            # Reviewed normal requirement (without user approval marker, or with pending marker) passes through.
+            for extra in ([], ["<!-- spec-guard: review pending -->"]):
+                with self.subTest(extra=extra):
+                    spec = ("# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n"
+                            + "".join(x + "\n" for x in extra)
+                            + "\n## 目标\n\nx\n\n## 外部审查意见\n\n%s\n" % review_record())
+                    project.write("spec/a.md", spec)
+                    self.assertIsNone(module_stage.requirement_blocking(project.root, "a"))
+                    # requirement_wait and release_preauth must stay strict (unconfirmed -> False, no IndexError).
+                    self.assertEqual(module_stage.requirement_wait(project.root, "a"), "pending")
+                    self.assertEqual(module_stage.requirement_confirm(project.root, "a")["status"], "pending")
+                    self.assertIs(module_stage.release_preauth(project.root, "a"), False)
+                    self.assertEqual(module_stage.skill_position(project.root, "a", "NEEDS_DESIGN"), "design")
+                    self.assertIsNone(module_stage.stop_node(project.root, "a", "NEEDS_DESIGN", "approved", "none"))
+                    hint = module_stage.describe(project.root)
+                    self.assertIn("NEEDS_DESIGN", hint)
+                    self.assertNotIn("停点规则（Spec 交审）", hint)
+
+            # Unapproved overall-design still blocks even when module requirement passes through.
+            spec_overall = ("# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n"
+                            + OVERALL + "\n\n## 目标\n\nx\n\n## 外部审查意见\n\n%s\n" % review_record())
+            project.write("spec/a.md", spec_overall)
+            project.write("spec/overall/x.md", overall_text("pending"))
+            self.assertIsNotNone(module_stage.overall_wait(project.root, "a"))
+            self.assertEqual(module_stage.stop_node(project.root, "a", "NEEDS_DESIGN", "approved", "none"), "design-review")
+
+            # Approved overall-design unlocks design -> regression -> plan -> building -> final gate passthrough.
+            project.write("spec/overall/x.md", overall_text("approved"))
+            project.write("tasks/a/design.md", v2_design())
+            project.write("tasks/a/regression.md", v2_regression())
+            project.write("tasks/a/plan.md", v2_plan())
+            project.write("tasks/a/todo.md", "- [x] task 1\n- [ ] 推送前确认（gate）\n- [ ] 最终验收（gate）\n")
+            self.assertEqual(module_stage.stop_node(project.root, "a", "BUILDING", "approved", "approved"), "mid-gate")
+            project.write("tasks/a/todo.md", "- [x] task 1\n- [ ] 最终验收（gate）\n")
+            self.assertTrue(module_stage.at_final_gate(project.root, "a"))
+            self.assertIsNone(module_stage.stop_node(project.root, "a", "BUILDING", "approved", "approved"))
+            hint_final = module_stage.describe(project.root)
+            self.assertIn("BUILDING", hint_final)
+            self.assertNotIn("停点规则（最终验收）", hint_final)
+            self.assertIn("里程碑停点", hint_final)
+
+            # Finishing a leaves b open: no milestone stop yet, moves to b.
+            project.write("tasks/a/todo.md", "- [x] task 1\n- [x] 最终验收（gate）\n")
+            hint_mid = module_stage.describe(project.root)
+            self.assertIn("NEEDS_SPEC", hint_mid)
+            self.assertIn("`b`", hint_mid)
+            self.assertNotIn("停点规则（里程碑停点）", hint_mid)
+
+            # Finishing b completes M1: milestone-stop blocks at DONE and is not hijacked by requirement_wait.
+            project.write("spec/b.md", "# b\n\n<!-- spec-guard: flow v2 tier=small -->\n\n## 目标\n\ny\n")
+            project.write("tasks/b/plan.md", v2_plan())
+            project.write("tasks/b/todo.md", "- [x] 最终验收（gate）\n")
+            hint_done = module_stage.describe(project.root)
+            self.assertIn("**DONE**", hint_done)
+            self.assertIn("停点规则（里程碑停点）", hint_done)
+            self.assertNotIn("停点规则（Spec 交审）", hint_done)
+            self.assertIs(map_view.build(project.root)["milestoneStop"]["blocking"], True)
+
+    def test_small_and_bug_milestone_modules_pass_without_review_record(self):
+        with self.setup_milestone_project() as project:
+            for tier in ("small", "bug"):
+                with self.subTest(tier=tier):
+                    project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=%s -->\n\n## 目标\n\nx\n" % tier)
+                    self.assertIsNone(module_stage.requirement_blocking(project.root, "a"))
+                    self.assertIsNone(module_stage.stop_node(project.root, "a", "NEEDS_PLAN", "approved", "none"))
+
+    def test_redlines_still_stop(self):
+        with self.setup_milestone_project() as project:
+            # 1. Blocking review finding or no-reviewer stops at spec-review.
+            for record in (review_record(blocking=1), review_record(reviewer="none")):
+                with self.subTest(record=record):
+                    project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n\n## 目标\n\nx\n\n"
+                                  "## 外部审查意见\n\n%s\n" % record)
+                    self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "pending")
+                    self.assertEqual(module_stage.stop_node(project.root, "a", "NEEDS_DESIGN", "none", "none"), "spec-review")
+
+            # 2. Revised after user approval stops at spec-review.
+            approved = requirement(extra=[])
+            project.write("spec/a.md", approved.replace("不涉及", "改过", 1))
+            self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "revised")
+            self.assertEqual(module_stage.stop_node(project.root, "a", "NEEDS_DESIGN", "revised", "none"), "spec-review")
+
+            # 3. Important tier or risk-path important() disables milestone_autopilot.
+            project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=important -->\n\n## 目标\n\nx\n\n"
+                          "## 外部审查意见\n\n%s\n" % review_record())
+            self.assertFalse(module_stage.milestone_autopilot(project.root, "a"))
+            self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "pending")
+
+            project.write(".github/autopr/risk-paths.json", json.dumps({"schema": "autopilot.risk-paths/v1", "T4": ["src/secret/**"], "T3": []}))
+            project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n\n## 目标\n\nx\n\n"
+                          "## 并行边界\n\n- 独占：`src/secret/key.py`\n\n## 外部审查意见\n\n%s\n" % review_record())
+            self.assertFalse(module_stage.milestone_autopilot(project.root, "a"))
+            self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "pending")
+
+    def test_single_module_outside_milestone_keeps_existing_stops(self):
+        with self.setup_milestone_project(ids=("a",), draft_modules=()) as project:
+            self.assertFalse(module_stage.milestone_autopilot(project.root, "a"))
+            self.assertEqual(module_stage.stop_node(project.root, "a", "NEEDS_SPEC", "none", "none"), "spec-review")
+            project.write("spec/a.md", "# a\n\n<!-- spec-guard: flow v2 tier=normal -->\n\n## 目标\n\nx\n\n"
+                          "## 外部审查意见\n\n%s\n" % review_record())
+            self.assertEqual(module_stage.requirement_blocking(project.root, "a"), "pending")
+            project.write("spec/a.md", requirement())
+            project.write("tasks/a/design.md", v2_design())
+            project.write("tasks/a/regression.md", v2_regression())
+            project.write("tasks/a/plan.md", v2_plan())
+            project.write("tasks/a/todo.md", "- [x] task 1\n- [ ] 最终验收（gate）\n")
+            self.assertEqual(module_stage.stop_node(project.root, "a", "BUILDING", "approved", "approved"), "final-gate")
 
 
 SAY_FIRST = ("先用一句话告诉用户", "tell the user in one sentence")
