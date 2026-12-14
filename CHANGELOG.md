@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.107.0] - 2026-12-14
+
+### 新增与能力演进
+
+- **新增 V3 轻量反思、4+1 级沉淀分流与本机新陈代谢（`workflow-distillation`）。** 接口从 **1.31** 升至 **1.32**。
+  - 新增 `plugins/spec-guard/hooks/pattern_journal.py`（基于 `state_paths.py` 管理 `~/.spec-guard/pattern-journal/journal.json`，`O_NONBLOCK|O_NOFOLLOW`、64 KiB / 100 条上限校验、预览/`--confirm` 门禁与同锁联动 `learned_tools.upsert_adopted_locked`）与命令 `/spec-guard:distill`（`plugins/spec-guard/commands/distill.md`），提供 `kb`/`sop`/`skill`/`script`/`mcp-proposal` 4+1 级沉淀分流；三宿主只读探测 `kb` 插件状态（`enabled` 时转交 `kb:save`，`disabled`/`absent` 时输出本地 Markdown 草稿）。
+  - 扩展 `plugins/spec-guard/hooks/learned_tools.py`（新增 `touch`、`audit` 检查 `missing-tool`/`stale`/`expired-dismiss`/`overlap`，以及 `--ids` 绑定且在锁内重算健康态的预览/`--confirm` `prune`）、`sibling_plugins.py`（三宿主插件只读启用态探测）、`skill_router.py`（`match_distillation_candidate`、`route_distillation`、单轮合流预算 `<= 2` 与 `doctor` 拓展）及 `phase-guard.sh`（纯 Bash 3.2 `raw_may_match_distill`、`JSON \uXXXX` 日常单测零启动预筛与转义引号防截断回退）。
+  - 同步更新 `plugins/spec-guard/interface.json`（`1.32`）、`skills/spec-guard-ops/SKILL.md`、`skills/skill-bridge/SKILL.md`、`docs/design.md`、`docs/commands.md`、中英 `README`、能力图及对应全量回归测试（PR `#558`）。
+
 ## [0.106.0] - 2026-12-14
 
 ### 新增与能力演进
