@@ -64,7 +64,7 @@ Terms and design reasons: [concepts](docs/concepts.md) (Chinese).
 
 | Claude Code | Codex | Antigravity (AGY) |
 |---|---|---|
-| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.104.4` | `agy plugin install <local-clone>/plugins/spec-guard` (or link/copy `plugins/spec-guard` to `~/.gemini/config/plugins/spec-guard`) |
+| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.105.0` | `agy plugin install <local-clone>/plugins/spec-guard` (or link/copy `plugins/spec-guard` to `~/.gemini/config/plugins/spec-guard`) |
 | `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | Natively loads `plugins/spec-guard/.antigravity-plugin/plugin.json`, `skills/`, and root `hooks.json` |
 | Open a new session and review and trust spec-guard's `UserPromptSubmit` hook and its two `SessionStart` hooks under `/hooks` | From Codex 0.164: approve spec-guard's 3 hooks under `/hooks` in the command-line `codex`, then open a new session (see [Update and uninstall](#update-and-uninstall)); on earlier versions, just open a new session | Open a new session; `PreInvocation` and `SessionStart` automatically inject stage hints via `./hooks/agy-phase-guard.sh`. For the local ticket ledger, connect the `epiq` MCP via `local-ticket-ledger-ops` (`install-agy`) |
 
@@ -139,7 +139,8 @@ Self-check:
 
 - `/spec-guard:phase` shows the same stage information;
 - `/spec-guard:verify-artifacts` should report every check as passed;
-- In a project where setup has not been run, the hook prints nothing. That is expected.
+- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, and core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`) across hosts; sensory routing and missing-tool hints also work standalone without `agent-skills`;
+- In a project where setup has not been run, the hook stays silent except when a high-confidence spot skill or sensory tool intent matches. That is expected.
 
 ## Update and uninstall
 

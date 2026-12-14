@@ -563,6 +563,32 @@ spot_host_hint() {
   else printf '%s' "auto"; fi
 }
 
+raw_may_match_capability() {  # $1=raw hook json; pure bash 3.2 prefilter for sensory tools
+  local payload="${1:-}" text="${1:-}"
+  case "$payload" in
+    *'\u'*) return 0 ;;
+  esac
+  local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  if [[ $payload =~ $p_re ]]; then
+    text="${BASH_REMATCH[1]}"
+  elif [[ $payload =~ $l_re ]]; then
+    text="${BASH_REMATCH[1]}"
+  fi
+  case "$text" in
+    *什么是*|*什么叫*|*解释一下*|*解释下*|*介绍一下*|*介绍下*|*说明一下*|*说明下*|*讲讲*|*科普一下*|*[wW][hH][aA][tT]' '[iI][sS]*|*[wW][hH][aA][tT]' '[aA][rR][eE]*|*[eE][xX][pP][lL][aA][iI][nN]*|*[tT][eE][lL][lL]' '[mM][eE]' '[aA][bB][oO][uU][tT]*)
+      case "$text" in
+        *排查*|*检查*|*修*|*改*|*配置*|*打开*|*调试*|*定位*|*怎么*|*[dD][eE][bB][uU][gG]*|*[cC][hH][eE][cC][kK]*|*[fF][iI][xX]*|*[oO][pP][eE][nN]*) ;;
+        *) return 1 ;;
+      esac ;;
+  esac
+  case "$text" in
+    *[cC][hH][rR][oO][mM][eE]*|*浏览器*|*[sS][sS][oO]*|*[pP][lL][aA][yY][wW][rR][iI][gG][hH][tT]*|*标签页*|*控制台*|*[cC][oO][nN][sS][oO][lL][eE]*|*[nN][eE][tT][wW][oO][rR][kK]*|*网络请求*|*白屏*|*黑屏*|*[dD][eE][vV][tT][oO][oO][lL][sS]*|*[dD][oO][mM]*|*计算样式*|*样式错乱*|*页面报错*|*渲染异常*|*堆快照*|*[lL][cC][pP]*|*电脑*|*桌面*|*[mM][aA][cC]*|*系统设置*|*[fF][iI][nN][dD][eE][rR]*|*原生*|*弹窗*|*对话框*|*[pP][eE][eE][kK][aA][bB][oO][oO]*|*[gG][uU][iI]*|*[dD][eE][sS][kK][tT][oO][pP]*|*[lL][oO][cC][aA][lL][hH][oO][sS][tT]*|*127.0.0.1*|*本地页面*|*本地前端*|*本地预览*|*本地站点*|*本地服务*|*静态页*|*公开页*|*公开网站*|*网页效果*|*页面样式*|*官方文档*|*[oO][fF][fF][iI][cC][iI][aA][lL]*[dD][oO][cC][sS]*|*[cC][oO][nN][tT][eE][xX][tT]7*|*[lL][iI][bB][rR][aA][rR][yY]*[dD][oO][cC][sS]*|*最新版本*|*升级用法*|*签名*)
+      return 0 ;;
+  esac
+  return 1
+}
+
 run_spot_only() {  # $1=目标项目目录 $2=hook输入
   [ -n "${2:-}" ] || return 0
   local proj="${1:-.}" shost
@@ -571,7 +597,7 @@ run_spot_only() {  # $1=目标项目目录 $2=hook输入
     *) config_skill_bridge_disabled "$proj" && return 0 ;;
   esac
   shost="$(spot_host_hint)"
-  host_has_agent_skills_candidate "$proj" "$shost" || return 0
+  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   printf '%s' "$2" | python3 -B "$HOOKDIR/skill_router.py" spot --project "$proj" --host "$shost" --hook-input --hook-output 2>/dev/null || true
 }

@@ -138,6 +138,8 @@ Proposal 与托管事项的远端读取只读；远端写入（关闭 Proposal �
 
 1.29（skill-bridge-hooks）起顶层新增 `skillBridge` 只读诊断入口（`python3 -B hooks/skill_router.py doctor --project <project-root> --host <claude|codex|agy|auto> --json`，`readOnly: true`、`schemaVersion: 1`、`hosts: ["claude", "codex", "agy"]`），并支持 Claude Code、Codex 与 Antigravity（`agy-phase-guard.sh` 含 `PreInvocation` `invocationNum == 0` 门控与只读会话冷却）三宿主动态 `route_pipeline` / Spot 单点按需路由。
 
+1.30（sensory-tooling-bridge）起扩展跨三宿主基础手·眼·鼻外设目录（`registry/capabilities-catalog.json`：`user-browser`、`browser-devtools`、`desktop-control`、`browser-preview`、`docs-lookup`）与 `capabilityProfiles`：不依赖是否安装 `agent-skills` 即可按需探测并注入 1 行外设/降级/安装建议与安全免疫边界，并在 `skillBridge` 诊断输出增量返回 `capabilities` 与 `capabilitySummary`。
+
 ### 规划层与运行层
 
 多模块并行分两层，交接点只有 `interface.json` 列出的这些命令和 `/map --json`：

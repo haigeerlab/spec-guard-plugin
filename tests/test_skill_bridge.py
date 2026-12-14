@@ -1650,5 +1650,427 @@ class PipelineAndDoctorTests(HostFixture):
             self.assertIn("unreadable:antigravity/mcp_config.json", diags_app_esc)
 
 
+class SensoryToolingBridgeTests(unittest.TestCase):
+    EXPECTED_CAPABILITIES = {
+        "user-browser",
+        "browser-devtools",
+        "desktop-control",
+        "browser-preview",
+        "docs-lookup",
+    }
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sg-sensory-"))
+        self.project = self.tmp / "proj"
+        self.project.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _empty_snapshot(self, mcps=None, companions=None, skills=None):
+        return {
+            "agent_skills": {
+                "installed": bool(skills),
+                "version": None,
+                "skills": dict(skills or {}),
+                "personas": [],
+                "sources": [],
+                "diagnostics": [],
+            },
+            "mcps": dict(mcps or {}),
+            "mcp_diagnostics": [],
+            "companions": dict(companions or {}),
+        }
+
+    def test_catalog_and_three_host_profiles_complete(self):
+        cap_catalog = skill_router.load_capabilities(PLUGIN_ROOT)
+        _catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        self.assertEqual(cap_catalog["schemaVersion"], 1)
+        caps = cap_catalog["capabilities"]
+        ids = [c["id"] for c in caps]
+        self.assertEqual(len(ids), 5)
+        self.assertEqual(set(ids), self.EXPECTED_CAPABILITIES)
+        for pat in cap_catalog.get("globalExcludePatterns", []):
+            re.compile(pat, re.IGNORECASE)
+        for c in caps:
+            spot = c["spot"]
+            self.assertTrue(spot["enabled"])
+            for k in ("actionPatterns", "domainPatterns", "strongPatterns", "excludePatterns"):
+                for pat in spot.get(k, []):
+                    re.compile(pat, re.IGNORECASE)
+        raw_cap = (PLUGIN_ROOT / "registry" / "capabilities-catalog.json").read_text(encoding="utf-8")
+        raw_prof = (PLUGIN_ROOT / "registry" / "host-profiles.json").read_text(encoding="utf-8")
+        self.assertNotRegex(raw_cap + raw_prof, r"/Users/|Profile\s*17")
+        for host in ("agy", "codex", "claude"):
+            cp = profiles["hosts"][host].get("capabilityProfiles") or {}
+            self.assertEqual(set(cp.keys()), self.EXPECTED_CAPABILITIES, host)
+
+    def test_resolve_mcp_alias_state_priority(self):
+        self.assertEqual(sibling_plugins.resolve_mcp_alias_state({}, ["peekaboo"]), ("absent", None))
+        mcps = {
+            "playwright": "unknown",
+            "playwright-mcp": "disabled",
+            "playwright-extension": "configured",
+        }
+        self.assertEqual(
+            sibling_plugins.resolve_mcp_alias_state(mcps, ["playwright", "playwright-mcp", "playwright-extension"]),
+            ("configured", "playwright-extension"),
+        )
+        self.assertEqual(
+            sibling_plugins.resolve_mcp_alias_state(
+                {"playwright": "unknown", "playwright-mcp": "disabled"},
+                ["playwright", "playwright_mcp"],
+            ),
+            ("disabled", "playwright-mcp"),
+        )
+        self.assertEqual(
+            sibling_plugins.resolve_mcp_alias_state({"playwright": "unknown"}, ["playwright"]),
+            ("unknown", "playwright"),
+        )
+
+    def test_three_hosts_routing_matrix_and_safety_boundaries(self):
+        cap_catalog = skill_router.load_capabilities(PLUGIN_ROOT)
+        _catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+
+        prompts = {
+            "user-browser": "打开我自己的 Chrome 去后台填表并完成配置",
+            "browser-devtools": "页面白屏了，帮忙调试下 console 和 network 请求",
+            "desktop-control": "帮我点一下 Mac 系统设置里的原生弹窗",
+            "browser-preview": "帮我打开 localhost:5173 预览一下本地页面效果",
+            "docs-lookup": "修改前先查官方文档核对最新版本 API 签名",
+        }
+        mcp_by_cap = {
+            "user-browser": "playwright-extension",
+            "browser-devtools": "chrome-devtools",
+            "desktop-control": "peekaboo",
+            "browser-preview": "chrome-devtools",
+            "docs-lookup": "context7",
+        }
+
+        # Complete 3 hosts x 5 capabilities x 3 MCP states matrix
+        for host in ("agy", "codex", "claude"):
+            for cap_id, prompt in prompts.items():
+                mcp_name = mcp_by_cap[cap_id]
+                for state in ("configured", "disabled", "absent"):
+                    mcps = {} if state == "absent" else {mcp_name: state}
+                    res = skill_router.route_capabilities(
+                        prompt, host, self._empty_snapshot(mcps=mcps), cap_catalog, profiles, zh=True
+                    )
+                    res_en = skill_router.route_capabilities(
+                        prompt, host, self._empty_snapshot(mcps=mcps), cap_catalog, profiles, zh=False
+                    )
+                    self.assertIn("<!-- sg-spot:", res["marker"], (host, cap_id, state))
+                    self.assertTrue(res["text"] and res_en["text"], (host, cap_id, state))
+
+                    if cap_id == "browser-preview" and host == "agy":
+                        self.assertEqual(res["matched"], ["browser-preview"])
+                        self.assertIn("browser", res["text"])
+                    elif state == "configured":
+                        self.assertEqual(res["matched"], [cap_id], (host, cap_id, state))
+                        if cap_id == "browser-preview" and host == "codex":
+                            self.assertNotIn("已复用", res["text"])
+                            self.assertIn("建议改用", res["text"])
+                    elif state == "disabled":
+                        self.assertEqual(res["degraded"], [cap_id], (host, cap_id, state))
+                        self.assertIn("禁用" if "禁用" in res["text"] else "停用", res["text"])
+                    else:
+                        self.assertEqual(res["missing"], [cap_id], (host, cap_id, state))
+
+                    # Semantic safety boundary assertions (must reject inversion)
+                    if cap_id == "desktop-control":
+                        if state == "configured":
+                            self.assertIn("禁用 `peekaboo:agent`" if host != "agy" else "禁止调用需外部密钥的 `peekaboo:agent`", res["text"])
+                            self.assertIn("交人", res["text"])
+                        else:
+                            self.assertTrue("严禁" in res["text"] or "不静默" in res["text"] or "询问" in res["text"], res["text"])
+                        if host == "agy":
+                            self.assertTrue(
+                                "禁止未经授权拉起无关第三方桌面 Harness" in res["text"]
+                                or "严禁未经授权拉起无关第三方桌面 Harness" in res["text"]
+                                or "严禁静默安装软件或未经授权拉起无关第三方桌面 Harness" in res["text"],
+                                res["text"],
+                            )
+                            self.assertIn("orca open", res["text"])
+                    elif cap_id == "user-browser":
+                        if state == "configured":
+                            self.assertTrue("交人" in res["text"] or "交用户" in res["text"], res["text"])
+                            if host == "agy":
+                                self.assertIn("禁止调用 `orca-computer-use`", res["text"])
+                        elif state == "absent":
+                            self.assertTrue("未经批准禁止" in res["text"] or "不静默安装" in res["text"], res["text"])
+                            if host == "agy":
+                                self.assertIn("隔离 WebView", res["text"])
+                                self.assertIn("playwright-extension", res["text"])
+                    elif cap_id == "browser-devtools" and state == "configured":
+                        self.assertIn("不可信", res["text"])
+
+        # Codex companion overrides (codex-chrome / codex-browser) take native precedence
+        cx_comp = self._empty_snapshot(companions={"codex-chrome": True, "codex-browser": True})
+        self.assertEqual(
+            skill_router.route_capabilities(prompts["user-browser"], "codex", cx_comp, cap_catalog, profiles, zh=True)["matched"],
+            ["user-browser"],
+        )
+        self.assertEqual(
+            skill_router.route_capabilities(prompts["browser-preview"], "codex", cx_comp, cap_catalog, profiles, zh=True)["matched"],
+            ["browser-preview"],
+        )
+
+    def test_negative_samples_no_false_positives(self):
+        cap_catalog = skill_router.load_capabilities(PLUGIN_ROOT)
+        _catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        negatives = [
+            "你好",
+            "ok",
+            "什么是 Chrome DevTools？",
+            "请简要介绍一下 playwright 是什么",
+            "把标题文案改成确定",
+            "单测报错了，帮忙定位根因并修掉",
+            "请检查 git commit 历史并整理代码函数嵌套",
+            "Write unit tests for login validation",
+        ]
+        for prompt in negatives:
+            self.assertEqual(skill_router.match_capability_candidates(prompt, cap_catalog), [], prompt)
+            res = skill_router.route_capabilities(prompt, "agy", self._empty_snapshot(), cap_catalog, profiles, zh=True)
+            self.assertEqual(res["lines"], [], prompt)
+
+    def test_dedup_with_agent_skills_and_cooldown(self):
+        fake_home = self.tmp / "home-with-skills"
+        agy_cfg = fake_home / ".gemini" / "config"
+        skills_dir = agy_cfg / "plugins" / "agent-skills" / "skills"
+        for sid in ("browser-testing-with-devtools", "source-driven-development"):
+            (skills_dir / sid).mkdir(parents=True)
+            (skills_dir / sid / "SKILL.md").write_text(f"---\nname: {sid}\n---\n", encoding="utf-8")
+        (agy_cfg / "plugins" / "agent-skills" / "plugin.json").write_text('{"name":"agent-skills"}', encoding="utf-8")
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "SPEC_GUARD_HOST": "agy",
+        })
+        payload = json.dumps({"lastUserInput": "页面白屏了，帮我排查下 console 和 network 请求"})
+        proc = subprocess.run(
+            [sys.executable, "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--hook-input", "--json"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertIn("browser-testing-with-devtools", data["degraded"] + data["matched"])
+        self.assertEqual(data["capabilities"], [])
+        self.assertEqual(len(data["lines"]), 1)
+
+        # Cooldown suppresses capability re-injection within 4 turns
+        transcript = self.tmp / "agy_transcript.jsonl"
+        transcript.write_text("\n".join([
+            json.dumps({"type": "USER_INPUT", "content": "打开我自己的 Chrome 填表"}),
+            json.dumps({"type": "SYSTEM_MESSAGE", "source": "SYSTEM_SDK", "content": "<!-- sg-spot: user-browser -->"}),
+            json.dumps({"type": "PLANNER_RESPONSE", "source": "MODEL", "content": "done"}),
+        ]) + "\n", encoding="utf-8")
+        payload_cd = json.dumps({
+            "lastUserInput": "打开我自己的 Chrome 填表",
+            "transcriptPath": str(transcript),
+        })
+        proc_cd = subprocess.run(
+            [sys.executable, "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--hook-input", "--json"],
+            input=payload_cd,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(proc_cd.returncode, 0, proc_cd.stderr)
+        self.assertEqual(json.loads(proc_cd.stdout)["lines"], [])
+
+    def test_standalone_without_agent_skills_end_to_end_and_zero_extra_python(self):
+        fake_home = self.tmp / "home-no-skills"
+        agy_cfg = fake_home / ".gemini" / "config"
+        agy_app = fake_home / ".gemini" / "antigravity"
+        (agy_cfg / "plugins").mkdir(parents=True)
+        agy_app.mkdir(parents=True)
+        (agy_app / "mcp_config.json").write_text(json.dumps({
+            "mcpServers": {
+                "playwright-extension": {"command": "npx"},
+                "peekaboo": {"command": "/opt/homebrew/bin/peekaboo"},
+            }
+        }), encoding="utf-8")
+
+        py_shim = self.tmp / "py-shim"
+        py_cnt = self.tmp / "py-count.txt"
+        py_shim.mkdir()
+        (py_shim / "python3").write_text(f"#!/bin/sh\necho x >> '{py_cnt}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        os.chmod(py_shim / "python3", 0o755)
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
+            "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_HOST": "agy",
+            "PATH": f"{py_shim}:{env.get('PATH', '')}",
+        })
+
+        # 1. Non-sensory & concept-question prompts in inactive project without agent-skills -> 0 python3 launches
+        for neg_prompt in ("单测报错了，帮忙定位根因并修掉", "什么是 Chrome DevTools？"):
+            p_code = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "lastUserInput": neg_prompt}, ensure_ascii=False),
+                capture_output=True,
+                text=True,
+                cwd=str(self.project),
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(p_code.returncode, 0, neg_prompt)
+            self.assertEqual(p_code.stdout.strip(), "", neg_prompt)
+            self.assertFalse(py_cnt.exists(), neg_prompt)
+
+        # 2. Sensory prompt without agent-skills -> phase-guard.sh & agy-phase-guard.sh both inject sensory routing
+        p_sens = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "打开我自己的 Chrome 去后台填表"}, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            cwd=str(self.project),
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(p_sens.returncode, 0, p_sens.stderr)
+        out_json = json.loads(p_sens.stdout)
+        ctx = out_json["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("playwright-extension", ctx)
+        self.assertIn("<!-- sg-spot: user-browser -->", ctx)
+
+        # 2b. Unicode-escaped JSON prompt still routes docs-lookup identically
+        py_cnt.unlink(missing_ok=True)
+        p_uni = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "修改前先查官方文档核对最新版本 API 签名"}, ensure_ascii=True),
+            capture_output=True,
+            text=True,
+            cwd=str(self.project),
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(p_uni.returncode, 0, p_uni.stderr)
+        uni_ctx = json.loads(p_uni.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("<!-- sg-spot: docs-lookup -->", uni_ctx)
+        self.assertEqual(len(py_cnt.read_text(encoding="utf-8").splitlines()), 1)
+
+        p_agy = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "agy-phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "帮我点一下 Mac 系统设置弹窗", "invocationNum": 0}, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            cwd=str(self.project),
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(p_agy.returncode, 0, p_agy.stderr)
+        agy_msg = json.loads(p_agy.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("peekaboo", agy_msg)
+        self.assertIn("<!-- sg-spot: desktop-control -->", agy_msg)
+
+    def test_doctor_json_and_text_include_capabilities_backwards_compatible(self):
+        fake_home = self.tmp / "home-doc"
+        agy_cfg = fake_home / ".gemini" / "config"
+        agy_app = fake_home / ".gemini" / "antigravity"
+        (agy_cfg / "plugins").mkdir(parents=True)
+        agy_app.mkdir(parents=True)
+        (agy_app / "mcp_config.json").write_text(json.dumps({
+            "mcpServers": {
+                "playwright-extension": {"command": "npx"},
+                "peekaboo": {"command": "/opt/homebrew/bin/peekaboo"},
+                "chrome-devtools": {"command": "npx", "disabled": True},
+            }
+        }), encoding="utf-8")
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
+            "CODEX_HOME": str(self.tmp / "no-codex"),
+        })
+        with mock.patch.dict(os.environ, env, clear=False):
+            report = skill_router.doctor(self.project, "agy", root=PLUGIN_ROOT)
+        self.assertEqual(report["schemaVersion"], 1)
+        self.assertEqual(report["summary"]["catalogTotal"], 26)
+        self.assertEqual(report["capabilitySummary"], {"total": 5, "ready": 3, "degraded": 1, "missing": 1})
+        by_id = {c["id"]: c for c in report["capabilities"]}
+        self.assertEqual(by_id["user-browser"]["status"], "ready")
+        self.assertEqual(by_id["desktop-control"]["status"], "ready")
+        self.assertEqual(by_id["browser-preview"]["status"], "ready")
+        self.assertEqual(by_id["browser-devtools"]["status"], "degraded")
+        self.assertEqual(by_id["docs-lookup"]["status"], "missing")
+
+        zh_txt = skill_router.format_doctor_text(report, zh=True)
+        en_txt = skill_router.format_doctor_text(report, zh=False)
+        self.assertIn("感官与外设（眼/手/鼻）", zh_txt)
+        self.assertIn("sensoryTools:", en_txt)
+        self.assertIn("user-browser", zh_txt)
+
+        # Claude doctor maps disabled browser MCP to degraded for browser-preview as well
+        cl_home = self.tmp / "home-cl-dis"
+        cl_home.mkdir()
+        (self.project / ".mcp.json").write_text(json.dumps({
+            "mcpServers": {"chrome-devtools": {"command": "npx", "disabled": True}}
+        }), encoding="utf-8")
+        cl_env = {"CLAUDE_CONFIG_DIR": str(cl_home), "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared")}
+        with mock.patch.dict(os.environ, cl_env, clear=False):
+            cl_rep = skill_router.doctor(self.project, "claude", root=PLUGIN_ROOT)
+        cl_by_id = {c["id"]: c for c in cl_rep["capabilities"]}
+        self.assertEqual(cl_by_id["browser-preview"]["status"], "degraded")
+        self.assertEqual(cl_by_id["browser-devtools"]["status"], "degraded")
+
+    def test_pipeline_emitted_devtools_skill_dedups_capability(self):
+        env = os.environ.copy()
+        env.update({
+            "SPEC_GUARD_HOST": "agy",
+            "ANTIGRAVITY_CONFIG_DIR": str(self.tmp / "no-agy"),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "HOME": str(self.tmp / "empty-home"),
+            "SG_STAGE_TEXT": "- Skill：优先执行 `browser-testing-with-devtools`。\n<!-- spec-guard-state: abcd1234 -->",
+        })
+        payload = json.dumps(
+            {"cwd": str(self.project), "lastUserInput": "页面白屏了，帮忙调试下 console 和 network 请求"},
+            ensure_ascii=False,
+        )
+        p_stage = subprocess.run(
+            ["python3", "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--host", "agy", "--hook-input", "--json"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            cwd=str(self.project),
+            env=env,
+            timeout=10,
+        )
+        self.assertEqual(p_stage.returncode, 0, p_stage.stderr)
+        res_stage = json.loads(p_stage.stdout)
+        self.assertEqual(res_stage["lines"], [])
+
+        env_no_stage = env.copy()
+        env_no_stage.pop("SG_STAGE_TEXT", None)
+        p_excl = subprocess.run(
+            ["python3", "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--host", "agy", "--exclude", "browser-testing-with-devtools", "--hook-input", "--json"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            cwd=str(self.project),
+            env=env_no_stage,
+            timeout=10,
+        )
+        self.assertEqual(p_excl.returncode, 0, p_excl.stderr)
+        res_excl = json.loads(p_excl.stdout)
+        self.assertEqual(res_excl["lines"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

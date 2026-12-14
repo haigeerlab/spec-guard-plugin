@@ -65,7 +65,7 @@ spec-guard 只做一件事，分三层：
 
 | Claude Code | Codex | Antigravity（AGY） |
 |---|---|---|
-| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.104.4` | `agy plugin install <本地克隆>/plugins/spec-guard`（或将 `plugins/spec-guard` 链接／复制到 `~/.gemini/config/plugins/spec-guard`） |
+| `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.105.0` | `agy plugin install <本地克隆>/plugins/spec-guard`（或将 `plugins/spec-guard` 链接／复制到 `~/.gemini/config/plugins/spec-guard`） |
 | `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | 原生加载 `plugins/spec-guard/.antigravity-plugin/plugin.json`、`skills/` 与根级 `hooks.json` |
 | 开新会话，在 `/hooks` 里查看并信任 spec-guard 的 `UserPromptSubmit` 与两项 `SessionStart` hook | Codex 0.164 起：在命令行版 `codex` 的 `/hooks` 里批准 spec-guard 的 3 个 hook，再开新会话（见[更新与卸载](#更新与卸载)）；更早的版本开新会话即可 | 开新会话即可；`PreInvocation` 与 `SessionStart` 经 `./hooks/agy-phase-guard.sh` 自动注入阶段提示。若用本地事项账本，用 `local-ticket-ledger-ops`（`install-agy`）接入 `epiq` MCP |
 
@@ -137,7 +137,8 @@ Suggested next step: create `tasks/billing/plan.md` and `tasks/billing/todo.md` 
 
 - 运行 `/spec-guard:phase`，能看到同样的阶段信息；
 - 运行 `/spec-guard:verify-artifacts`，结果应为全部通过；
-- 在没运行过 setup 的项目里，hook 什么都不输出，这是正常的。
+- 运行 `/spec-guard:skill-bridge`，可查看三宿主 `agent-skills`、MCP 配置与基础“眼·手·鼻”外设（`user-browser` / `browser-devtools` / `desktop-control` / `browser-preview` / `docs-lookup`）就绪状态；即使未安装 `agent-skills` 也会在需要浏览器/桌面操控/文档核查时按需给出外设引导与未装提醒；
+- 在没运行过 setup 的项目里，hook 仅在命中单点高置信工程或外设意图时按需轻提醒，其余轮次什么都不输出，这是正常的。
 
 ## 更新与卸载
 

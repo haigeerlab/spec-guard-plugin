@@ -1,5 +1,5 @@
 {
-  "interface": "1.29",
+  "interface": "1.30",
   "mapView": {
     "command": [
       "python3",
@@ -776,9 +776,9 @@
     ],
     "contract": "spec/skill-bridge-core.md",
     "exitCodes": {
-      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, skills}",
+      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, capabilitySummary, skills, capabilities}",
       "2": "usage error or invalid option"
     },
-    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md). Read-only cross-host agent-skills and MCP readiness diagnostics without subprocesses or disk writes."
+    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md); extended in 1.30 (spec/sensory-tooling-bridge.md) with sensory tooling capabilities (user-browser, browser-devtools, desktop-control, browser-preview, docs-lookup) and capabilitySummary. Read-only cross-host diagnostics without subprocesses or disk writes."
   }
 }
