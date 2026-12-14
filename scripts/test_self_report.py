@@ -46,6 +46,7 @@ class Fixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.claude = self.root / "claude"
         self.codex = self.root / "codex"
+        self.agy = self.root / "agy"
         # Not under a temp directory, and need not exist: temp-directory projects are excluded.
         self.real = os.path.realpath("/sg-self-report-fixture/work/secret-project")
 
@@ -60,6 +61,9 @@ class Fixture(unittest.TestCase):
 
     def codex_rollout(self, name, rows):
         self.write_jsonl(self.codex / "sessions" / "2026" / "10" / "01" / name, rows)
+
+    def agy_transcript(self, conv_id, rows):
+        self.write_jsonl(self.agy / "brain" / conv_id / ".system_generated" / "logs" / "transcript.jsonl", rows)
 
 
 class ClaudeReadTests(Fixture):
@@ -304,7 +308,7 @@ class CliTests(Fixture):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = sr.main(["--claude-home", str(self.claude), "--codex-home", str(self.codex),
-                            "--since", "3650d", *extra])
+                            "--agy-home", str(self.agy), "--since", "3650d", *extra])
         return code, out.getvalue()
 
     def seed(self):
@@ -379,6 +383,163 @@ class TempProjectTests(Fixture):
             self.assertTrue(sr.is_temp(path), path)
         for path in ("/home/fixture/work/x", "/tmpfoo/x", "/Users/someone/tmp/x"):
             self.assertFalse(sr.is_temp(path), path)
+
+
+def agy_system_msg(when, content, source="SYSTEM_SDK"):
+    return {"type": "SYSTEM_MESSAGE", "source": source, "status": "DONE", "created_at": when, "content": content}
+
+
+class AgyReadTests(Fixture):
+    def test_reads_wrapped_full_and_brief_injections_with_workspace(self):
+        wrapped = (
+            "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n"
+            "<SYSTEM_MESSAGE>\n[agy-fast startup snapshot] Workspace: " + self.real + "\n\n"
+            + segment("NEEDS_PLAN", suggestion="建议下一步: 先出计划。")
+            + "\n</SYSTEM_MESSAGE>"
+        )
+        brief = (
+            "<SYSTEM_MESSAGE>\n"
+            "spec-guard: NEEDS_PLAN · `alpha` · 2 unchecked · branch `main` <!-- spec-guard-state: 0123abcd -->\n"
+            "</SYSTEM_MESSAGE>"
+        )
+        self.agy_transcript("conv-agy-1", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-10-01T09:59:00Z", "content": segment("DONE")},
+            agy_system_msg("2026-10-01T10:00:00Z", wrapped),
+            agy_system_msg("2026-10-01T10:01:00Z", "unrelated system note", source="SYSTEM"),
+            agy_system_msg("2026-10-01T10:02:00Z", brief, source="SYSTEM"),
+        ])
+        events, unparsed = sr.read_agy(self.agy, SINCE)
+        self.assertEqual(unparsed, 0)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["host"], "agy")
+        self.assertEqual(events[0]["project"], self.real)
+        self.assertEqual(events[0]["session"], "conv-agy-1")
+        self.assertEqual((events[0]["stage"], events[0]["line"]), ("NEEDS_PLAN", 2))
+        self.assertEqual((events[1]["stage"], events[1]["suggestion"]), ("NEEDS_PLAN", ""))
+
+    def test_symlinked_agy_transcript_is_skipped(self):
+        outside = self.root / "outside.jsonl"
+        self.write_jsonl(outside, [agy_system_msg("2026-10-01T10:00:00Z", segment("MAP_INVALID"))])
+        target = self.agy / "brain" / "conv-sym" / ".system_generated" / "logs" / "transcript.jsonl"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(outside, target)
+        self.assertEqual(sr.read_agy(self.agy, SINCE), ([], 0))
+
+
+class FrictionSignalTests(Fixture):
+    run_cli = CliTests.run_cli
+
+    def test_s3_consecutive_tool_failures_and_reset_across_hosts(self):
+        # AGY: 2 fails -> DONE resets -> 3 fails triggers S3
+        agy_rows = [
+            agy_system_msg("2026-10-01T10:00:00Z", f"Workspace: {self.real}"),
+            {"type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:01:00Z",
+             "tool_calls": [{"name": "run_command"}, {"name": "run_command"}, {"name": "run_command"}]},
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:01:01Z",
+             "content": "Command exited with code 1.\n"},
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:01:02Z",
+             "content": "Command exited with code 2.\n"},
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:01:03Z",
+             "content": "Created At: 2026-10-01T10:01:03Z\nCompleted At: 2026-10-01T10:01:03Z\nCommand exited with code 0.\nExit code: 1\n"},
+            {"type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:02:00Z",
+             "tool_calls": [{"name": "run_command"}, {"name": "run_command"}, {"name": "run_command"}]},
+            {"type": "GENERIC", "source": "MODEL", "status": "ERROR", "created_at": "2026-10-01T10:02:01Z", "error": "timeout"},
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:02:02Z",
+             "content": "Command exited with code 1.\n"},
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T10:02:03Z",
+             "content": "Command exited with code 127.\n"},
+        ]
+        self.agy_transcript("conv-s3", agy_rows)
+
+        # Claude: 3 Bash errors
+        self.claude_session("s3.jsonl", [
+            {"type": "assistant", "timestamp": "2026-10-01T10:03:00Z", "cwd": self.real, "sessionId": "sess-c3",
+             "message": {"content": [
+                 {"type": "tool_use", "id": "t1", "name": "Bash"},
+                 {"type": "tool_use", "id": "t2", "name": "Bash"},
+                 {"type": "tool_use", "id": "t3", "name": "Bash"},
+             ]}},
+            {"type": "user", "timestamp": "2026-10-01T10:03:05Z", "cwd": self.real, "sessionId": "sess-c3",
+             "message": {"content": [
+                 {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "fail 1"},
+                 {"type": "tool_result", "tool_use_id": "t2", "is_error": True, "content": "fail 2"},
+                 {"type": "tool_result", "tool_use_id": "t3", "is_error": True, "content": "fail 3"},
+             ]}},
+        ])
+
+        # Codex: 3 shell_command errors
+        self.codex_rollout("rollout-s3.jsonl", [
+            codex_meta(self.real, "thread-s3"),
+            {"timestamp": "2026-10-01T10:04:00Z", "type": "response_item",
+             "payload": {"type": "function_call", "name": "shell_command", "call_id": "c1"}},
+            {"timestamp": "2026-10-01T10:04:01Z", "type": "response_item",
+             "payload": {"type": "function_call_output", "call_id": "c1", "output": "Exit code: 1\n"}},
+            {"timestamp": "2026-10-01T10:04:02Z", "type": "response_item",
+             "payload": {"type": "function_call", "name": "shell_command", "call_id": "c2"}},
+            {"timestamp": "2026-10-01T10:04:03Z", "type": "response_item",
+             "payload": {"type": "function_call_output", "call_id": "c2", "output": "Exit code: 2\n"}},
+            {"timestamp": "2026-10-01T10:04:04Z", "type": "response_item",
+             "payload": {"type": "function_call", "name": "shell_command", "call_id": "c3"}},
+            {"timestamp": "2026-10-01T10:04:05Z", "type": "response_item",
+             "payload": {"type": "function_call_output", "call_id": "c3", "output": "Exit code: 1\n"}},
+        ])
+
+        code, out = self.run_cli("--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        s3 = by_signal(data["findings"], "S3")
+        by_stage = {f["stage"]: f for f in s3}
+        self.assertEqual(set(by_stage.keys()), {"run_command", "Bash", "shell_command"})
+        self.assertEqual(by_stage["run_command"]["count"], 3)
+        self.assertEqual(by_stage["Bash"]["count"], 3)
+        self.assertEqual(by_stage["shell_command"]["count"], 3)
+        for item in s3:
+            self.assertRegex(item["fingerprint"], r"^F-[0-9a-f]{4}$")
+
+    def test_s4_refusals_redaction_and_temp_exclusion(self):
+        secret_err = "/home/fixture/top-secret-key.pem: Operation not permitted"
+        self.agy_transcript("conv-s4", [
+            agy_system_msg("2026-10-01T11:00:00Z", f"Workspace: {self.real}"),
+            {"type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T11:00:01Z",
+             "tool_calls": [{"name": "edit_file"}, {"name": "read_file"}]},
+            {"type": "GENERIC", "source": "MODEL", "status": "ERROR", "created_at": "2026-10-01T11:00:02Z",
+             "error": "Editing tools are refused until exit_plan_mode is called"},
+            # Successful read_file mentioning Operation not permitted must NOT trigger S4
+            {"type": "GENERIC", "source": "MODEL", "status": "DONE", "created_at": "2026-10-01T11:00:03Z",
+             "content": "Command exited with code 0.\nOperation not permitted in docs example"},
+        ])
+        self.claude_session("s4.jsonl", [
+            {"type": "assistant", "timestamp": "2026-10-01T11:01:00Z", "cwd": self.real, "sessionId": "sess-s4-full",
+             "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash"}]}},
+            {"type": "user", "timestamp": "2026-10-01T11:01:01Z", "cwd": self.real, "sessionId": "sess-s4-full",
+             "message": {"content": [{"type": "tool_result", "tool_use_id": "b1", "is_error": True, "content": secret_err}]}},
+        ])
+        self.codex_rollout("rollout-s4.jsonl", [
+            codex_meta(self.real, "thread-s4"),
+            {"timestamp": "2026-10-01T11:02:00Z", "type": "response_item",
+             "payload": {"type": "function_call", "name": "shell_command", "call_id": "k1"}},
+            {"timestamp": "2026-10-01T11:02:01Z", "type": "response_item",
+             "payload": {"type": "function_call_output", "call_id": "k1",
+                         "output": json.dumps({"output": "Permission denied", "metadata": {"exit_code": 1}})}},
+        ])
+        # Temp project friction must be excluded
+        temp_proj = os.path.realpath("/tmp/sg-self-report-fixture/tmp-proj")
+        self.claude_session("s4-tmp.jsonl", [
+            {"type": "assistant", "timestamp": "2026-10-01T11:03:00Z", "cwd": temp_proj, "sessionId": "sess-tmp",
+             "message": {"content": [{"type": "tool_use", "id": "bt", "name": "Write"}]}},
+            {"type": "user", "timestamp": "2026-10-01T11:03:01Z", "cwd": temp_proj, "sessionId": "sess-tmp",
+             "message": {"content": [{"type": "tool_result", "tool_use_id": "bt", "is_error": True, "content": "Permission denied"}]}},
+        ])
+
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("plan-mode-write (edit_file)", out)
+        self.assertIn("sandbox-or-permission (Bash)", out)
+        self.assertIn("sandbox-or-permission (shell_command)", out)
+        self.assertNotIn("read_file", out)
+        self.assertNotIn("Write", out)
+        for leak in (self.real, "secret-project", "top-secret-key.pem", "/home/fixture", "sess-s4-full"):
+            self.assertNotIn(leak, out)
 
 
 if __name__ == "__main__":
