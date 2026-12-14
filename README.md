@@ -97,7 +97,7 @@ setup 会建 `spec/`、`tasks/`，并在 `CLAUDE.md`（Codex 与 AGY 是 `AGENTS
 | | `/spec-guard:teardown-convention` | 移除约定，保留你的 Spec 和 plan |
 | | `/spec-guard:phase` | 查看当前阶段和建议的下一步 |
 | | `/spec-guard:verify-artifacts` | 校验能力图、模块 Spec、批准标记、用法草案等产物 |
-| | `/spec-guard:config` | 查看或设置项目配置（产物语言、批准节奏、`workflow: strict \| lite` 等，全部键见命令参考） |
+| | `/spec-guard:config` | 查看或设置项目配置（产物语言、批准节奏、`workflow: strict \| lite`、`reuseMap: on \| off` 等，全部键见命令参考） |
 | | `/spec-guard:review-mark` | 记录 Spec、Plan 的批准状态；你回复批准后由 agent 来用 |
 | | `/spec-guard:milestone-mark` | 记录用法草案的一个里程碑已确认；你判定通过后由 agent 来用 |
 | | `/spec-guard:module-suspend` | 挂起或恢复在等外部条件的模块 |
@@ -257,7 +257,7 @@ Plan 写完即自动批准，越界、碰 T4 路径、不可逆操作照旧停�
 ## 数据与隐私
 
 - **读什么**：
-  - 每轮对话开头，钩子只读当前项目里的能力图、模块 Spec、Plan、todo、`.agent/` 下的配置和本地 git 引用（不 fetch）。
+  - 每轮对话开头，钩子只读当前项目里的能力图、模块 Spec、Plan、todo、`.agent/` 下的配置和本地 git 引用（不 fetch）；在 `NEEDS_DESIGN` / `BUILDING` 状态切换或压缩后的完整提示轮次，若未禁用 `reuseMap`，还会只读扫描本仓公开源码符号生成紧凑的复用地图与极简实现护栏（`<=2000` 字符、`<=1.5s` 超时自动放行，不进 `quiet-injection` 常规短行）。
   - 在交审检查点或按需融合/体检轮次，还会只读本机宿主插件与 MCP 配置记录，以及本机学习档案 `~/.spec-guard/learned-tools/tools.json` 与沉淀轨迹账本 `~/.spec-guard/pattern-journal/journal.json`（可用 `SPEC_GUARD_STATE_DIR` 覆盖）。
   - 宿主给的会话记录只读尾部：最近的用量数字（在模块边界提示释放上下文）、钩子自己上一次注入的状态码（状态没变就只给一行）
     和压缩标记；Codex 另读第一条记录，判断是不是无人值守运行。不读你和 agent 的对话内容。

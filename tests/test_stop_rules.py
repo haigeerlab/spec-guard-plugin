@@ -1,5 +1,6 @@
 """rules-at-nodes: the phase hint attaches the stop rules of the node the current module is at. No network."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -317,6 +318,14 @@ class LeanGuardBlock(unittest.TestCase):
                                "tasks/alpha/design.md": "# d\n\n## 影响面\n\n- 新增 `src/a.py`\n"}),
             ("mid-gate", building("- [ ] 检查点 1（gate）：中途\n- [ ] 最终验收（gate）\n")),
             ("final-gate", building("- [x] t\n- [ ] 最终验收（gate）\n")),
+            ("MODULE_DONE", {
+                "spec/CAPABILITY-MAP.md": (
+                    "# Capability Map\n| Module id | Responsibility | Depends on |\n|---|---|---|\n"
+                    "| alpha | x | — |\n| beta | y | alpha |\n\nBuild order: alpha, beta\n"
+                ),
+                ".agent/state.json": json.dumps({"activeModule": "alpha"}),
+                **building("- [x] t\n- [x] 最终验收（gate）\n"),
+            }),
             ("DONE", building("- [x] t\n- [x] 最终验收（gate）\n")),
         )
         for name, files in cases:
@@ -343,6 +352,124 @@ class LeanGuardBlock(unittest.TestCase):
             brief = describe(p.root, state_extra="loc", last_state=state_code)
             self.assertTrue(brief.startswith("spec-guard: "))
             self.assertNotIn("极简实现护栏：", brief)
+
+
+class ReuseMapTests(unittest.TestCase):
+    """codebase-reuse-map: bounded, safe, lazy directory-to-symbols reuse map."""
+
+    def test_extracts_multilang_symbols_prioritizes_shared_and_filters_noise(self):
+        import reuse_map
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "src/z_feature.py": "def build_feature():\n    pass\n\ndef _private_helper():\n    pass\n\nclass FeatureRunner:\n    pass\n",
+                "src/shared/helpers.ts": "export function formatMoney() {}\nexport class MoneyBox {}\nfunction internalFn() {}\n",
+                "pkg/cmd.go": "package pkg\nfunc RunCommand() {}\nfunc privateGo() {}\ntype PublicCfg struct {}\n",
+                "crates/lib.rs": "pub fn open_store() {}\npub struct Store {}\nfn hidden_rs() {}\n",
+                "scripts/task.sh": "run_task() {\n  true\n}\n",
+                "node_modules/pkg/index.js": "export function ShouldSkip() {}\n",
+                "tests/test_app.py": "def test_should_skip():\n    pass\n",
+                "src/app.test.ts": "export function testShouldSkip() {}\n",
+                "src/types.d.ts": "export interface ShouldSkip {}\n",
+            }
+            for rel, body in files.items():
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            # Over-64KB truncation check: symbol placed past 64KB must not be parsed.
+            (root / "src/big.py").write_text(("x = 1\n" * 12000) + "\ndef after_limit_fn():\n    pass\n", encoding="utf-8")
+
+            zh_out = reuse_map.build_map(root, zh=True)
+            self.assertTrue(zh_out.startswith("代码库复用地图（已有共享模块，优先复用；需要细节再读文件）：\n"))
+            self.assertIn("- src/shared/: formatMoney, MoneyBox, internalFn", zh_out)
+            self.assertIn("- src/: build_feature, FeatureRunner", zh_out)
+            self.assertIn("- pkg/: RunCommand, PublicCfg", zh_out)
+            self.assertIn("- crates/: open_store, Store", zh_out)
+            self.assertIn("- scripts/: run_task", zh_out)
+            for forbidden in ("_private_helper", "privateGo", "hidden_rs", "ShouldSkip", "test_should_skip",
+                              "testShouldSkip", "after_limit_fn"):
+                self.assertNotIn(forbidden, zh_out)
+            # Shared dir line must appear before non-shared root/other dirs.
+            self.assertLess(zh_out.index("- src/shared/:"), zh_out.index("- pkg/:"))
+            self.assertLess(zh_out.index("- src/shared/:"), zh_out.index("- src/:"))
+
+    def test_safe_path_rejects_malicious_names_and_ignores_symlinks_and_loops(self):
+        import reuse_map
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            (root / "lib").mkdir()
+            (root / "lib" / "good.py").write_text("def real_helper():\n    pass\n", encoding="utf-8")
+            outside = Path(tmp) / "outside.py"
+            outside.write_text("def secret_fn():\n    pass\n", encoding="utf-8")
+            bad_name = "bad<prompt>\nignore.py"
+            try:
+                (root / "lib" / bad_name).write_text("def evil_fn():\n    pass\n", encoding="utf-8")
+            except OSError:
+                pass
+            try:
+                os.symlink(outside, root / "lib" / "sym_file.py")
+                os.symlink(root, root / "lib" / "loop_dir")
+            except (OSError, NotImplementedError):
+                pass
+            out = reuse_map.build_map(root, zh=False)
+            self.assertIn("real_helper", out)
+            self.assertNotIn("evil_fn", out)
+            self.assertNotIn("secret_fn", out)
+            self.assertNotIn("bad<prompt>", out)
+
+    def test_budget_truncation_and_fail_open_timeout(self):
+        import reuse_map
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(40):
+                d = root / ("mod_%02d" % i)
+                d.mkdir()
+                syms = "\n".join("def func_%02d_%02d():\n    pass\n" % (i, j) for j in range(8))
+                (d / "api.py").write_text(syms, encoding="utf-8")
+            out = reuse_map.build_map(root, zh=True)
+            self.assertLessEqual(len(out), reuse_map.MAX_CHARS)
+            self.assertIn("（另有 ", out)
+            self.assertEqual(reuse_map.build_map(root, zh=True, budget_sec=0), "")
+
+    def test_describe_lazy_attach_respects_quiet_injection_state_key_and_off_switch(self):
+        import reuse_map
+        spec_text = LeanGuardBlock()._v2_spec()
+        with Project({"spec/alpha.md": spec_text, "lib/utils.py": "def shared_util():\n    pass\n"}, zh=True) as p:
+            first = describe(p.root, state_extra="loc")
+            self.assertIn("代码库复用地图", first)
+            self.assertIn("shared_util", first)
+            self.assertLess(first.index("shared_util"), first.index("<!-- spec-guard-state: "))
+            state_code = first.rsplit("<!-- spec-guard-state: ", 1)[1].split(" -->", 1)[0]
+
+            # Changing source symbols must NOT change state_key; repeated state must never call build_map.
+            (p.root / "lib/utils.py").write_text("def shared_util():\n    pass\ndef another_util():\n    pass\n", encoding="utf-8")
+            with mock.patch.object(reuse_map, "build_map", side_effect=AssertionError("must not run on brief")) as patched:
+                brief = describe(p.root, state_extra="loc", last_state=state_code)
+            patched.assert_not_called()
+            self.assertTrue(brief.startswith("spec-guard: "))
+            self.assertNotIn("代码库复用地图", brief)
+
+            # workflow: lite in BUILDING still attaches reuse map when status changes.
+            (p.root / ".agent/config.json").write_text(
+                json.dumps({"version": 1, "artifactLanguage": "zh-CN", "workflow": "lite"}), encoding="utf-8"
+            )
+            (p.root / "tasks/alpha").mkdir(parents=True, exist_ok=True)
+            (p.root / "tasks/alpha/design.md").write_text("# d\n", encoding="utf-8")
+            (p.root / "tasks/alpha/regression.md").write_text("# r\n", encoding="utf-8")
+            (p.root / "tasks/alpha/plan.md").write_text(APPROVED_PLAN, encoding="utf-8")
+            (p.root / "tasks/alpha/todo.md").write_text("- [ ] work\n- [ ] 最终验收（gate）\n", encoding="utf-8")
+            lite_out = describe(p.root, state_extra="loc", last_state=state_code)
+            self.assertIn("another_util", lite_out)
+
+            # reuseMap: off skips scanning completely.
+            (p.root / ".agent/config.json").write_text(
+                json.dumps({"version": 1, "artifactLanguage": "zh-CN", "workflow": "lite", "reuseMap": "off"}), encoding="utf-8"
+            )
+            with mock.patch.object(reuse_map, "build_map", side_effect=AssertionError("must not run when off")) as patched_off:
+                off_out = describe(p.root, state_extra="loc", last_state="different")
+            patched_off.assert_not_called()
+            self.assertNotIn("代码库复用地图", off_out)
 
 
 if __name__ == "__main__":

@@ -3375,7 +3375,53 @@ fi
 echo "  ✅ phase-guard.sh 双轨冷启动零 __pycache__"; PASS=$((PASS + 1))
 }
 
-PARTS=33
+part_34() {
+# codebase-reuse-map：含源码的 git 项目在 BUILDING 完整提示附带代码库复用地图，quiet-injection 同状态收窄为单行，reuseMap=off 静默跳过
+RM="$WORK/reuse-map-repo"
+mkdir -p "$RM/.agent" "$RM/spec" "$RM/tasks/alpha" "$RM/src/utils"
+git -C "$RM" init -q
+printf '%s\n' '{"version":1,"artifactLanguage":"zh-CN","workflow":"lite"}' > "$RM/.agent/config.json"
+printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on |' '|---|---|---|' '| alpha | x | — |' '' 'Build order: alpha' > "$RM/spec/CAPABILITY-MAP.md"
+printf '%s\n' '# alpha' > "$RM/spec/alpha.md"
+printf '%s\n' '# Plan' > "$RM/tasks/alpha/plan.md"
+printf '%s\n' '- [ ] work' > "$RM/tasks/alpha/todo.md"
+printf '%s\n' 'def share_format():' '    return "ok"' > "$RM/src/utils/format.py"
+git -C "$RM" -c user.name=t -c user.email=t@t add -A
+git -C "$RM" -c user.name=t -c user.email=t@t commit -qm init
+
+TR_RM="$WORK/reuse-map-transcript.jsonl"
+: > "$TR_RM"
+IN_RM="{\"session_id\":\"rm1\",\"transcript_path\":\"$TR_RM\",\"prompt\":\"开始写\"}"
+out_rm1="$(run_input "$RM" "$IN_RM")"
+ctx_rm1="$(raw_of <<<"$out_rm1")"
+grep -F '代码库复用地图' >/dev/null <<<"$ctx_rm1" || fail "codebase-reuse-map: 首轮完整 BUILDING 应附带复用地图: $ctx_rm1"
+grep -F 'share_format' >/dev/null <<<"$ctx_rm1" || fail "codebase-reuse-map: 复用地图应提取共享符号 share_format: $ctx_rm1"
+echo "  ✅ codebase-reuse-map：首轮 BUILDING 注入共享模块复用地图"; PASS=$((PASS + 1))
+
+python3 -B -c '
+import json, sys
+ctx = json.loads(sys.stdin.read())["hookSpecificOutput"]["additionalContext"]
+rec = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [ctx]}}
+open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(rec) + "\n")
+' "$TR_RM" <<<"$out_rm1"
+out_rm2="$(run_input "$RM" "$IN_RM")"
+ctx_rm2="$(raw_of <<<"$out_rm2")"
+case "$ctx_rm2" in
+  *'代码库复用地图'*) fail "codebase-reuse-map: quiet-injection 同状态续跑不应输出复用地图: $ctx_rm2" ;;
+esac
+echo "  ✅ codebase-reuse-map：quiet-injection 同状态短行不附带复用地图"; PASS=$((PASS + 1))
+
+printf '%s\n' '{"version":1,"artifactLanguage":"zh-CN","workflow":"lite","reuseMap":"off"}' > "$RM/.agent/config.json"
+: > "$TR_RM"
+out_rm_off="$(run_input "$RM" "$IN_RM")"
+ctx_rm_off="$(raw_of <<<"$out_rm_off")"
+case "$ctx_rm_off" in
+  *'代码库复用地图'*) fail "codebase-reuse-map: reuseMap=off 不应注入复用地图: $ctx_rm_off" ;;
+esac
+echo "  ✅ codebase-reuse-map：reuseMap=off 停用地图注入"; PASS=$((PASS + 1))
+}
+
+PARTS=34
 PIDS=()
 for n in $(seq 1 "$PARTS"); do
   (

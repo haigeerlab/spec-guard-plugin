@@ -77,7 +77,7 @@ RELEASE_LIMITS = ("note: the four pipeline plugins (spec-guard, module-crew, del
 STRUCTURAL = ("unreadable", "not-json", "not-an-object", "depth-exceeded", "version-invalid")
 DEFAULTS = {"reviewCadence": "separate", "moduleConcurrency": "off", "takeover": "none", "moduleTakeover": {},
             "takeoverNarrowed": {}, "projectSections": {}, "designReview": "off", "workflow": "strict",
-            "skillBridge": "auto"}
+            "skillBridge": "auto", "reuseMap": "on"}
 # project-sections: which flow v2 documents a project may extend, and the limits on one section name.
 SECTION_DOCS = {"requirement": ("requirement", "small", "bug"), "design": ("design",), "regression": ("regression",)}
 SECTION_LIMIT, SECTION_COUNT = 40, 10
@@ -218,6 +218,7 @@ VALIDATORS = {
     "designReview": lambda value: value in CONCURRENCY,
     "workflow": lambda value: value in WORKFLOWS,
     "skillBridge": lambda value: value in SKILL_BRIDGE_MODES,
+    "reuseMap": lambda value: value in CONCURRENCY,
 }
 MANAGED = ("takeoverNarrowed",)
 # takeover-config: retired keys (S101, "autonomyTier 退役吧"), not mapped to takeover.  A file that still has them is
@@ -880,6 +881,11 @@ def module_concurrency(root: Path) -> bool:
     return load(root)[0].get("moduleConcurrency") == "on"
 
 
+def reuse_map_enabled(root: Path) -> bool:
+    """Return True unless `.agent/config.json` explicitly disables `reuseMap` (`"off"`)."""
+    return load(root)[0].get("reuseMap", DEFAULTS["reuseMap"]) != "off"
+
+
 def summary(root: Path) -> list[dict[str, Any]]:
     """Every configurable item with its effective value and where that value comes from."""
     values, problems = load(root)
@@ -1025,6 +1031,8 @@ def _change(root: Path, key: str, value: str | None, confirm: bool, module: str 
             print("workflow-invalid: accepted values are %s" % ", ".join(WORKFLOWS))
         elif key == "skillBridge":
             print("skillBridge-invalid: accepted values are %s" % ", ".join(SKILL_BRIDGE_MODES))
+        elif key == "reuseMap":
+            print("reuseMap-invalid: accepted values are %s" % ", ".join(CONCURRENCY))
         else:
             print("%s-invalid: see spec/project-config.md for the accepted values" % key)
         return 2

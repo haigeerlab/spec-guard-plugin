@@ -99,7 +99,7 @@ acceptance, with the stage hint the agent sees at every step, a table of what yo
 | | `/spec-guard:teardown-convention` | Remove the convention and keep your Specs and plans |
 | | `/spec-guard:phase` | Show the current stage and the suggested next step |
 | | `/spec-guard:verify-artifacts` | Check the capability map, module Specs, review markers, usage drafts and other artifacts |
-| | `/spec-guard:config` | View or set project config (artifact language, review cadence, `workflow: strict \| lite` and more; every key is in the command reference) |
+| | `/spec-guard:config` | View or set project config (artifact language, review cadence, `workflow: strict \| lite`, `reuseMap: on \| off` and more; every key is in the command reference) |
 | | `/spec-guard:review-mark` | Record whether a Spec or Plan is approved; the agent runs it after you approve |
 | | `/spec-guard:milestone-mark` | Record that a milestone of a usage draft is confirmed; the agent runs it after you pass it |
 | | `/spec-guard:module-suspend` | Suspend or resume a module that is waiting on something outside |
@@ -289,7 +289,7 @@ version, the exit codes and what each value means, so a reader can check the int
 
 - **What it reads**:
   - At the start of every turn the hook reads only this project's capability map, module Specs, plans, todos, the
-    settings under `.agent/` and local git refs (it never fetches).
+    settings under `.agent/` and local git refs (it never fetches); on full non-quiet `NEEDS_DESIGN` / `BUILDING` turns when `reuseMap` is enabled (default `"on"`), it also extracts allowlisted top-level source symbols into a compact reuse map (`<=2000` chars, `<=1.5s` fail-open) alongside the lean implementation guard.
   - At review checkpoints or on-demand skill/sensing/doctor turns, it also reads this machine's plugin & MCP records, the local learned-tools store `~/.spec-guard/learned-tools/tools.json`, and the pattern journal `~/.spec-guard/pattern-journal/journal.json` (overridable via `SPEC_GUARD_STATE_DIR`).
   - From the session transcript the host provides it reads only the tail: the latest usage numbers (to suggest
     freeing context at a module boundary), the state code of its own last injection (one line when nothing changed)

@@ -10,7 +10,7 @@ from _paths import HOOKS_DIR, ensure_hooks_on_path
 
 ensure_hooks_on_path()
 
-from project_config import ProjectTransaction, STRUCTURAL, load, module_concurrency, read_file_snapshot, summary
+from project_config import ProjectTransaction, STRUCTURAL, load, module_concurrency, read_file_snapshot, reuse_map_enabled, summary
 
 SCRIPT = str(HOOKS_DIR / "project_config.py")
 CLAUDE_BLOCK = ("<!-- BEGIN:agent-skills-convention -->\n%s<!-- END:agent-skills-convention -->\n")
@@ -202,8 +202,9 @@ class Summary(unittest.TestCase):
         self.assertEqual(set(items), {"artifactLanguage", "reviewCadence", "moduleConcurrency",
                                       "takeover", "moduleTakeover", "takeoverNarrowed",
                                       "projectSections", "designReview", "workflow", "skillBridge",
-                                      "trackerDefault"})
+                                      "reuseMap", "trackerDefault"})
         self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]), ("auto", "default"))
+        self.assertEqual((items["reuseMap"]["value"], items["reuseMap"]["source"]), ("on", "default"))
         self.assertEqual((items["designReview"]["value"], items["designReview"]["source"]), ("off", "default"))
         self.assertEqual((items["workflow"]["value"], items["workflow"]["source"]), ("strict", "default"))
         self.assertEqual((items["artifactLanguage"]["value"], items["artifactLanguage"]["source"]),
@@ -910,6 +911,37 @@ class WorkflowAndSkillBridge(unittest.TestCase):
             items = {item["key"]: item for item in summary(project.root)}
             self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]),
                              ("auto", "default (config invalid)"))
+
+    def test_reuse_map_config(self):
+        with Project() as project:
+            self.assertTrue(reuse_map_enabled(project.root))
+            for mode, expected in (("off", False), ("on", True)):
+                code, out = project.run("set", "--key", "reuseMap", "--value", mode, "--confirm")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(load(project.root), ({"reuseMap": mode}, []))
+                self.assertEqual(reuse_map_enabled(project.root), expected)
+                items = {item["key"]: item for item in summary(project.root)}
+                self.assertEqual((items["reuseMap"]["value"], items["reuseMap"]["source"]),
+                                 (mode, ".agent/config.json"))
+            code, out = project.run("unset", "--key", "reuseMap", "--confirm")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(load(project.root), ({}, []))
+            self.assertTrue(reuse_map_enabled(project.root))
+
+        with Project() as project:
+            code, out = project.run("set", "--key", "reuseMap", "--value", "bogus", "--confirm")
+            self.assertEqual(code, 2, out)
+            self.assertIn("reuseMap-invalid", out)
+            self.assertFalse(project.config.exists())
+
+        with Project({"version": 1, "reuseMap": "bogus", "artifactLanguage": "zh-CN"}) as project:
+            values, problems = load(project.root)
+            self.assertEqual(values, {"artifactLanguage": "zh-CN"})
+            self.assertEqual(problems, ["reuseMap-invalid"])
+            self.assertTrue(reuse_map_enabled(project.root))
+            items = {item["key"]: item for item in summary(project.root)}
+            self.assertEqual((items["reuseMap"]["value"], items["reuseMap"]["source"]),
+                             ("on", "default (config invalid)"))
 
     def test_near_max_bytes_overflow_refused_without_corrupting_existing(self):
         pad = "x" * 65500
