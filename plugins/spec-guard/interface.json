@@ -1,5 +1,5 @@
 {
-  "interface": "1.30",
+  "interface": "1.31",
   "mapView": {
     "command": [
       "python3",
@@ -776,9 +776,71 @@
     ],
     "contract": "spec/skill-bridge-core.md",
     "exitCodes": {
-      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, capabilitySummary, skills, capabilities}",
+      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, capabilitySummary, learnedTools, skills, capabilities}",
       "2": "usage error or invalid option"
     },
-    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md); extended in 1.30 (spec/sensory-tooling-bridge.md) with sensory tooling capabilities (user-browser, browser-devtools, desktop-control, browser-preview, docs-lookup) and capabilitySummary. Read-only cross-host diagnostics without subprocesses or disk writes."
+    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md); extended in 1.30 (spec/sensory-tooling-bridge.md) with sensory tooling capabilities and capabilitySummary; extended in 1.31 (spec/tool-sensing-learning.md) with learnedTools summary and entries. Read-only cross-host diagnostics without subprocesses or disk writes."
+  },
+  "learnedTools": {
+    "commands": {
+      "list": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "list",
+        "--json"
+      ],
+      "adopt": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "adopt",
+        "--id",
+        "<id>",
+        "--domain",
+        "<domain>",
+        "--kind",
+        "<cli|skill|mcp|plugin>",
+        "--tool",
+        "<tool>",
+        "--trigger",
+        "<phrase>"
+      ],
+      "dismiss": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "dismiss",
+        "--id",
+        "<id>",
+        "--domain",
+        "<domain>",
+        "--trigger",
+        "<phrase>"
+      ],
+      "remove": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "remove",
+        "--id",
+        "<id>"
+      ],
+      "reset": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "reset"
+      ]
+    },
+    "schemaVersion": 1,
+    "stateDir": "~/.spec-guard/learned-tools",
+    "confirm": "adopt, dismiss, remove, and reset only preview unless --confirm is added; list is read-only",
+    "contract": "spec/tool-sensing-learning.md",
+    "exitCodes": {
+      "0": "ok (list, preview, or confirmed write)",
+      "2": "validation error, entry not found, symlink rejected, or capacity exceeded",
+      "4": "readback verification mismatch after atomic write"
+    }
   }
 }

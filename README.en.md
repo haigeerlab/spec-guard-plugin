@@ -139,7 +139,7 @@ Self-check:
 
 - `/spec-guard:phase` shows the same stage information;
 - `/spec-guard:verify-artifacts` should report every check as passed;
-- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, and core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`) across hosts; sensory routing and missing-tool hints also work standalone without `agent-skills`;
+- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`), and local learned-tools status across hosts; standalone sensory & anti-bloat domain sensing (`CLI -> disabled MCP -> official marketplace/open-source`) also works without `agent-skills`, with adopt/dismiss cooldowns managed via `/spec-guard:learned-tools`;
 - In a project where setup has not been run, the hook stays silent except when a high-confidence spot skill or sensory tool intent matches. That is expected.
 
 ## Update and uninstall

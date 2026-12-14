@@ -15,6 +15,7 @@ fail() { echo "  ❌ $1" >&2; exit 1; }
 mkdir -p "$WORK/no-claude-home" "$WORK/no-codex-home"
 run() {  # $1=项目目录；可用 RUN_PATH 替换 PATH
   env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST ${SG_HOST:+SPEC_GUARD_HOST="$SG_HOST"} \
+    SPEC_GUARD_STATE_DIR="${SG_STATE_DIR:-$WORK/no-state}" \
     CLAUDE_CONFIG_DIR="${SG_CLAUDE_HOME:-$WORK/no-claude-home}" CODEX_HOME="${SG_CODEX_HOME:-$WORK/no-codex-home}" \
     PATH="${RUN_PATH:-$PATH}" CLAUDE_PROJECT_DIR="$1" /bin/bash "$HOOKDIR/phase-guard.sh" </dev/null
 }

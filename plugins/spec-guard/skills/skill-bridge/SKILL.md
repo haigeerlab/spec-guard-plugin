@@ -445,7 +445,7 @@ python3 -B "$ROOT/hooks/skill_router.py" doctor --project "$PROJECT" --host "$HO
 ## 可选参数
 
 - `--host <claude|codex|agy|auto>`：显式指定目标宿主画像；已知当前宿主时建议显式传入（如在 Antigravity 中追加 `--host agy`、Codex 中追加 `--host codex`、Claude Code 中追加 `--host claude`），不传则按 `$HOST_HINT` 与安装根目录自动判定，用户显式指定时以用户参数为准。
-- `--json`：输出 `schemaVersion: 1` 的机器可读 JSON 诊断报告（含 `agentSkills`、`mcpServers`、`mcpDiagnostics`、`companions`、`summary`、`skills`）。
+- `--json`：输出 `schemaVersion: 1` 的机器可读 JSON 诊断报告（含 `agentSkills`、`mcpServers`、`mcpDiagnostics`、`companions`、`summary`、`capabilitySummary`、`learnedTools`、`skills`、`capabilities`）。
 - `--project <路径>`：显式指定待检查项目根目录（默认跟随 `$PROJECT`）。
 - `--lang <zh-CN|en>`：切换诊断输出语言。
 

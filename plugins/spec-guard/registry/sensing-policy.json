@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "globalExcludePatterns": [
+    "^\\s*(?:你好|您好|谢谢|收到|继续|同意|批准|好的|行|可以|确认|ok|okay|yes|lgtm|thanks|thank you|continue|approved?|go ahead)\\s*[。.!！?？]?\\s*$",
+    "^\\s*(?:(?:请|能|可以|能否|麻烦)(?:帮我|给我)?|(?:请|我)?(?:想|要)?(?:了解|知道)?)?(?:(?:用?一(?:两)?句话|简单|简要|大概|快速|通俗|大致|稍微|顺便|先)(?:地)?){0,3}(?:什么是|什么叫|解释一下|解释下|介绍一下|介绍下|说明一下|说明下|讲讲|科普一下)(?!.*(?:怎么(?:做|修|改|排查)|然后|顺便|帮我(?:排查|检查|审计|修|写|改|做|配置|优化|重构)|帮忙(?:排查|检查|审计|修|写|改|做)|针对(?:这个|这套|这段|当前)))",
+    "^\\s*(?:(?:please|can you|could you|would you|kindly|just|briefly|quickly|simply)\\b\\s*){0,4}(?:why\\s+use|what(?:'s|\\s+is|\\s+are)|what\\s+does\\s+.{1,60}?\\s+mean|how\\s+(?:does|do)\\s+.{1,60}?\\s+work|explain\\s+(?:what\\s+is\\s+|how\\s+)?|tell\\s+me\\s+about|give\\s+(?:me|us)\\s+(?:a\\s+)?(?:brief|quick|short|simple)\\s+(?:explanation|overview|summary|intro)(?:\\s+of)?)\\b(?!.*(?:and\\s+(?:fix|check|audit|debug|review|optimize)|for\\s+this\\s+|on\\s+our\\s+))",
+    "(?:改成|改为|替换成|rename\\s+).{0,18}(?:文案|文字|标题|名称|变量名|局部变量|typo|错别字)"
+  ],
+  "excludePatterns": [
+    "(?:跑一下单测|跑单测|单元测试|unit\\s*test|git\\s+(?:commit|push|rebase|merge|status|diff)|代码格式化|lint\\s+fix)"
+  ],
+  "actionPatterns": [
+    "操作|接入|集成|部署|发布|配置|连接|同步|管理|排查|构建|搭建|查询|创建|迁移|安装|查找|推荐|有没有|用什么|封装|(?<![a-z0-9_])(?:deploy|integrate|connect|configure|manage|setup|install|recommend|workflow|automate|sync|migrate|build)(?![a-z0-9_])"
+  ],
+  "genericDomainPatterns": [
+    "插件|(?<![a-z0-9_])plugin(?![a-z0-9_])|(?<![a-z0-9_])mcp(?![a-z0-9_])|(?<![a-z0-9_])cli(?![a-z0-9_])|云服务|设计稿|工单|容器|集群|模拟器|真机|开源|轮子|第三方"
+  ],
+  "strongPatterns": [
+    "(?:有没有|推荐|查找|安装|用什么).{0,16}(?:插件|plugin|mcp|skill|cli|开源|轮子)",
+    "(?:接入|部署|操作|配置|连接|同步|管理|deploy|connect|configure|manage|setup).{0,16}(?:cloudflare|wrangler|figma|linear|supabase|vercel|netlify|stripe|docker|kubectl|kubernetes|k8s|android|droid|notion|postgres|gdocs|gdrive|gmail|gsheets)"
+  ],
+  "domains": [
+    {
+      "id": "cloudflare",
+      "patterns": ["cloudflare|wrangler|workers|r2|d1|(?<![a-z0-9_])cf(?![a-z0-9_])"],
+      "cli": ["wrangler", "cf"],
+      "mcpAliases": ["cloudflare", "cloudflare-cloudflare"]
+    },
+    {
+      "id": "figma",
+      "patterns": ["figma|设计稿"],
+      "cli": [],
+      "mcpAliases": ["figma", "figma-figma"]
+    },
+    {
+      "id": "linear",
+      "patterns": ["(?<![a-z0-9_])linear(?![a-z0-9_])"],
+      "cli": ["linear"],
+      "mcpAliases": ["linear", "linear-linear"]
+    },
+    {
+      "id": "github",
+      "patterns": ["github|\\bpr\\b|\\bgh\\b"],
+      "cli": ["gh"],
+      "mcpAliases": ["github", "github-github"]
+    },
+    {
+      "id": "gitlab",
+      "patterns": ["gitlab|glab"],
+      "cli": ["glab"],
+      "mcpAliases": ["gitlab"]
+    },
+    {
+      "id": "supabase",
+      "patterns": ["supabase"],
+      "cli": ["supabase"],
+      "mcpAliases": ["supabase", "supabase-supabase"]
+    },
+    {
+      "id": "vercel",
+      "patterns": ["vercel"],
+      "cli": ["vercel"],
+      "mcpAliases": ["vercel"]
+    },
+    {
+      "id": "netlify",
+      "patterns": ["netlify"],
+      "cli": ["netlify"],
+      "mcpAliases": ["netlify"]
+    },
+    {
+      "id": "stripe",
+      "patterns": ["stripe"],
+      "cli": ["stripe"],
+      "mcpAliases": ["stripe"]
+    },
+    {
+      "id": "docker",
+      "patterns": ["docker|容器镜像|dockerfile"],
+      "cli": ["docker"],
+      "mcpAliases": ["docker"]
+    },
+    {
+      "id": "kubernetes",
+      "patterns": ["kubernetes|kubectl|(?<![a-z0-9_])k8s(?![a-z0-9_])|集群"],
+      "cli": ["kubectl"],
+      "mcpAliases": ["kubernetes", "k8s"]
+    },
+    {
+      "id": "android",
+      "patterns": ["android|安卓|模拟器|真机|(?<![a-z0-9_])(?:droid|adb)(?![a-z0-9_])"],
+      "cli": ["droid", "adb"],
+      "mcpAliases": ["android"]
+    },
+    {
+      "id": "notion",
+      "patterns": ["(?<![a-z0-9_])notion(?![a-z0-9_])"],
+      "cli": [],
+      "mcpAliases": ["notion"]
+    },
+    {
+      "id": "google-workspace",
+      "patterns": ["google\\s*(?:docs|drive|sheets)|gdocs|gdrive|gsheets|gmail"],
+      "cli": ["gws"],
+      "mcpAliases": ["gdocs", "gdrive", "gmail", "gsheets"]
+    },
+    {
+      "id": "postgres",
+      "patterns": ["postgres(?:ql)?|psql"],
+      "cli": ["psql"],
+      "mcpAliases": ["postgres", "postgresql"]
+    }
+  ]
+}

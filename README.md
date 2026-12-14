@@ -137,7 +137,7 @@ Suggested next step: create `tasks/billing/plan.md` and `tasks/billing/todo.md` 
 
 - 运行 `/spec-guard:phase`，能看到同样的阶段信息；
 - 运行 `/spec-guard:verify-artifacts`，结果应为全部通过；
-- 运行 `/spec-guard:skill-bridge`，可查看三宿主 `agent-skills`、MCP 配置与基础“眼·手·鼻”外设（`user-browser` / `browser-devtools` / `desktop-control` / `browser-preview` / `docs-lookup`）就绪状态；即使未安装 `agent-skills` 也会在需要浏览器/桌面操控/文档核查时按需给出外设引导与未装提醒；
+- 运行 `/spec-guard:skill-bridge`，可查看三宿主 `agent-skills`、MCP 配置、基础“眼·手·鼻”外设（`user-browser` / `browser-devtools` / `desktop-control` / `browser-preview` / `docs-lookup`）与本机学习档案就绪状态；即使未安装 `agent-skills` 也会在需要浏览器/桌面操控/跨领域外部工具时按「已有 CLI → 已装禁用 MCP → 社区市场新装」序按需引导，可通过 `/spec-guard:learned-tools` 管理采纳与拒绝冷却偏好；
 - 在没运行过 setup 的项目里，hook 仅在命中单点高置信工程或外设意图时按需轻提醒，其余轮次什么都不输出，这是正常的。
 
 ## 更新与卸载

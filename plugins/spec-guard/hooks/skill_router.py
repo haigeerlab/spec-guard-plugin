@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,18 @@ except ImportError:
         raise
     sibling_plugins = importlib.util.module_from_spec(_SP_SPEC)
     _SP_SPEC.loader.exec_module(sibling_plugins)
+
+try:
+    import learned_tools
+except ImportError:
+    _LT_SPEC = importlib.util.spec_from_file_location(
+        "learned_tools",
+        Path(__file__).resolve().with_name("learned_tools.py"),
+    )
+    if _LT_SPEC is None or _LT_SPEC.loader is None:
+        raise
+    learned_tools = importlib.util.module_from_spec(_LT_SPEC)
+    _LT_SPEC.loader.exec_module(learned_tools)
 
 HERE = Path(__file__).resolve().parent
 
@@ -150,6 +163,26 @@ def load_capabilities(root: Path | None = None) -> dict[str, Any]:
     except (OSError, ValueError):
         pass
     return {"schemaVersion": 1, "globalExcludePatterns": [], "capabilities": []}
+
+
+def load_sensing_policy(root: Path | None = None) -> dict[str, Any]:
+    """Load `sensing-policy.json`, returning an empty fallback when absent or unreadable."""
+    path = plugin_root(root) / "registry" / "sensing-policy.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("domains"), list):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {
+        "schemaVersion": 1,
+        "globalExcludePatterns": [],
+        "excludePatterns": [],
+        "actionPatterns": [],
+        "genericDomainPatterns": [],
+        "strongPatterns": [],
+        "domains": [],
+    }
 
 
 @functools.lru_cache(maxsize=1024)
@@ -573,6 +606,259 @@ def route_capabilities(
     }
 
 
+@functools.lru_cache(maxsize=512)
+def _trigger_regex(trigger: str) -> re.Pattern[str]:
+    prefix = r"(?<![A-Za-z0-9_])" if trigger and trigger[0].isascii() and (trigger[0].isalnum() or trigger[0] == "_") else ""
+    suffix = r"(?![A-Za-z0-9_])" if trigger and trigger[-1].isascii() and (trigger[-1].isalnum() or trigger[-1] == "_") else ""
+    return re.compile(f"{prefix}{re.escape(trigger)}{suffix}", re.IGNORECASE)
+
+
+def match_learned_tools(
+    prompt: str,
+    store: dict[str, Any],
+    now: Any = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Match local `learned-tools` entries against `prompt` with ASCII word-boundary protection."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        return [], []
+    text = prompt.strip()
+    adopted: list[dict[str, Any]] = []
+    active_dismissed: list[dict[str, Any]] = []
+    for entry in (store.get("entries") or []):
+        if not isinstance(entry, dict):
+            continue
+        triggers = entry.get("triggers") or []
+        if not any(isinstance(t, str) and t and _trigger_regex(t).search(text) is not None for t in triggers):
+            continue
+        status = entry.get("status")
+        if status == "adopted":
+            adopted.append(entry)
+        elif status == "dismissed" and learned_tools.is_dismiss_active(entry, now=now):
+            active_dismissed.append(entry)
+    adopted.sort(key=lambda e: (-int(e.get("hitCount", 0)), str(e.get("id", ""))))
+    return adopted, active_dismissed
+
+
+def _check_learned_readiness(
+    entry: dict[str, Any],
+    project: str | Path,
+    host: str,
+    env_snapshot: dict[str, Any],
+) -> str:
+    kind = entry.get("kind")
+    tool = str(entry.get("tool") or "")
+    mcps = env_snapshot.get("mcps") or {}
+    companions = env_snapshot.get("companions") or {}
+    installed_skills = (env_snapshot.get("agent_skills") or {}).get("skills") or {}
+    if kind == "cli":
+        return "ready" if (tool and shutil.which(tool)) else "missing"
+    if kind == "mcp":
+        state, _name = sibling_plugins.resolve_mcp_alias_state(mcps, [tool])
+        if state == "configured":
+            return "ready"
+        if state == "disabled":
+            return "disabled"
+        return "missing"
+    if kind == "plugin":
+        if companions.get(tool) is True or sibling_plugins.is_plugin_enabled_readonly(project, host, tool):
+            return "ready"
+        return "missing"
+    if kind == "skill":
+        return "ready" if tool in installed_skills else "unknown"
+    return "unknown"
+
+
+def match_sensing_intent(
+    prompt: str,
+    policy: dict[str, Any],
+    global_exclude_patterns: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Model-forward lightweight domain/tool sensing matcher."""
+    if not isinstance(prompt, str):
+        return None
+    text = prompt.strip()
+    if not text:
+        return None
+    excludes = list(policy.get("globalExcludePatterns") or []) or list(global_exclude_patterns or [])
+    if _any_match(_compile_list(excludes), text):
+        return None
+    if _any_match(_compile_list(policy.get("excludePatterns") or []), text):
+        return None
+
+    actions = _compile_list(policy.get("actionPatterns") or [])
+    action_spans = _find_spans(actions, text)
+    strong_hit = _any_match(_compile_list(policy.get("strongPatterns") or []), text)
+
+    for domain_entry in (policy.get("domains") or []):
+        if not isinstance(domain_entry, dict) or not domain_entry.get("id"):
+            continue
+        dom_compiled = _compile_list(domain_entry.get("patterns") or [])
+        dom_spans = _find_spans(dom_compiled, text)
+        if not dom_spans:
+            continue
+        if strong_hit or (action_spans and _has_disjoint_pair(action_spans, dom_spans)):
+            return {"domain": str(domain_entry["id"]), "entry": domain_entry}
+
+    gen_compiled = _compile_list(policy.get("genericDomainPatterns") or [])
+    gen_spans = _find_spans(gen_compiled, text) if (action_spans or strong_hit) else []
+    if strong_hit or (action_spans and gen_spans and _has_disjoint_pair(action_spans, gen_spans)):
+        return {"domain": "general", "entry": None}
+    return None
+
+
+def route_sensing(
+    prompt: str,
+    project: str | Path,
+    host: str,
+    env_snapshot: dict[str, Any],
+    policy: dict[str, Any],
+    profiles: dict[str, Any],
+    learned_store: dict[str, Any],
+    cooldown_ids: tuple[str, ...] | list[str] | set[str] = (),
+    exclude_ids: tuple[str, ...] | list[str] | set[str] = (),
+    global_exclude_patterns: list[str] | None = None,
+    allow_discover: bool = True,
+    max_items: int = 1,
+    zh: bool = True,
+    now: Any = None,
+) -> dict[str, Any]:
+    """Route V2 learned-tool fast hits and 3-step anti-bloat domain sensing with dismissal suppression."""
+    empty = {"id": "", "mode": "", "domain": "", "readiness": "", "suppressed": False, "lines": [], "marker": "", "text": ""}
+    if max_items <= 0 or not isinstance(prompt, str) or not prompt.strip():
+        return empty
+
+    text = prompt.strip()
+    excludes = list(policy.get("globalExcludePatterns") or []) or list(global_exclude_patterns or [])
+    if _any_match(_compile_list(excludes), text):
+        return empty
+    if _any_match(_compile_list(policy.get("excludePatterns") or []), text):
+        return empty
+
+    host_profile = (profiles.get("hosts") or {}).get(host)
+    if not isinstance(host_profile, dict):
+        return empty
+    sensing_profile = host_profile.get("sensingProfile")
+    if not isinstance(sensing_profile, dict):
+        return empty
+
+    adopted_matches, active_dismissed_matches = match_learned_tools(text, learned_store, now=now)
+    intent = match_sensing_intent(text, policy, global_exclude_patterns=global_exclude_patterns)
+
+    suppressed_ids = {str(e.get("id") or "") for e in active_dismissed_matches}
+    suppressed_domains = {str(e.get("domain") or "") for e in active_dismissed_matches}
+    if intent:
+        for entry in (learned_store.get("entries") or []):
+            if (
+                isinstance(entry, dict)
+                and entry.get("domain") == intent["domain"]
+                and learned_tools.is_dismiss_active(entry, now=now)
+            ):
+                suppressed_domains.add(str(entry.get("domain") or ""))
+                suppressed_ids.add(str(entry.get("id") or ""))
+
+    blocked = set(cooldown_ids) | set(exclude_ids)
+    suffix = "Zh" if zh else "En"
+    scope_note = (
+        "（单点按需调度，不开启 Spec/Plan 重链路）"
+        if zh else
+        "(Spot skill bridge only; do not start a Spec/Plan workflow.)"
+    )
+
+    for entry in adopted_matches:
+        eid = str(entry["id"])
+        dom = str(entry["domain"])
+        if eid in suppressed_ids or dom in suppressed_domains:
+            continue
+        marker_id = f"learned-{eid}"
+        if marker_id in blocked:
+            continue
+        readiness = _check_learned_readiness(entry, project, host, env_snapshot)
+        tpl_key = "learnedReady" if readiness in ("ready", "unknown") else "learnedMissing"
+        tpl = sensing_profile.get(f"{tpl_key}{suffix}") or ""
+        if not tpl:
+            continue
+        raw_note = sanitize_path(entry.get("note", ""))
+        note_part = (f"（{raw_note}）" if zh else f" ({raw_note})") if raw_note else ""
+        msg = tpl.format(
+            domain=sanitize_path(dom),
+            kind=sanitize_path(str(entry.get("kind", ""))),
+            tool=sanitize_path(str(entry.get("tool", ""))),
+            note=note_part,
+        )
+        prefix = f"- 领域记忆（`{marker_id}`）：" if zh else f"- Learned tool (`{marker_id}`): "
+        line = f"{prefix}{msg}"
+        marker = f"<!-- sg-spot: {marker_id} -->"
+        return {
+            "id": marker_id,
+            "mode": "learned",
+            "domain": dom,
+            "readiness": readiness,
+            "suppressed": False,
+            "lines": [line],
+            "marker": marker,
+            "text": f"{line}\n{scope_note}\n{marker}",
+        }
+
+    if not allow_discover or intent is None:
+        return empty
+
+    domain = intent["domain"]
+    if active_dismissed_matches or domain in suppressed_domains:
+        return {**empty, "suppressed": True, "domain": domain}
+
+    marker_id = f"sensing-{domain}"
+    if marker_id in blocked:
+        return empty
+
+    domain_entry = intent.get("entry") or {}
+    cli_hit: str | None = None
+    for cli_name in (domain_entry.get("cli") or []):
+        if isinstance(cli_name, str) and cli_name and shutil.which(cli_name):
+            cli_hit = cli_name
+            break
+
+    mcps = env_snapshot.get("mcps") or {}
+    mcp_aliases = domain_entry.get("mcpAliases") or []
+    mcp_state, matched_mcp = sibling_plugins.resolve_mcp_alias_state(mcps, mcp_aliases)
+
+    if cli_hit:
+        tpl = sensing_profile.get(f"cliPresent{suffix}") or ""
+        mode = "cli"
+        readiness = "ready"
+        msg = tpl.format(domain=sanitize_path(domain), cli=sanitize_path(cli_hit)) if tpl else ""
+    elif mcp_state == "configured" and matched_mcp:
+        tpl = sensing_profile.get(f"mcpConfigured{suffix}") or ""
+        mode = "mcp-configured"
+        readiness = "ready"
+        msg = tpl.format(domain=sanitize_path(domain), mcp=sanitize_path(matched_mcp)) if tpl else ""
+    elif mcp_state == "disabled" and matched_mcp:
+        tpl = sensing_profile.get(f"mcpDisabled{suffix}") or ""
+        mode = "mcp-disabled"
+        readiness = "disabled"
+        msg = tpl.format(domain=sanitize_path(domain), mcp=sanitize_path(matched_mcp)) if tpl else ""
+    else:
+        tpl = sensing_profile.get(f"discover{suffix}") or ""
+        mode = "discover"
+        readiness = "missing"
+        msg = tpl.format(domain=sanitize_path(domain)) if tpl else ""
+
+    if not msg:
+        return empty
+    prefix = f"- 领域感知（`{domain}`）：" if zh else f"- Domain sensing (`{domain}`): "
+    line = f"{prefix}{msg}"
+    marker = f"<!-- sg-spot: {marker_id} -->"
+    return {
+        "id": marker_id,
+        "mode": mode,
+        "domain": domain,
+        "readiness": readiness,
+        "suppressed": False,
+        "lines": [line],
+        "marker": marker,
+        "text": f"{line}\n{scope_note}\n{marker}",
+    }
+
+
 def route_pipeline(
     position: str,
     host: str,
@@ -718,6 +1004,36 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "note": note_zh,
         })
 
+    lt_store, lt_diags = learned_tools.load_store()
+    lt_now = learned_tools.utc_now()
+    lt_rows: list[dict[str, Any]] = []
+    lt_adopted = 0
+    lt_dismissed = 0
+    lt_active_dismissed = 0
+    for item in lt_store.get("entries", []):
+        status = item.get("status", "")
+        cd_active = learned_tools.is_dismiss_active(item, now=lt_now)
+        if status == "adopted":
+            lt_adopted += 1
+            item_readiness = _check_learned_readiness(item, project, host, env_snapshot)
+        else:
+            lt_dismissed += 1
+            item_readiness = "dismissed"
+            if cd_active:
+                lt_active_dismissed += 1
+        lt_rows.append({
+            "id": item["id"],
+            "domain": item["domain"],
+            "status": status,
+            "kind": item["kind"],
+            "tool": item["tool"],
+            "readiness": item_readiness,
+            "cooldownActive": cd_active,
+            "cooldownUntil": item.get("cooldownUntil"),
+            "lastUsedAt": item.get("lastUsedAt"),
+            "hitCount": item.get("hitCount", 0),
+        })
+
     return {
         "schemaVersion": 1,
         "host": host,
@@ -742,6 +1058,15 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "total": len(cap_rows),
             **cap_counts,
         },
+        "learnedTools": {
+            "path": sanitize_path(str(learned_tools.store_path())),
+            "total": len(lt_rows),
+            "adopted": lt_adopted,
+            "dismissed": lt_dismissed,
+            "activeDismissed": lt_active_dismissed,
+            "diagnostics": lt_diags,
+            "entries": lt_rows,
+        },
         "skills": skill_rows,
         "capabilities": cap_rows,
     }
@@ -752,6 +1077,7 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
     sm = report["summary"]
     cap_sm = report.get("capabilitySummary") or {}
     caps = report.get("capabilities") or []
+    lt = report.get("learnedTools") or {}
     if zh:
         lines = [
             f"spec-guard skill-bridge 诊断（宿主：{report['host']}）",
@@ -780,6 +1106,16 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
             for cap in caps:
                 target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
                 lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
+        if lt:
+            lines.append(
+                f"  本机学习档案：总计={lt.get('total', 0)} 已采纳={lt.get('adopted', 0)} "
+                f"冷却拒绝={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)}"
+            )
+            for entry in lt.get("entries") or []:
+                lines.append(
+                    f"    - [{entry['status']}/{entry['readiness']}] {entry['id']} ({entry['domain']}): "
+                    f"{entry['kind']}:{entry['tool']}"
+                )
         return "\n".join(lines)
 
     lines = [
@@ -809,6 +1145,16 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
         for cap in caps:
             target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
             lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
+    if lt:
+        lines.append(
+            f"  learnedTools: total={lt.get('total', 0)} adopted={lt.get('adopted', 0)} "
+            f"dismissed={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)}"
+        )
+        for entry in lt.get("entries") or []:
+            lines.append(
+                f"    - [{entry['status']}/{entry['readiness']}] {entry['id']} ({entry['domain']}): "
+                f"{entry['kind']}:{entry['tool']}"
+            )
     return "\n".join(lines)
 
 
@@ -841,7 +1187,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "spot":
-        empty_spot = {"matched": [], "degraded": [], "lines": [], "marker": "", "text": ""}
+        empty_spot = {"matched": [], "degraded": [], "capabilities": [], "sensing": [], "lines": [], "marker": "", "text": ""}
         bridge_mode, artifact_lang = _read_project_bridge_settings(args.project)
         if bridge_mode in ("off", "pipeline-only"):
             if args.as_json:
@@ -873,16 +1219,21 @@ def main(argv: list[str] | None = None) -> int:
 
         catalog, profiles = load_registry()
         cap_catalog = load_capabilities()
+        sensing_policy = load_sensing_policy()
+        learned_store, _lt_diags = learned_tools.load_store()
         global_excludes = catalog.get("globalExcludePatterns", [])
         raw_candidates = match_spot_candidates(prompt, catalog)
         raw_cap_candidates = match_capability_candidates(prompt, cap_catalog, global_exclude_patterns=global_excludes)
+        raw_adopted, _raw_dismissed = match_learned_tools(prompt, learned_store)
+        raw_sensing = match_sensing_intent(prompt, sensing_policy, global_exclude_patterns=global_excludes)
         exclude = {s.strip() for s in args.exclude.split(",") if s.strip()}
         stage_text = os.environ.get("SG_STAGE_TEXT", "")
         if stage_text:
             exclude |= _extract_pipeline_skill_ids(stage_text, catalog)
         candidates = [c for c in raw_candidates if c["id"] not in exclude]
         cap_candidates = [c for c in raw_cap_candidates if c["id"] not in exclude]
-        if not candidates and not cap_candidates:
+        has_raw_sensing = bool(raw_adopted) or (raw_sensing is not None)
+        if not candidates and not cap_candidates and not has_raw_sensing:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -906,7 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
         blocked = set(cooldown) | exclude
         candidates = [c for c in raw_candidates if c["id"] not in blocked]
         cap_candidates = [c for c in raw_cap_candidates if c["id"] not in blocked]
-        if not candidates and not cap_candidates:
+        if not candidates and not cap_candidates and not has_raw_sensing:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -948,9 +1299,27 @@ def main(argv: list[str] | None = None) -> int:
             candidates=cap_candidates,
         )
         cap_ids = list(cap_res["matched"]) + list(cap_res["degraded"]) + list(cap_res["missing"])
-        if cap_res["lines"]:
-            merged_lines = list(result["lines"]) + list(cap_res["lines"])
-            merged_ids = list(dict.fromkeys(matched_skill_ids + cap_ids))
+        sensing_budget = min(1, max(0, 2 - len(result["lines"]) - len(cap_res["lines"])))
+        sensing_res = route_sensing(
+            prompt,
+            args.project,
+            host,
+            env_snapshot,
+            sensing_policy,
+            profiles,
+            learned_store,
+            cooldown_ids=cooldown,
+            exclude_ids=sorted(exclude),
+            global_exclude_patterns=global_excludes,
+            allow_discover=not bool(cap_res["lines"]),
+            max_items=sensing_budget,
+            zh=zh,
+        )
+        sensing_ids = [sensing_res["id"]] if sensing_res["lines"] and sensing_res["id"] else []
+
+        if cap_res["lines"] or sensing_res["lines"]:
+            merged_lines = list(result["lines"]) + list(cap_res["lines"]) + list(sensing_res["lines"])
+            merged_ids = list(dict.fromkeys(matched_skill_ids + cap_ids + sensing_ids))
             scope_note = (
                 "（单点按需调度，不开启 Spec/Plan 重链路）"
                 if zh else
@@ -961,12 +1330,13 @@ def main(argv: list[str] | None = None) -> int:
                 "matched": result["matched"],
                 "degraded": result["degraded"],
                 "capabilities": cap_ids,
+                "sensing": sensing_ids,
                 "lines": merged_lines,
                 "marker": merged_marker,
                 "text": "\n".join(merged_lines) + f"\n{scope_note}\n{merged_marker}",
             }
         else:
-            result = {**result, "capabilities": []}
+            result = {**result, "capabilities": [], "sensing": []}
         if args.as_json:
             print(json.dumps(result, ensure_ascii=False))
         elif args.hook_output:

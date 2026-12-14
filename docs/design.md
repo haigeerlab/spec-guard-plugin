@@ -50,6 +50,7 @@ plugins/spec-guard/
 | `sibling_plugins.py` | 只读本机插件记录，判断同生态插件是否安装并启用：`agent_relay_probe.py` 与检查点的 delegate 外部审查提示共用（`spec/delegate-review-hint.md`）；提示前读 delegate 的 `interface.json`，按 `>=1.0,<2.0` 校验并只取经校验的命令名（`spec/delegate-interface-check.md`） |
 | `gate_tick.py` | 勾选模块的最终验收（`interface.json` 的 `gateTick`）：判据只取 `module_stage`，预览确认后只改那一格，不提交 |
 | `state_paths.py` | 本机状态目录的唯一来源（见下文文件布局） |
+| `learned_tools.py` | 本机学习档案（`~/.spec-guard/learned-tools/tools.json`）的只读加载与预览/`--confirm` 原子写管理入口（V2） |
 | `proposal_*.py` | Proposal 契约、发布、读 Issue、审查、晋级证明、收尾 |
 | `local_ledger_*.py`、`local_ticket_*.py`、`hosted_ticket*.py` | 本地事项账本、可移植流程、托管事项 |
 
@@ -140,6 +141,8 @@ Proposal 与托管事项的远端读取只读；远端写入（关闭 Proposal �
 
 1.30（sensory-tooling-bridge）起扩展跨三宿主基础手·眼·鼻外设目录（`registry/capabilities-catalog.json`：`user-browser`、`browser-devtools`、`desktop-control`、`browser-preview`、`docs-lookup`）与 `capabilityProfiles`：不依赖是否安装 `agent-skills` 即可按需探测并注入 1 行外设/降级/安装建议与安全免疫边界，并在 `skillBridge` 诊断输出增量返回 `capabilities` 与 `capabilitySummary`。
 
+1.31（tool-sensing-learning）起新增全领域任务前感知策略（`registry/sensing-policy.json`）、三宿主 `sensingProfile`（反工具膨胀三段式探测序与开源参考优先引导）及本机学习档案接口 `learnedTools`（`hooks/learned_tools.py`），并在 `skillBridge` `doctor` 增量返回 `learnedTools` 统计与条目列表；Hook 始终纯只读。
+
 ### 规划层与运行层
 
 多模块并行分两层，交接点只有 `interface.json` 列出的这些命令和 `/map --json`：
@@ -219,7 +222,7 @@ spec-guard 写在哪里、谁能删什么。`scripts/check-state-paths.py` 确�
 | 项目产物 | `spec/`、`tasks/<id>/`、`CLAUDE.md`／`AGENTS.md` 里的约定块、`.agent/config.json`、`.agent/tracker.json`、`docs/DOCUMENTATION-BASELINE.md`、`.epiq/project.json` | 是 | 预览并确认后的命令 | 通过命令；teardown 保留 Spec 与 Plan |
 | 历史归档 | `spec/history/`、`tasks/history/`、`.agent/history/`、`spec/CAPABILITY-HISTORY.json` | 是 | 只有一次性的历史迁移 | 永不删除：账本按哈希固定每个文件 |
 | 每个 checkout 的状态 | `.agent/state.json`（当前模块）；新的状态一律放在 `$(git rev-parse --git-path spec-guard)` 下 | 否 | 构建流程；本地锁 | 随意 |
-| 本机状态 | `~/.spec-guard/` 或 `$SPEC_GUARD_STATE_DIR`：`local-ticket-ledger/runtime`、`local-ticket-portability`、`hosted-ticket-intents`、`proposal-closeout` | 否 | 账本安装、交接、托管事项写入、Proposal 收尾 | 运行时可重装；日志与意图只在没有待完成的写入时删，它们用来防重复 |
+| 本机状态 | `~/.spec-guard/` 或 `$SPEC_GUARD_STATE_DIR`：`local-ticket-ledger/runtime`、`local-ticket-portability`、`hosted-ticket-intents`、`proposal-closeout`、`learned-tools` | 否 | 账本安装、交接、托管事项写入、Proposal 收尾、`learned_tools.py --confirm` | 运行时可重装；日志与意图只在没有待完成的写入时删，它们用来防重复；学习档案用 `/spec-guard:learned-tools` 删 |
 
 `~/.local/state/spec-guard/hosted-ticket-intents` 与 `.../proposal-closeout` 在新目录不存在时整目录回退读取，不搬运、
 不删除。`~/.spec-guard/native-collaboration`、`session-delegation`、`collaboration` 属于 agent-relay，不属于 spec-guard。

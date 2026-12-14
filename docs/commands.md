@@ -290,7 +290,13 @@ python3 -B hooks/verification.py record --project <路径> --module <id> --repor
 
 参数：`[--host <claude|codex|agy|auto>] [--json]`
 
-只读诊断本机 `agent-skills` 实盘安装清单、三宿主 MCP 配置状态（`configured` / `disabled` / `unknown`）、同域搭档插件与融合路由就绪度。
+只读诊断本机 `agent-skills` 实盘安装清单、三宿主 MCP 配置状态（`configured` / `disabled` / `unknown`）、同域搭档插件、基础外设就绪度与本机学习档案状态。
+
+### `/spec-guard:learned-tools`
+
+参数：`<list|adopt|dismiss|remove|reset> [选项] [--confirm] [--json]`
+
+查看或按预览确认管理 `~/.spec-guard/learned-tools/tools.json` 中的本机学习偏好与拒绝冷却记录（不写入业务仓库）。`list` 只读；`adopt` / `dismiss` / `remove` / `reset` 默认只预览，确认后追加 `--confirm` 才写盘。
 
 ## 命令对照
 
@@ -318,3 +324,4 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
 | 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |
 | 跨宿主融合路由体检 | `/spec-guard:skill-bridge` | 「用 skill-bridge 检查本机 agent-skills 与 MCP 就绪情况」 |
+| 管理本机学习档案偏好 | `/spec-guard:learned-tools` | 「用 spec-guard-ops 的 learned-tools 查看本机学习档案」 |
