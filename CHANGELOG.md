@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.105.0] - 2026-12-14
+
+### 新增与能力演进
+
+- **新增感官外设桥接能力与跨宿主路由（`sensory-tooling-bridge`）。** 接口从 **1.29** 升至 **1.30**。
+  - 新增 `plugins/spec-guard/registry/capabilities-catalog.json` 并扩展 `plugins/spec-guard/registry/host-profiles.json` 三宿主 `capabilityProfiles`，统一覆盖 `user-browser`、`browser-devtools`、`desktop-control`、`browser-preview`、`docs-lookup` 五项感官与外设能力及安全边界话术。
+  - 扩展 `plugins/spec-guard/hooks/sibling_plugins.py`（`resolve_mcp_alias_state` 区分 `configured > disabled > unknown > absent`）与 `plugins/spec-guard/hooks/skill_router.py`（`load_capabilities`、`match_capability_candidates`、`route_capabilities`、`spot` 合流及 Pipeline↔Spot 跨通道同轮去重，并扩展 `doctor` 输出 `capabilities` / `capabilitySummary`）。
+  - 扩展 `plugins/spec-guard/hooks/phase-guard.sh` 纯 Bash 3.2 `raw_may_match_capability` 快速预筛，即使未安装 `agent-skills` 也可独立按需触发感官外设路由，同时保持普通对话与概念问答 0 次 Python 启动。
+- **沉淀宿主能力演进总体规划（V1–V4）。**
+  - 新增总体 PRD `spec/overall/agent-capability-evolution-prd.md`、总体技术方案 `spec/overall/agent-capability-evolution-design.md` 与 `spec/sensory-tooling-bridge.md`（均通过 Codex 审查）。
+
 ## [0.104.4] - 2026-12-13
 
 ### 优化与架构收敛
