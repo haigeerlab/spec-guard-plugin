@@ -176,7 +176,7 @@ class RetiredAutonomyTest(unittest.TestCase):
 
     def test_interface_version(self):
         data = json.loads((PLUGIN_ROOT / "interface.json").read_text(encoding="utf-8"))
-        self.assertEqual(data["interface"], "1.29")  # bump together with interface.json
+        self.assertEqual(data["interface"], "1.30")  # bump together with interface.json
 
 
 class TakeoverTest(unittest.TestCase):

@@ -140,6 +140,18 @@ def load_registry(root: Path | None = None) -> tuple[dict[str, Any], dict[str, A
     return catalog, profiles
 
 
+def load_capabilities(root: Path | None = None) -> dict[str, Any]:
+    """Load `capabilities-catalog.json`, returning an empty fallback when absent or unreadable."""
+    path = plugin_root(root) / "registry" / "capabilities-catalog.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("capabilities"), list):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"schemaVersion": 1, "globalExcludePatterns": [], "capabilities": []}
+
+
 @functools.lru_cache(maxsize=1024)
 def _compile_one(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.IGNORECASE)
@@ -172,28 +184,31 @@ def _has_disjoint_pair(
     return False
 
 
-def match_spot_candidates(prompt: str, catalog: dict[str, Any]) -> list[dict[str, Any]]:
-    """Fast in-memory lexical matcher for Spot skills. Returns [] on misses or exclusions."""
+def _match_spot_entries(
+    prompt: str,
+    entries: list[Any],
+    global_exclude_patterns: list[str],
+    allowed_scopes: tuple[str, ...] | None = None,
+) -> list[dict[str, Any]]:
+    """Shared lexical dual-signal matcher for skills and sensory capabilities."""
     if not isinstance(prompt, str):
         return []
     text = prompt.strip()
     if not text:
         return []
-    global_excludes = _compile_list(catalog.get("globalExcludePatterns", []))
-    if _any_match(global_excludes, text):
+    if _any_match(_compile_list(global_exclude_patterns), text):
         return []
 
     matches: list[dict[str, Any]] = []
-    for entry in catalog.get("skills", []):
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
-        if entry.get("scope") not in ("spot", "both"):
+        if allowed_scopes is not None and entry.get("scope") not in allowed_scopes:
             continue
         spot = entry.get("spot")
         if not isinstance(spot, dict) or spot.get("enabled") is not True:
             continue
-        excludes = _compile_list(spot.get("excludePatterns", []))
-        if _any_match(excludes, text):
+        if _any_match(_compile_list(spot.get("excludePatterns", [])), text):
             continue
         actions = _compile_list(spot.get("actionPatterns", []))
         domains = _compile_list(spot.get("domainPatterns", []))
@@ -217,6 +232,26 @@ def match_spot_candidates(prompt: str, catalog: dict[str, Any]) -> list[dict[str
 
     matches.sort(key=lambda item: (-item["score"], -item["priority"], item["id"]))
     return matches
+
+
+def match_spot_candidates(prompt: str, catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fast in-memory lexical matcher for Spot skills. Returns [] on misses or exclusions."""
+    return _match_spot_entries(
+        prompt,
+        catalog.get("skills", []),
+        catalog.get("globalExcludePatterns", []),
+        allowed_scopes=("spot", "both"),
+    )
+
+
+def match_capability_candidates(
+    prompt: str,
+    cap_catalog: dict[str, Any],
+    global_exclude_patterns: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Fast in-memory lexical matcher for sensory tooling capabilities."""
+    excludes = cap_catalog.get("globalExcludePatterns") or list(global_exclude_patterns or [])
+    return _match_spot_entries(prompt, cap_catalog.get("capabilities", []), excludes)
 
 
 def _host_from_path(raw_path: str | Path | None) -> str | None:
@@ -402,6 +437,142 @@ def route_spot(
     }
 
 
+_PREVIEW_MCP_FALLBACK_ALIASES = (
+    "playwright-extension",
+    "playwright-mcp",
+    "playwright",
+    "chrome-devtools",
+    "chrome-devtools-mcp",
+)
+
+
+def _resolve_capability_state(
+    entry: dict[str, Any],
+    host: str,
+    env_snapshot: dict[str, Any],
+) -> tuple[str, str, str, str | None]:
+    """Return `(msg_key, readiness_status, provider, detected_mcp)` for one sensory capability."""
+    cap_id = entry["id"]
+    mcps = env_snapshot.get("mcps") or {}
+    companions = env_snapshot.get("companions") or {}
+    mcp_cfg = entry.get("mcp") or {}
+    aliases = mcp_cfg.get("aliases") or []
+
+    if cap_id == "browser-preview":
+        if host == "agy":
+            return "native", "ready", "native:browser", None
+        if host == "codex" and companions.get("codex-browser"):
+            return "native", "ready", "companion:codex-browser", None
+        fb_state, fb_name = sibling_plugins.resolve_mcp_alias_state(mcps, _PREVIEW_MCP_FALLBACK_ALIASES)
+        if fb_state == "configured" and fb_name:
+            return "configured", "ready", f"mcp:{fb_name}", fb_name
+        if fb_state == "disabled" and fb_name:
+            return "disabled", "degraded", f"mcp:{fb_name}", fb_name
+        return "missing", "missing", "none", None
+
+    mcp_state, matched_name = sibling_plugins.resolve_mcp_alias_state(mcps, aliases)
+    if mcp_state == "configured" and matched_name:
+        return "configured", "ready", f"mcp:{matched_name}", matched_name
+    if cap_id == "user-browser" and host == "codex" and companions.get("codex-chrome"):
+        return "native", "ready", "companion:codex-chrome", None
+    if mcp_state == "disabled" and matched_name:
+        return "disabled", "degraded", f"mcp:{matched_name}", matched_name
+    return "missing", "missing", "none", None
+
+
+def _render_capability_message(
+    entry: dict[str, Any],
+    host_profile: dict[str, Any],
+    msg_key: str,
+    detected_mcp: str | None,
+    zh: bool,
+) -> str:
+    cap_profiles = (host_profile.get("capabilityProfiles") or {}).get(entry["id"], {})
+    suffix = "Zh" if zh else "En"
+    template = cap_profiles.get(f"{msg_key}{suffix}") or ""
+    if not isinstance(template, str) or not template:
+        return ""
+    preferred = (entry.get("mcp") or {}).get("preferred") or ""
+    mcp_label = sanitize_path(detected_mcp or preferred)
+    return template.format(mcp=mcp_label)
+
+
+def route_capabilities(
+    prompt: str,
+    host: str,
+    env_snapshot: dict[str, Any],
+    cap_catalog: dict[str, Any],
+    profiles: dict[str, Any],
+    cooldown_ids: tuple[str, ...] | list[str] | set[str] = (),
+    exclude_ids: tuple[str, ...] | list[str] | set[str] = (),
+    matched_skill_ids: tuple[str, ...] | list[str] | set[str] = (),
+    max_items: int = 1,
+    zh: bool = True,
+    candidates: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Select up to `max_items` sensory capabilities with host adaptation and deduplication."""
+    empty = {"matched": [], "degraded": [], "missing": [], "lines": [], "marker": "", "text": ""}
+    if max_items <= 0:
+        return empty
+    if candidates is None:
+        candidates = match_capability_candidates(prompt, cap_catalog)
+    if not candidates:
+        return empty
+
+    host_profile = (profiles.get("hosts") or {}).get(host)
+    if not isinstance(host_profile, dict):
+        return empty
+
+    blocked = set(cooldown_ids) | set(exclude_ids)
+    superseded_by = set(matched_skill_ids)
+    lines: list[str] = []
+    matched: list[str] = []
+    degraded: list[str] = []
+    missing: list[str] = []
+    emitted_ids: list[str] = []
+
+    for cand in candidates:
+        cap_id = cand["id"]
+        entry = cand["entry"]
+        if cap_id in blocked:
+            continue
+        if set(entry.get("supersedesSkills") or []) & superseded_by:
+            continue
+        msg_key, readiness, _provider, detected_mcp = _resolve_capability_state(entry, host, env_snapshot)
+        msg = _render_capability_message(entry, host_profile, msg_key, detected_mcp, zh)
+        if not msg:
+            continue
+        prefix = f"- 感官外设（`{cap_id}`）：" if zh else f"- Sensory tool (`{cap_id}`): "
+        lines.append(f"{prefix}{msg}")
+        emitted_ids.append(cap_id)
+        if readiness == "ready":
+            matched.append(cap_id)
+        elif readiness == "degraded":
+            degraded.append(cap_id)
+        else:
+            missing.append(cap_id)
+        if len(emitted_ids) >= max_items:
+            break
+
+    if not emitted_ids:
+        return empty
+    scope_note = (
+        "（单点按需调度，不开启 Spec/Plan 重链路）"
+        if zh else
+        "(Spot skill bridge only; do not start a Spec/Plan workflow.)"
+    )
+    marker = f"<!-- sg-spot: {','.join(emitted_ids)} -->"
+    body = "\n".join(lines) + f"\n{scope_note}\n{marker}"
+    return {
+        "matched": matched,
+        "degraded": degraded,
+        "missing": missing,
+        "lines": lines,
+        "marker": marker,
+        "text": body,
+    }
+
+
 def route_pipeline(
     position: str,
     host: str,
@@ -495,6 +666,7 @@ def route_pipeline(
 def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str, Any]:
     """Produce a read-only diagnostic snapshot of skill-bridge readiness for `host`."""
     catalog, profiles = load_registry(root)
+    cap_catalog = load_capabilities(root)
     env_snapshot = probe_environment(project, host)
     agent_skills = env_snapshot["agent_skills"]
     installed_skills = agent_skills["skills"]
@@ -525,6 +697,27 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "optionalMcp": (entry.get("requires") or {}).get("optionalMcp") or [],
         })
 
+    cap_rows: list[dict[str, Any]] = []
+    cap_counts = {"ready": 0, "degraded": 0, "missing": 0}
+    for entry in cap_catalog.get("capabilities", []):
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        msg_key, readiness, provider, detected_mcp = _resolve_capability_state(entry, host, env_snapshot)
+        cap_counts[readiness] += 1
+        preferred = (entry.get("mcp") or {}).get("preferred") or ""
+        note_zh = _render_capability_message(entry, host_profile, msg_key, detected_mcp, zh=True)
+        cap_rows.append({
+            "id": entry["id"],
+            "organ": entry.get("organ", ""),
+            "label": entry.get("labelZh") or entry["id"],
+            "status": readiness,
+            "provider": provider,
+            "detectedMcp": detected_mcp,
+            "recommendedMcp": preferred or None,
+            "platformNote": entry.get("platformNote"),
+            "note": note_zh,
+        })
+
     return {
         "schemaVersion": 1,
         "host": host,
@@ -545,13 +738,20 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "catalogTotal": len(skill_rows),
             **counts,
         },
+        "capabilitySummary": {
+            "total": len(cap_rows),
+            **cap_counts,
+        },
         "skills": skill_rows,
+        "capabilities": cap_rows,
     }
 
 
 def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
     ag = report["agentSkills"]
     sm = report["summary"]
+    cap_sm = report.get("capabilitySummary") or {}
+    caps = report.get("capabilities") or []
     if zh:
         lines = [
             f"spec-guard skill-bridge 诊断（宿主：{report['host']}）",
@@ -572,6 +772,14 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
         lines.append(
             f"  汇总：就绪={sm['ready']} 降级={sm['degraded']} 缺失={sm['missing']} 跳过={sm['skipped']}"
         )
+        if caps:
+            lines.append(
+                f"  感官与外设（眼/手/鼻）：就绪={cap_sm.get('ready', 0)} "
+                f"降级={cap_sm.get('degraded', 0)} 缺失={cap_sm.get('missing', 0)}"
+            )
+            for cap in caps:
+                target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
+                lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
         return "\n".join(lines)
 
     lines = [
@@ -593,6 +801,14 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
     lines.append(
         f"  summary: ready={sm['ready']} degraded={sm['degraded']} missing={sm['missing']} skipped={sm['skipped']}"
     )
+    if caps:
+        lines.append(
+            f"  sensoryTools: ready={cap_sm.get('ready', 0)} "
+            f"degraded={cap_sm.get('degraded', 0)} missing={cap_sm.get('missing', 0)}"
+        )
+        for cap in caps:
+            target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
+            lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
     return "\n".join(lines)
 
 
@@ -656,13 +872,17 @@ def main(argv: list[str] | None = None) -> int:
                 hook_data = None
 
         catalog, profiles = load_registry()
+        cap_catalog = load_capabilities()
+        global_excludes = catalog.get("globalExcludePatterns", [])
         raw_candidates = match_spot_candidates(prompt, catalog)
+        raw_cap_candidates = match_capability_candidates(prompt, cap_catalog, global_exclude_patterns=global_excludes)
         exclude = {s.strip() for s in args.exclude.split(",") if s.strip()}
         stage_text = os.environ.get("SG_STAGE_TEXT", "")
         if stage_text:
             exclude |= _extract_pipeline_skill_ids(stage_text, catalog)
         candidates = [c for c in raw_candidates if c["id"] not in exclude]
-        if not candidates:
+        cap_candidates = [c for c in raw_cap_candidates if c["id"] not in exclude]
+        if not candidates and not cap_candidates:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -685,7 +905,8 @@ def main(argv: list[str] | None = None) -> int:
                 pass
         blocked = set(cooldown) | exclude
         candidates = [c for c in raw_candidates if c["id"] not in blocked]
-        if not candidates:
+        cap_candidates = [c for c in raw_cap_candidates if c["id"] not in blocked]
+        if not candidates and not cap_candidates:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -710,6 +931,42 @@ def main(argv: list[str] | None = None) -> int:
             zh=zh,
             candidates=candidates,
         )
+        matched_skill_ids = list(result["matched"]) + list(result["degraded"])
+        superseded_skill_ids = list(dict.fromkeys(matched_skill_ids + sorted(exclude)))
+        cap_budget = min(1, max(0, 2 - len(result["lines"])))
+        cap_res = route_capabilities(
+            prompt,
+            host,
+            env_snapshot,
+            cap_catalog,
+            profiles,
+            cooldown_ids=cooldown,
+            exclude_ids=sorted(exclude),
+            matched_skill_ids=superseded_skill_ids,
+            max_items=cap_budget,
+            zh=zh,
+            candidates=cap_candidates,
+        )
+        cap_ids = list(cap_res["matched"]) + list(cap_res["degraded"]) + list(cap_res["missing"])
+        if cap_res["lines"]:
+            merged_lines = list(result["lines"]) + list(cap_res["lines"])
+            merged_ids = list(dict.fromkeys(matched_skill_ids + cap_ids))
+            scope_note = (
+                "（单点按需调度，不开启 Spec/Plan 重链路）"
+                if zh else
+                "(Spot skill bridge only; do not start a Spec/Plan workflow.)"
+            )
+            merged_marker = f"<!-- sg-spot: {','.join(merged_ids)} -->"
+            result = {
+                "matched": result["matched"],
+                "degraded": result["degraded"],
+                "capabilities": cap_ids,
+                "lines": merged_lines,
+                "marker": merged_marker,
+                "text": "\n".join(merged_lines) + f"\n{scope_note}\n{merged_marker}",
+            }
+        else:
+            result = {**result, "capabilities": []}
         if args.as_json:
             print(json.dumps(result, ensure_ascii=False))
         elif args.hook_output:

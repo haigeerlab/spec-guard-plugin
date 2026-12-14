@@ -374,7 +374,7 @@ class Release(unittest.TestCase):
 
     def test_interface(self):
         data = json.loads((HERE.parent / "interface.json").read_text(encoding="utf-8"))
-        self.assertEqual(data["interface"], "1.29")
+        self.assertEqual(data["interface"], "1.30")
         self.assertIn("skillBridge", data)
         field = data["mapView"]["flow"]["fields"]["skillLog"]
         for phrase in ("since 1.28", "first full- or half-width colon", "none true", "delegate:review", "null for an old-flow"):

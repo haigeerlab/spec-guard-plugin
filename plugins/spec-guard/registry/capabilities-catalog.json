@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "globalExcludePatterns": [
+    "^\\s*(?:你好|您好|谢谢|收到|继续|同意|批准|好的|行|可以|确认|ok|okay|yes|lgtm|thanks|thank you|continue|approved?|go ahead)\\s*[。.!！?？]?\\s*$",
+    "^\\s*(?:(?:请|能|可以|能否|麻烦)(?:帮我|给我)?|(?:请|我)?(?:想|要)?(?:了解|知道)?)?(?:(?:用?一(?:两)?句话|简单|简要|大概|快速|通俗|大致|稍微|顺便|先)(?:地)?){0,3}(?:什么是|什么叫|解释一下|解释下|介绍一下|介绍下|说明一下|说明下|讲讲|科普一下)(?!.*(?:怎么(?:做|修|改|排查)|然后|顺便|帮我(?:排查|检查|审计|修|写|改|做|配置|优化|重构)|帮忙(?:排查|检查|审计|修|写|改|做)|针对(?:这个|这套|这段|当前)))",
+    "^\\s*(?:(?:please|can you|could you|would you|kindly|just|briefly|quickly|simply)\\b\\s*){0,4}(?:why\\s+use|what(?:'s|\\s+is|\\s+are)|what\\s+does\\s+.{1,60}?\\s+mean|how\\s+(?:does|do)\\s+.{1,60}?\\s+work|explain\\s+(?:what\\s+is\\s+|how\\s+)?|tell\\s+me\\s+about|give\\s+(?:me|us)\\s+(?:a\\s+)?(?:brief|quick|short|simple)\\s+(?:explanation|overview|summary|intro)(?:\\s+of)?)\\b(?!.*(?:and\\s+(?:fix|check|audit|debug|review|optimize)|for\\s+this\\s+|on\\s+our\\s+))",
+    "(?:改成|改为|替换成|rename\\s+).{0,18}(?:文案|文字|标题|名称|变量名|局部变量|typo|错别字)"
+  ],
+  "capabilities": [
+    {
+      "id": "user-browser",
+      "organ": "hand",
+      "labelZh": "用户级浏览器手",
+      "labelEn": "User browser hand",
+      "mcp": {
+        "preferred": "playwright-extension",
+        "aliases": ["playwright-extension", "playwright-mcp", "playwright"]
+      },
+      "supersedesSkills": [],
+      "spot": {
+        "enabled": true,
+        "priority": 99,
+        "actionPatterns": [
+          "打开|操作|填写|填表|登录|点击|点开|配置|查看|检查|验证|访问|使用|(?<![a-z0-9_])(?:open|fill|click|configure|check|use|operate)(?![a-z0-9_])"
+        ],
+        "domainPatterns": [
+          "自己的\\s*chrome|用户级?浏览器|已登录(?:的)?(?:浏览器|chrome|后台|网站|账号)|chrome\\s*标签页|当前\\s*tab|内网\\s*sso|playwright[-\\s]?extension|(?<![a-z0-9_])sso(?![a-z0-9_])"
+        ],
+        "strongPatterns": [
+          "(?:用|通过|打开|操作|连|借助|使用|use|via|with|open)\\s*(?:playwright[-\\s]?extension|自己的\\s*chrome|用户级?浏览器|已登录(?:的)?(?:chrome|浏览器))"
+        ],
+        "excludePatterns": [
+          "(?:控制台|(?<![a-z0-9_])console(?![a-z0-9_])|(?<![a-z0-9_])network(?![a-z0-9_])|devtools|白屏|堆快照|(?<![a-z0-9_])lcp(?![a-z0-9_]))"
+        ]
+      }
+    },
+    {
+      "id": "browser-devtools",
+      "organ": "eye",
+      "labelZh": "前端深度调试眼",
+      "labelEn": "Browser DevTools eye",
+      "mcp": {
+        "preferred": "chrome-devtools",
+        "aliases": ["chrome-devtools", "chrome-devtools-mcp"]
+      },
+      "supersedesSkills": ["browser-testing-with-devtools"],
+      "spot": {
+        "enabled": true,
+        "priority": 97,
+        "actionPatterns": [
+          "排查|调试|诊断|检查|看下|看看|抓包|复现|验证|分析|打开|(?<![a-z0-9_])(?:debug|inspect|trace|verify|check|profile)(?![a-z0-9_])"
+        ],
+        "domainPatterns": [
+          "控制台|(?<![a-z0-9_])console(?![a-z0-9_])|(?<![a-z0-9_])network(?![a-z0-9_])|网络请求|白屏|黑屏|(?<![a-z0-9_])dom(?![a-z0-9_])|计算样式|样式错乱|页面报错|接口返回|渲染异常|devtools|堆快照|(?<![a-z0-9_])lcp(?![a-z0-9_])"
+        ],
+        "strongPatterns": [
+          "(?:用|通过|打开|借助|in|with|via|using|open|check|debug|inspect)\\s*chrome[-\\s]?devtools|chrome[-\\s]?devtools.{0,12}(?:排查|调试|检查|抓包|报错|debug|inspect)|(?:控制台|console).{0,12}(?:报错|error|warn)|(?:白屏|页面报错).{0,16}(?:console|network|接口|控制台)"
+        ],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "desktop-control",
+      "organ": "hand-eye",
+      "labelZh": "桌面手眼（macOS）",
+      "labelEn": "Desktop GUI hand-eye (macOS)",
+      "platformNote": "macos-primary",
+      "mcp": {
+        "preferred": "peekaboo",
+        "aliases": ["peekaboo", "peekaboo-mcp"]
+      },
+      "supersedesSkills": [],
+      "spot": {
+        "enabled": true,
+        "priority": 96,
+        "actionPatterns": [
+          "操作|点击|点一下|点开|打开|切换|关闭|截图|设置|授权|允许|处理|控制|调整|(?<![a-z0-9_])(?:click|open|switch|control|automate|screenshot)(?![a-z0-9_])"
+        ],
+        "domainPatterns": [
+          "电脑|桌面|mac(?:os)?|系统设置|finder|原生\\s*(?:app|应用|软件|窗口|弹窗|对话框)|浏览器(?:原生)?(?:弹窗|设置|对话框)|peekaboo|(?<![a-z0-9_])gui(?![a-z0-9_])"
+        ],
+        "strongPatterns": [
+          "(?:操作|控制|点击|点一下|处理|打开|automate|control)\\s*(?:一下|下)?(?:电脑|桌面|mac(?:os)?|系统设置|原生\\s*(?:app|应用|软件|窗口|弹窗)|浏览器原生弹窗)|(?:用|通过|借助|use|via|with)\\s*peekaboo"
+        ],
+        "excludePatterns": [
+          "(?:单测|单元测试|unit\\s*test|git\\s+(?:commit|push|rebase|merge)|函数|接口契约|代码重构)"
+        ]
+      }
+    },
+    {
+      "id": "browser-preview",
+      "organ": "eye",
+      "labelZh": "隔离网页预览眼",
+      "labelEn": "Isolated browser preview eye",
+      "mcp": {
+        "preferred": "",
+        "aliases": []
+      },
+      "supersedesSkills": [],
+      "spot": {
+        "enabled": true,
+        "priority": 90,
+        "actionPatterns": [
+          "预览|打开|看看|看下|查看|访问|截图|检查|(?<![a-z0-9_])(?:preview|open|view|visit|screenshot|check)(?![a-z0-9_])"
+        ],
+        "domainPatterns": [
+          "localhost|127\\.0\\.0\\.1|本地(?:页面|前端|预览|站点|服务)|静态(?:页|页面)|公开(?:页|页面|网站)|网页效果|页面样式"
+        ],
+        "strongPatterns": [
+          "(?:预览|打开|看下|看看|preview|open)\\s*(?:localhost|127\\.0\\.0\\.1|本地页面|静态页面)"
+        ],
+        "excludePatterns": [
+          "(?:已登录|自己的\\s*chrome|用户级?浏览器|(?<![a-z0-9_])sso(?![a-z0-9_])|playwright[-\\s]?extension|控制台|(?<![a-z0-9_])console(?![a-z0-9_])|(?<![a-z0-9_])network(?![a-z0-9_])|devtools|白屏)"
+        ]
+      }
+    },
+    {
+      "id": "docs-lookup",
+      "organ": "nose",
+      "labelZh": "官方文档鼻",
+      "labelEn": "Official docs nose",
+      "mcp": {
+        "preferred": "context7",
+        "aliases": ["context7", "context7-context7"]
+      },
+      "supersedesSkills": ["source-driven-development"],
+      "spot": {
+        "enabled": true,
+        "priority": 85,
+        "actionPatterns": [
+          "核对|查证|查询|验证|确认|对照|查一下|查下|(?<![a-z0-9_])(?:check|verify|lookup|consult)(?![a-z0-9_])"
+        ],
+        "domainPatterns": [
+          "官方文档|官方\\s*api|最新版本|升级用法|api\\s*签名|breaking\\s*change|context7|official\\s*docs|library\\s*docs|sdk\\s*用法"
+        ],
+        "strongPatterns": [
+          "查官方文档|对照官方文档|(?:核对|查证|对照|check|verify|consult).{0,12}official\\s*docs|(?:用|通过|via|with)\\s*context7"
+        ],
+        "excludePatterns": []
+      }
+    }
+  ]
+}

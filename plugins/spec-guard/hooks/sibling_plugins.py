@@ -1491,6 +1491,32 @@ def detect_mcp_servers(project, host) -> dict[str, str]:
     return detect_mcp_servers_with_diagnostics(project, host)[0]
 
 
+_MCP_STATE_PRIORITY = {"configured": 3, "disabled": 2, "unknown": 1}
+
+
+def resolve_mcp_alias_state(
+    mcps: dict[str, str] | None,
+    aliases: list[str] | tuple[str, ...],
+) -> tuple[str, str | None]:
+    """Resolve the strongest state across alias names (`configured > disabled > unknown > absent`)."""
+    if not isinstance(mcps, dict) or not aliases:
+        return "absent", None
+    best_rank = 0
+    best_state = "absent"
+    best_name: str | None = None
+    for raw_alias in aliases:
+        if not isinstance(raw_alias, str) or not raw_alias.strip():
+            continue
+        norm = _norm_mcp_name(raw_alias)
+        state = mcps.get(norm)
+        rank = _MCP_STATE_PRIORITY.get(state or "", 0)
+        if rank > best_rank:
+            best_rank = rank
+            best_state = str(state)
+            best_name = norm
+    return best_state, best_name
+
+
 def _codex_table_enabled(plugin_names: tuple[str, ...]) -> dict[str, bool]:
     """Check Codex config.toml [plugins."<name>@..."] enabled = true without requiring cache dir."""
     result = {name: False for name in plugin_names}
