@@ -1,6 +1,6 @@
 ---
-description: 查看或按预览确认管理本机学习档案（~/.spec-guard/learned-tools/tools.json）：已采纳工具偏好与拒绝冷却记录
-argument-hint: "<list|adopt|dismiss|remove|reset> [选项] [--confirm] [--json]"
+description: 查看或按预览确认管理本机学习档案（~/.spec-guard/learned-tools/tools.json）：已采纳偏好、冷却记录与新陈代谢体检清理
+argument-hint: "<list|adopt|dismiss|remove|reset|touch|audit|prune> [选项] [--confirm] [--json]"
 allowed-tools: Bash
 ---
 
@@ -50,8 +50,12 @@ python3 -B "$ROOT/hooks/learned_tools.py" adopt --id <id> --domain <domain> --ki
 python3 -B "$ROOT/hooks/learned_tools.py" dismiss --id <id> --domain <domain> --trigger <词1> [--kind <cli|skill|mcp|plugin>] [--tool <tool>] [--days <0..365>] [--note <说明>] [--confirm] [--json]
 python3 -B "$ROOT/hooks/learned_tools.py" remove --id <id> [--confirm] [--json]
 python3 -B "$ROOT/hooks/learned_tools.py" reset [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" touch --id <id> [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" audit [--host <claude|codex|agy|auto>] [--project <路径>] [--stale-days <天数>] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" prune [--category <missing-tool|stale|expired-dismiss|overlap>] [--ids <id1,id2>] [--stale-days <天数>] [--host <claude|codex|agy|auto>] [--project <路径>] [--confirm] [--json]
 ```
 
 说明：
 - `--days 0` 表示永久忽略直至用 `remove` 取消，不传时默认冷却 30 天。
+- `audit` 只读检查缺失工具、超期未使用（默认 `> 90` 天）、冷却过期及与官方插件/同域重复冲突；`prune --confirm` 必须显式绑定预览得到的 `--ids`，锁内重算跳过已转健康的条目，且绝不删除磁盘上的用户 Skill / 脚本 / 文档。
 - 严禁不经用户确认传 `--confirm`，也严禁在业务仓库中写入本机档案。

@@ -294,9 +294,15 @@ python3 -B hooks/verification.py record --project <路径> --module <id> --repor
 
 ### `/spec-guard:learned-tools`
 
-参数：`<list|adopt|dismiss|remove|reset> [选项] [--confirm] [--json]`
+参数：`<list|adopt|dismiss|remove|reset|touch|audit|prune> [选项] [--confirm] [--json]`
 
-查看或按预览确认管理 `~/.spec-guard/learned-tools/tools.json` 中的本机学习偏好与拒绝冷却记录（不写入业务仓库）。`list` 只读；`adopt` / `dismiss` / `remove` / `reset` 默认只预览，确认后追加 `--confirm` 才写盘。
+查看或按预览确认管理 `~/.spec-guard/learned-tools/tools.json` 中的本机学习偏好、拒绝冷却记录与新陈代谢体检清理（不写入业务仓库）。`list` 与 `audit` 只读；写操作默认只预览，确认后追加 `--confirm` 才写盘（`prune --confirm` 须绑定预览 `--ids`，且绝不删除用户磁盘资产）。
+
+### `/spec-guard:distill`
+
+参数：`<list|record|plan|mark-distilled|dismiss|remove|reset> [选项] [--confirm] [--json]`
+
+查看或管理 `~/.spec-guard/pattern-journal/journal.json` 中的反思沉淀候选并执行 4+1 级分流预览（优先联动 `kb:save`，不建第二套知识库；`mcp-proposal` 仅输出立项草稿；确认沉淀后可通过 `--register-tool --confirm` 反哺本机学习档案）。
 
 ## 命令对照
 
@@ -324,4 +330,5 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
 | 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |
 | 跨宿主融合路由体检 | `/spec-guard:skill-bridge` | 「用 skill-bridge 检查本机 agent-skills 与 MCP 就绪情况」 |
-| 管理本机学习档案偏好 | `/spec-guard:learned-tools` | 「用 spec-guard-ops 的 learned-tools 查看本机学习档案」 |
+| 管理本机学习档案偏好与新陈代谢清理 | `/spec-guard:learned-tools` | 「用 spec-guard-ops 的 learned-tools 查看本机学习档案」 |
+| 管理反思沉淀与 4+1 级分流 | `/spec-guard:distill` | 「用 spec-guard-ops 的 distill 规划沉淀或转交 kb:save」 |

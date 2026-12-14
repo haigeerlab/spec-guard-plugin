@@ -41,6 +41,18 @@ except ImportError:
     learned_tools = importlib.util.module_from_spec(_LT_SPEC)
     _LT_SPEC.loader.exec_module(learned_tools)
 
+try:
+    import pattern_journal
+except ImportError:
+    _PJ_SPEC = importlib.util.spec_from_file_location(
+        "pattern_journal",
+        Path(__file__).resolve().with_name("pattern_journal.py"),
+    )
+    if _PJ_SPEC is None or _PJ_SPEC.loader is None:
+        raise
+    pattern_journal = importlib.util.module_from_spec(_PJ_SPEC)
+    _PJ_SPEC.loader.exec_module(pattern_journal)
+
 HERE = Path(__file__).resolve().parent
 
 VALID_HOSTS = ("claude", "codex", "agy")
@@ -859,6 +871,127 @@ def route_sensing(
     }
 
 
+_DISTILL_SIGNAL_RE = re.compile(
+    r"(?:踩了?(?:很多|不少|好几[次个])?坑|踩坑|老出错|老是出错|总反复|第[二三四五两]次|每次都"
+    r"|(?:重复|反复).{0,8}(?:试|错|手动|操作|配置)"
+    r"|(?:试错|绕弯|折腾).{0,10}(?:才通|好久|半天)"
+    r"|(?:沉淀|总结|整理|固化)成.{0,12}(?:kb|知识|sop|skill|脚本|模板|规则)"
+    r"|写成\s*(?:sop|skill|脚本)"
+    r"|记住这个坑"
+    r"|\bdistill\b|\brunbook\b|\bpostmortem\b)",
+    re.I,
+)
+
+
+def match_distillation_candidate(
+    prompt: str,
+    journal_store: dict[str, Any] | None,
+    global_exclude_patterns: list[str] | None = None,
+    exclude_patterns: list[str] | None = None,
+    now: Any = None,
+) -> tuple[dict[str, Any] | None, bool, bool]:
+    """Return `(matched_candidate_entry, has_high_value_signal, suppressed_by_dismiss)`."""
+    if not isinstance(prompt, str):
+        return None, False, False
+    text = prompt.strip()
+    if not text:
+        return None, False, False
+    if global_exclude_patterns and _any_match(_compile_list(global_exclude_patterns), text):
+        return None, False, False
+    if exclude_patterns and _any_match(_compile_list(exclude_patterns), text):
+        return None, False, False
+
+    entries = (journal_store or {}).get("entries") or []
+    candidate_hit: dict[str, Any] | None = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        triggers = entry.get("triggers") or []
+        if not any(isinstance(t, str) and t and _trigger_regex(t).search(text) is not None for t in triggers):
+            continue
+        status = entry.get("status")
+        if status == "dismissed" and pattern_journal.is_dismiss_active(entry, now=now):
+            return None, False, True
+        if status == "candidate" and candidate_hit is None:
+            candidate_hit = entry
+
+    high_signal = (candidate_hit is not None) or (_DISTILL_SIGNAL_RE.search(text) is not None)
+    return candidate_hit, high_signal, False
+
+
+def route_distillation(
+    prompt: str,
+    project: str | Path,
+    host: str,
+    env_snapshot: dict[str, Any],
+    journal_store: dict[str, Any] | None,
+    cooldown_ids: list[str] | tuple[str, ...] = (),
+    exclude_ids: list[str] | tuple[str, ...] = (),
+    global_exclude_patterns: list[str] | None = None,
+    exclude_patterns: list[str] | None = None,
+    max_items: int = 1,
+    zh: bool = True,
+    now: Any = None,
+) -> dict[str, Any]:
+    """V3 scarce reflection & 4+1 distillation spot hint (read-only)."""
+    empty: dict[str, Any] = {
+        "id": None,
+        "suppressed": False,
+        "lines": [],
+        "marker": "",
+        "text": "",
+    }
+    if max_items <= 0:
+        return empty
+    cand_entry, high_signal, suppressed = match_distillation_candidate(
+        prompt,
+        journal_store,
+        global_exclude_patterns=global_exclude_patterns,
+        exclude_patterns=exclude_patterns,
+        now=now,
+    )
+    if suppressed:
+        return {**empty, "suppressed": True}
+    if not high_signal:
+        return empty
+
+    marker_id = f"distill-{cand_entry['id']}" if isinstance(cand_entry, dict) else "distill-reflect"
+    blocked = set(cooldown_ids) | set(exclude_ids)
+    if marker_id in blocked or "distill-reflect" in blocked:
+        return empty
+
+    companions = (env_snapshot or {}).get("companions") or {}
+    kb_enabled = bool(companions.get("kb")) or (
+        sibling_plugins.probe_plugin_state_readonly(project, host, "kb") == "enabled"
+    )
+    if zh:
+        kb_part = "经验/踩坑优先转交 `kb:save`（不建第二套库），" if kb_enabled else "经验/踩坑可出知识草稿（建议按需安装 `kb`），"
+        msg = (
+            f"{kb_part}固定流程或高频工作流先核对官方/GitHub 开源实现再经 `/spec-guard:distill` "
+            "分流预览并确认落盘（`mcp-proposal` 仅出立项草稿）。"
+        )
+        prefix = f"- 反思与沉淀（`{marker_id}`）："
+        scope_note = "（单点按需调度，不开启 Spec/Plan 重链路）"
+    else:
+        kb_part = "route pitfall/experience knowledge via `kb:save` (no duplicate KB), " if kb_enabled else "draft markdown knowledge notes (consider installing `kb`), "
+        msg = (
+            f"{kb_part}check official/GitHub open-source options first, then preview 4+1 distillation "
+            "via `/spec-guard:distill` before writing (`mcp-proposal` drafts proposals only)."
+        )
+        prefix = f"- Reflection & distillation (`{marker_id}`): "
+        scope_note = "(Spot skill bridge only; do not start a Spec/Plan workflow.)"
+
+    line = f"{prefix}{msg}"
+    marker = f"<!-- sg-spot: {marker_id} -->"
+    return {
+        "id": marker_id,
+        "suppressed": False,
+        "lines": [line],
+        "marker": marker,
+        "text": f"{line}\n{scope_note}\n{marker}",
+    }
+
+
 def route_pipeline(
     position: str,
     host: str,
@@ -1006,6 +1139,8 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
 
     lt_store, lt_diags = learned_tools.load_store()
     lt_now = learned_tools.utc_now()
+    sensing_policy = load_sensing_policy(root)
+    lt_audit = learned_tools.audit_store(lt_store, project, host, env_snapshot, policy=sensing_policy, now=lt_now)
     lt_rows: list[dict[str, Any]] = []
     lt_adopted = 0
     lt_dismissed = 0
@@ -1033,6 +1168,17 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "lastUsedAt": item.get("lastUsedAt"),
             "hitCount": item.get("hitCount", 0),
         })
+
+    pj_store, pj_diags = pattern_journal.load_journal()
+    pj_entries = pj_store.get("entries", [])
+    pj_counts = {"candidate": 0, "distilled": 0, "dismissed": 0, "activeDismissed": 0}
+    for p_item in pj_entries:
+        p_st = p_item.get("status", "")
+        if p_st in pj_counts:
+            pj_counts[p_st] += 1
+        if p_st == "dismissed" and pattern_journal.is_dismiss_active(p_item, now=lt_now):
+            pj_counts["activeDismissed"] += 1
+    kb_plugin_state = sibling_plugins.probe_plugin_state_readonly(project, host, "kb")
 
     return {
         "schemaVersion": 1,
@@ -1065,7 +1211,16 @@ def doctor(project: str | Path, host: str, root: Path | None = None) -> dict[str
             "dismissed": lt_dismissed,
             "activeDismissed": lt_active_dismissed,
             "diagnostics": lt_diags,
+            "health": lt_audit["summary"],
+            "healthItems": lt_audit["items"],
             "entries": lt_rows,
+        },
+        "patternJournal": {
+            "path": sanitize_path(str(pattern_journal.store_path())),
+            "total": len(pj_entries),
+            **pj_counts,
+            "kbPluginState": kb_plugin_state,
+            "diagnostics": pj_diags,
         },
         "skills": skill_rows,
         "capabilities": cap_rows,
@@ -1078,6 +1233,7 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
     cap_sm = report.get("capabilitySummary") or {}
     caps = report.get("capabilities") or []
     lt = report.get("learnedTools") or {}
+    pj = report.get("patternJournal") or {}
     if zh:
         lines = [
             f"spec-guard skill-bridge 诊断（宿主：{report['host']}）",
@@ -1107,15 +1263,23 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
                 target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
                 lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
         if lt:
+            lt_health = lt.get("health") or {}
             lines.append(
                 f"  本机学习档案：总计={lt.get('total', 0)} 已采纳={lt.get('adopted', 0)} "
-                f"冷却拒绝={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)}"
+                f"冷却拒绝={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)} "
+                f"健康={lt_health.get('healthy', 0)} 缺失={lt_health.get('missingTool', 0)} "
+                f"过期={lt_health.get('stale', 0)} 重叠={lt_health.get('overlap', 0)}"
             )
             for entry in lt.get("entries") or []:
                 lines.append(
                     f"    - [{entry['status']}/{entry['readiness']}] {entry['id']} ({entry['domain']}): "
                     f"{entry['kind']}:{entry['tool']}"
                 )
+        if pj:
+            lines.append(
+                f"  沉淀轨迹账本：总计={pj.get('total', 0)} 候选={pj.get('candidate', 0)} "
+                f"已沉淀={pj.get('distilled', 0)} kb插件={pj.get('kbPluginState', 'absent')}"
+            )
         return "\n".join(lines)
 
     lines = [
@@ -1146,15 +1310,23 @@ def format_doctor_text(report: dict[str, Any], zh: bool = True) -> str:
             target = cap.get("provider") if cap.get("status") == "ready" else (cap.get("recommendedMcp") or "none")
             lines.append(f"    - [{cap['status']}] {cap['id']} ({cap['organ']}): {target}")
     if lt:
+        lt_health = lt.get("health") or {}
         lines.append(
             f"  learnedTools: total={lt.get('total', 0)} adopted={lt.get('adopted', 0)} "
-            f"dismissed={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)}"
+            f"dismissed={lt.get('activeDismissed', 0)}/{lt.get('dismissed', 0)} "
+            f"healthy={lt_health.get('healthy', 0)} missingTool={lt_health.get('missingTool', 0)} "
+            f"stale={lt_health.get('stale', 0)} overlap={lt_health.get('overlap', 0)}"
         )
         for entry in lt.get("entries") or []:
             lines.append(
                 f"    - [{entry['status']}/{entry['readiness']}] {entry['id']} ({entry['domain']}): "
                 f"{entry['kind']}:{entry['tool']}"
             )
+    if pj:
+        lines.append(
+            f"  patternJournal: total={pj.get('total', 0)} candidate={pj.get('candidate', 0)} "
+            f"distilled={pj.get('distilled', 0)} kb={pj.get('kbPluginState', 'absent')}"
+        )
     return "\n".join(lines)
 
 
@@ -1187,7 +1359,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "spot":
-        empty_spot = {"matched": [], "degraded": [], "capabilities": [], "sensing": [], "lines": [], "marker": "", "text": ""}
+        empty_spot = {"matched": [], "degraded": [], "capabilities": [], "sensing": [], "distillation": [], "lines": [], "marker": "", "text": ""}
         bridge_mode, artifact_lang = _read_project_bridge_settings(args.project)
         if bridge_mode in ("off", "pipeline-only"):
             if args.as_json:
@@ -1221,11 +1393,18 @@ def main(argv: list[str] | None = None) -> int:
         cap_catalog = load_capabilities()
         sensing_policy = load_sensing_policy()
         learned_store, _lt_diags = learned_tools.load_store()
+        journal_store, _pj_diags = pattern_journal.load_journal()
         global_excludes = catalog.get("globalExcludePatterns", [])
         raw_candidates = match_spot_candidates(prompt, catalog)
         raw_cap_candidates = match_capability_candidates(prompt, cap_catalog, global_exclude_patterns=global_excludes)
         raw_adopted, _raw_dismissed = match_learned_tools(prompt, learned_store)
         raw_sensing = match_sensing_intent(prompt, sensing_policy, global_exclude_patterns=global_excludes)
+        raw_pj_entry, raw_pj_signal, _pj_suppressed = match_distillation_candidate(
+            prompt,
+            journal_store,
+            global_exclude_patterns=global_excludes,
+            exclude_patterns=sensing_policy.get("excludePatterns"),
+        )
         exclude = {s.strip() for s in args.exclude.split(",") if s.strip()}
         stage_text = os.environ.get("SG_STAGE_TEXT", "")
         if stage_text:
@@ -1233,7 +1412,8 @@ def main(argv: list[str] | None = None) -> int:
         candidates = [c for c in raw_candidates if c["id"] not in exclude]
         cap_candidates = [c for c in raw_cap_candidates if c["id"] not in exclude]
         has_raw_sensing = bool(raw_adopted) or (raw_sensing is not None)
-        if not candidates and not cap_candidates and not has_raw_sensing:
+        has_raw_distill = (raw_pj_entry is not None) or raw_pj_signal
+        if not candidates and not cap_candidates and not has_raw_sensing and not has_raw_distill:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -1257,7 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
         blocked = set(cooldown) | exclude
         candidates = [c for c in raw_candidates if c["id"] not in blocked]
         cap_candidates = [c for c in raw_cap_candidates if c["id"] not in blocked]
-        if not candidates and not cap_candidates and not has_raw_sensing:
+        if not candidates and not cap_candidates and not has_raw_sensing and not has_raw_distill:
             if args.as_json:
                 print(json.dumps(empty_spot, ensure_ascii=False))
             return 0
@@ -1316,10 +1496,31 @@ def main(argv: list[str] | None = None) -> int:
             zh=zh,
         )
         sensing_ids = [sensing_res["id"]] if sensing_res["lines"] and sensing_res["id"] else []
+        distill_budget = min(1, max(0, 2 - len(result["lines"]) - len(cap_res["lines"]) - len(sensing_res["lines"])))
+        allow_distill = (distill_budget > 0) and (not cap_res["lines"]) and (not sensing_res["lines"])
+        distill_res = route_distillation(
+            prompt,
+            args.project,
+            host,
+            env_snapshot,
+            journal_store,
+            cooldown_ids=cooldown,
+            exclude_ids=sorted(exclude),
+            global_exclude_patterns=global_excludes,
+            exclude_patterns=sensing_policy.get("excludePatterns"),
+            max_items=distill_budget if allow_distill else 0,
+            zh=zh,
+        )
+        distill_ids = [distill_res["id"]] if distill_res["lines"] and distill_res["id"] else []
 
-        if cap_res["lines"] or sensing_res["lines"]:
-            merged_lines = list(result["lines"]) + list(cap_res["lines"]) + list(sensing_res["lines"])
-            merged_ids = list(dict.fromkeys(matched_skill_ids + cap_ids + sensing_ids))
+        if cap_res["lines"] or sensing_res["lines"] or distill_res["lines"]:
+            merged_lines = (
+                list(result["lines"])
+                + list(cap_res["lines"])
+                + list(sensing_res["lines"])
+                + list(distill_res["lines"])
+            )
+            merged_ids = list(dict.fromkeys(matched_skill_ids + cap_ids + sensing_ids + distill_ids))
             scope_note = (
                 "（单点按需调度，不开启 Spec/Plan 重链路）"
                 if zh else
@@ -1331,12 +1532,13 @@ def main(argv: list[str] | None = None) -> int:
                 "degraded": result["degraded"],
                 "capabilities": cap_ids,
                 "sensing": sensing_ids,
+                "distillation": distill_ids,
                 "lines": merged_lines,
                 "marker": merged_marker,
                 "text": "\n".join(merged_lines) + f"\n{scope_note}\n{merged_marker}",
             }
         else:
-            result = {**result, "capabilities": [], "sensing": []}
+            result = {**result, "capabilities": [], "sensing": [], "distillation": []}
         if args.as_json:
             print(json.dumps(result, ensure_ascii=False))
         elif args.hook_output:
