@@ -1,5 +1,5 @@
 {
-  "interface": "1.32",
+  "interface": "1.33",
   "mapView": {
     "command": [
       "python3",
@@ -938,5 +938,18 @@
       "4": "readback verification mismatch after atomic write"
     },
     "notes": "since interface 1.32 (spec/workflow-distillation.md). Read-only kb:save delegation, 4+1 distillation skeletons, and metabolic pruning bound to tools.json only."
+  },
+  "reuseMap": {
+    "config": ".agent/config.json",
+    "key": "reuseMap",
+    "default": "on",
+    "values": {
+      "on": "default; module_stage.describe() lazily attaches a read-only directory-to-symbols reuse map on non-quiet NEEDS_DESIGN and BUILDING turns",
+      "off": "disables codebase reuse-map scanning and injection completely"
+    },
+    "readOnly": true,
+    "maxChars": 2000,
+    "budgetSeconds": 1.5,
+    "contract": "spec/codebase-reuse-map.md"
   }
 }

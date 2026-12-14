@@ -181,6 +181,7 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 - `autonomyTier`、`moduleAutonomy`：已退役，只可 `unset`（或用 `hooks/migrate_convention.py` 一键清理）。
 - `workflow`：`off`（停用形态 B 注入，覆盖历史块与 `state.json`）、`strict`（默认）或 `lite`（无阻塞轻量模式）；轻量状态快照与交付检查：`python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json`、`python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json`。
 - `skillBridge`：`auto`（默认，形态 A Spot + 形态 B Pipeline）、`pipeline-only` 或 `off`；环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先。
+- `reuseMap`：`on`（默认，在 `NEEDS_DESIGN` / `BUILDING` 状态切换后的完整提示末尾延迟附带只读代码库复用地图）或 `off`（停用扫描与注入）。
 
 设置或取消先预览，确认后才加 `--confirm`（详细规则与兼容性见详表）：
 

@@ -36,7 +36,7 @@ plugins/spec-guard/
 | 部件 | 职责 |
 |---|---|
 | `hooks.json` → `phase-guard.sh` | `UserPromptSubmit` hook 与只在上下文压缩后触发的 `SessionStart`（matcher `compact`）hook：判断项目是否激活，读本地文件，输出阶段注入；另一项 `SessionStart`（matcher `startup\|clear`）只在项目启用了本地事项账本时出一句读回提醒 |
-| `module_stage.py` | 按模块计算阶段、当前模块、计数、Paused／Suspended 与上下文提醒，并在 `NEEDS_DESIGN` / `BUILDING`（含 `workflow: lite`、非停点与非协调角色）附带 `node-rules.md` 的极简实现护栏 |
+| `module_stage.py` | 按模块计算阶段、当前模块、计数、Paused／Suspended 与上下文提醒，在 `NEEDS_DESIGN` / `BUILDING`（含 `workflow: lite`、非停点与非协调角色）附带 `node-rules.md` 的极简实现护栏，并在 `describe()` 状态变更或新建分支后按条件延迟挂载 `reuse_map.py` 复用地图 |
 | `capability_map.py` | 能力图的唯一严格解析器；阶段提示、`verify-artifacts`、`add-module`、Proposal 共用 |
 | `spec-digest.py` | 唯一的指纹算法，能力图与 Proposal 校验共用 |
 | `session_context.py` | 从 hook 输入与会话记录读位置行、宿主与最近一次 spec-guard 注入的状态码；另有 `--resolve-root`、`--received` 两种用法 |
@@ -45,6 +45,7 @@ plugins/spec-guard/
 | `module-insert.py` | 快速插入与 Proposal 晋级的写入（只改能力图） |
 | `map_view.py` | 只读的模块进度表（`/spec-guard:map`）：组合 `module_stage` 的判定，给出六种状态、按依赖链算的挡住个数、关键卡点与待批准；同一份结构渲染成表格或 JSON（`schemaVersion` 1，是给其他插件的接口，契约见 `spec/map-view.md`，接口说明见 `interface.json`）；最后勾选与挂起开始的时间由一次 `git log` 从已提交的 todo 历史取得（`spec/stall-signals.md`）；未提交勾选数、Spec 首次提交时间、HEAD 提交时间与 `reviewCadence` 的生效值另由三次 git 调用与 `project_config.summary()` 给出，只给事实不设阈值（`spec/map-progress-facts.md`）；多模块并行开关为 on 时只增 `moduleConcurrency`、`buildOrderGroups`、`startable` 与每模块 `scope`，表格标出可同时开工与并行边界重叠（`spec/map-startable.md`） |
 | `project_config.py` | `.agent/config.json` 的唯一解析器 |
+| `reuse_map.py` | 纯标准库只读代码库复用地图引擎：带路径/符号白名单、禁软链、共享目录优先、1.5s fail-open 与 2000 字符硬上限，仅在 `module_stage.describe()` `last_state != code` 时延迟调用 |
 | `module_scope.py` | 模块 Spec「并行边界」一节的唯一解析器；`check` 对照集成基线做只读越界检查，`validate` 供 verify-artifacts 调用；开关不是 on 时都不生效 |
 | `checkout_role.py` | 每个 checkout 的角色标记（`module <id>`／`coordinator`，存在本 checkout 的 git 目录）：读取、预览确认后写入；阶段提示只经 `role()` 读，开关不是 on 时不读；全项目的选模块与阶段不受影响 |
 | `sibling_plugins.py` | 只读本机插件记录，判断同生态插件是否安装并启用：`agent_relay_probe.py` 与检查点的 delegate 外部审查提示共用（`spec/delegate-review-hint.md`）；提示前读 delegate 的 `interface.json`，按 `>=1.0,<2.0` 校验并只取经校验的命令名（`spec/delegate-interface-check.md`） |
@@ -146,6 +147,8 @@ Proposal 与托管事项的远端读取只读；远端写入（关闭 Proposal �
 
 1.32（workflow-distillation）起新增稀缺反思沉淀轨迹与 4+1 级分流接口 `workflowDistillation`（`hooks/pattern_journal.py`，优先转交已启用 `kb` 插件的 `kb:save` 并支持 `--register-tool` 反哺学习档案），扩展 `learnedTools` `touch`/`audit`/`prune`（绝不删除用户磁盘资产），并在 `skillBridge` `doctor` 增量返回 `learnedTools.health` 与 `patternJournal` 汇总；Hook 始终纯只读。
 
+1.33（codebase-reuse-map）起新增 `.agent/config.json` 可选键 `reuseMap`（`"on"`／`"off"`，默认 `"on"`）及只读代码库复用地图契约说明；`module_stage.describe()` 仅在 `last_state != code` 的 `NEEDS_DESIGN`/`BUILDING`（非停点、非 `coordinator`）轮次延迟生成 `<=2000` 字符的共享模块符号地图，常规 `quiet-injection` 短行零扫描、零写盘。
+
 ### 规划层与运行层
 
 多模块并行分两层，交接点只有 `interface.json` 列出的这些命令和 `/map --json`：
@@ -212,7 +215,7 @@ Proposal 代码从不读它。已开工、在等外部条件的模块可以用 `
 正文的语言，结构关键字不变；恰好为 `zh-CN` 时阶段提示的说明文字也用中文，判据是 `module_stage.hint_language`，
 phase-guard 与 `session_context.py` 的位置行都向它取，其他值的提示与 0.67.0 逐字节相同）、`reviewCadence`（默认 `separate`，`combined` 时一个模块的 Spec 与 Plan 一起审）与
 `moduleConcurrency`（多模块并行开关，默认 `off`；规划层的并行规则只在 `on` 时生效，`off`、未设置、取值无效或文件无效时所有输出与
-引入开关前逐字相同）。其他代码只通过 `project_config.module_concurrency()` 读这个开关，不自己解析。
+引入开关前逐字相同）。其他代码只通过 `project_config.module_concurrency()` 读这个开关，不自己解析。`reuseMap`（默认 `on`）控制是否在 `NEEDS_DESIGN` / `BUILDING` 完整阶段提示末尾延迟附带只读代码库复用地图，由 `project_config.reuse_map_enabled()` 统一读取。
 默认事项后端有自己的位置，这里只汇总显示。
 
 ## 文件布局（File layout）

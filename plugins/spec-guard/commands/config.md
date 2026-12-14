@@ -66,9 +66,10 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 | `projectSections` | 对象：文档（`requirement`／`design`／`regression`）→ 章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置（`{}`） | 项目追加章节：新流程模块（需求文档带 `flow v2` 标记）的这几份文档在骨架章节之外必须带上这些章节，内容可以写「不涉及」；`bug`、`small` 只写一份需求文档，只要求 `requirement` 的追加章节；老模块不受影响。章节名非空、最多 40 个字符、不含换行和 `|`、`#`，同一份文档里不重复、不与骨架章节同名，每份最多 10 个；任何一条不对整个键失效。`set --value` 给 JSON 对象，先预览后确认，不需要用户原话（这是项目规矩，不是接管档位）。阶段提示在写到对应文档时列出这些章节。骨架见 `references/doc-skeletons.md` |
 | `workflow` | `off`／`strict`／`lite` | `strict` | 形态 B 工作流模式：`off` 停用形态 B 注入（优先级高于历史块与 `state.json`）；`lite` 为无阻塞轻量模式（跳过中间人工批准停点，仅开头与交付对照）；`strict` 保持完整门禁。多工作区轻量快照与交付检查可运行 `python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json` 与 `python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json` |
 | `skillBridge` | `auto`／`pipeline-only`／`off` | `auto` | 与 `agent-skills` 跨宿主融合模式（正交于 `workflow`）：`auto` 同时启用形态 A Spot 按需补位与形态 B Pipeline 动态映射；`pipeline-only` 仅保留形态 B Pipeline 阶段技能映射；`off` 停用融合。环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先级高于本项目配置 |
+| `reuseMap` | `on`／`off` | `on` | 代码库复用地图自动注入开关：在 `NEEDS_DESIGN` 与 `BUILDING` 非停点、非 `coordinator` 且 `quiet-injection` 状态变更后的完整阶段提示末尾，按共享目录优先附带只读顶层公开符号地图（`<=2000` 字符、`<=1.5s` fail-open）；设 `off` 即停用扫描与注入 |
 | `autonomyTier`、`moduleAutonomy` | — | — | 已退役（S101），不映射到接管档位：文件里还有时不生效，`show` 标为已退役，verify-artifacts 只警告；不能再 `set`，可以 `unset` 删除或用 `/spec-guard:migrate-convention` 迁移清理。`/map --json` 的 `autonomy` 字段已在 0.97.0（接口 1.25）删除 |
 
-设置了的项会在每轮阶段提示里各出现一行；`separate` 与未设置不注入任何内容。`moduleConcurrency`、`takeover`、`moduleTakeover`、`projectSections`、`designReview` 例外：取什么值都不注入，它们的效果只在相应规则的停点或读取它的插件里出现。
+设置了的项会在每轮阶段提示里各出现一行；`separate` 与未设置不注入任何内容。`moduleConcurrency`、`takeover`、`moduleTakeover`、`projectSections`、`designReview`、`reuseMap` 例外：取什么值都不注入，它们的效果只在相应规则的停点或读取它的插件里出现。
 
 只读汇总、不在这里修改的一项：
 

@@ -2120,15 +2120,32 @@ def node_rules(kind: str) -> str:
     return _read_node_section(title) if title is not None else ""
 
 
+def _lean_eligible(stage: str, node: str | None, review_step: str, role_kind: str | None) -> bool:
+    """Return True on active design/build turns outside stops, pending review prompts, and coordinator view."""
+    return stage in LEAN_GUARD_STAGES and node is None and not review_step and role_kind != "coordinator"
+
+
 def lean_guard_block(stage: str, node: str | None, review_step: str, role_kind: str | None, zh: bool) -> str:
     """Attach the lean-implementation guard in NEEDS_DESIGN / BUILDING (strict and lite), off stops and coordinator."""
-    if stage not in LEAN_GUARD_STAGES or node is not None or review_step or role_kind == "coordinator":
+    if not _lean_eligible(stage, node, review_step, role_kind):
         return ""
     section = _read_node_section(LEAN_GUARD_TITLE)
     if not section:
         return ""
     label = "极简实现护栏：" if zh else "Lean implementation guard:"
     return "\n\n%s\n\n%s" % (label, section.rstrip("\n"))
+
+
+def _reuse_map_block(root: Path, info: dict) -> str:
+    """Lazy-build the reuse map only on full-output design/build turns when `reuseMap` is enabled."""
+    if not info.get("reuse_map_eligible"):
+        return ""
+    from project_config import reuse_map_enabled
+    if not reuse_map_enabled(root):
+        return ""
+    from reuse_map import build_map
+    block = build_map(root, zh=bool(info.get("zh")))
+    return "\n\n" + block if block else ""
 
 
 def stop_rules_block(kind: str | None, zh: bool) -> str:
@@ -2841,10 +2858,10 @@ def describe(root: Path, host: str | None = None,
     info: dict = {}
     text = _describe_body(root, host, info)
     if state_extra is None or "facts" not in info:
-        return text
+        return text + _reuse_map_block(root, info)
     code = state_key(*info["facts"], state_extra)
     if last_state != code:
-        return text + "\n\n" + STATE_MARK % code
+        return text + _reuse_map_block(root, info) + "\n\n" + STATE_MARK % code
     return brief_line(root, info["stage"], info["module"], info["open"], code, info["zh"])
 
 
@@ -3504,7 +3521,8 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                       + ([sr_fact] if sr_fact else [])
                       + ([sk_line] if sk_line else [])
                       + ([au_fact] if au_fact else []) + ([vf_fact] if vf_fact else []),
-                stage=stage, module=module, open=current["open"], zh=zh)
+                stage=stage, module=module, open=current["open"], zh=zh,
+                reuse_map_eligible=_lean_eligible(stage, node, review_step, role_kind))
     if zh:
         return ("当前阶段: **%s**\n\n- 能力图: 已有\n- 当前模块: `%s`（%s）\n%s\n%s\n建议下一步: %s%s%s"
                 % (stage, module, "Build order 中下一个" if source == "next in Build order" else source, counts,
