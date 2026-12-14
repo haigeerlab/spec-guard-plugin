@@ -72,7 +72,7 @@ plugins/spec-guard/
    未关闭事项），不输出阶段摘要（启用了约定的项目，随后的 `UserPromptSubmit` 会给）；只有账本、没有启用约定的项目同样出这一句；
    没有账本或指向失效时静默。钩子只判断这个文件在不在，不读账本内容、不调 Epiq，提醒的 JSON 手写，不靠 python3 生成。
    压缩后的核对提醒在有账本时也补上账本里的这类事项，没有账本时不变；只有账本的项目压缩后只出账本版本的核对提醒，不带阶段内容。
-2. `phase-guard.sh` 判断形态 B 激活信号：`.agent/config.json` 中显式声明 `workflow: "strict" | "lite"`，或 `CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的 `.agent/state.json`（`.agent/config.json` 中 `workflow: "off"` 优先级更高，可强制停用形态 B）。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`，以及项目根（或输入 cwd 所在 git 仓库根）有没有本地事项账本 `.epiq/project.json`：都没有时，仅在 `UserPromptSubmit` 且 `skillBridge` 为 `auto`（默认）并命中 `agent-skills` 高置信单点（Spot）意图时通过 `skill_router.py spot` 注入 1–2 行按需引导；`SessionStart`、未安装 `agent-skills`、短输入或非 Spot 命中仍静默退出 0（先用 bash 内建快速判定，不启动多余进程）。只有账本时
+2. `phase-guard.sh` 判断形态 B 激活信号：`.agent/config.json` 中显式声明 `workflow: "strict" | "lite"`，或 `CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的 `.agent/state.json`（`.agent/config.json` 中 `workflow: "off"` 优先级更高，可强制停用形态 B）。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`，以及项目根（或输入 cwd 所在 git 仓库根）有没有本地事项账本 `.epiq/project.json`：都没有时，仅在 `UserPromptSubmit` 且 `skillBridge` 为 `auto`（默认）并命中 `agent-skills`、`learned-tools`、感官/领域感知或 V3 显式高信号反思沉淀之一时通过 `skill_router.py spot` 注入 1–2 行按需引导（未安装 `agent-skills` 时对应 Spot 路由跳过，但独立感官/领域感知与 V3 显式反思仍照常生效）；`SessionStart`、禁用 `skillBridge`、短输入或全部均未命中时静默退出 0（先用 bash 内建快速判定，不启动多余进程）。只有账本时
    只出账本提醒，不出阶段内容：别的会话转来消息的那一轮（提示词以 `<cross-session-message ` 开头，在 bash 里判）出一行记账提醒，
    其余 `UserPromptSubmit` 轮次按同样条件按需走 Spot 快路径或退出 0；指向文件有且有效、目标自己带形态 B 激活信号时，改以目标为项目根继续，并在注入里多一行
    `Linked project`；指向文件有但失效（格式无效、目标不存在、目标未启用）时输出一行诊断。会话目录自己已启用时不读指向文件，

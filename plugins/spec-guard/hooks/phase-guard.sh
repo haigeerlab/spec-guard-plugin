@@ -576,8 +576,10 @@ _extract_prompt_for_prefilter() {  # $1=raw hook json; sets _PF_TEXT, returns 1 
     _PF_TEXT="${BASH_REMATCH[1]}"
   elif [[ $payload =~ $pu_re ]]; then
     _PF_TEXT="${BASH_REMATCH[1]}"
+    case "$_PF_TEXT" in *'\') _PF_TEXT=""; return 0 ;; esac
   elif [[ $payload =~ $lu_re ]]; then
     _PF_TEXT="${BASH_REMATCH[1]}"
+    case "$_PF_TEXT" in *'\') _PF_TEXT=""; return 0 ;; esac
   fi
   case "$_PF_TEXT" in
     *'\u'*)

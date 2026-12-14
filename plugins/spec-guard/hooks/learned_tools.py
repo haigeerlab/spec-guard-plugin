@@ -449,8 +449,7 @@ def upsert_adopted_locked(
     note: str,
     *,
     preserve_usage: bool = False,
-    confirm: bool = True,
-    path: Path | None = None,
+    confirm: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Validate and preview/atomically adopt or update one entry (usable by V3 journal linking)."""
     clean_id = _validate_id(eid, "id")
@@ -459,7 +458,7 @@ def upsert_adopted_locked(
     clean_tool = _validate_tool(tool)
     clean_triggers = _validate_triggers(triggers)
     clean_note = sanitize_text(note)
-    target = path if path is not None else store_path()
+    target = store_path()
     now_str = format_utc(utc_now())
 
     if not confirm:

@@ -3013,6 +3013,25 @@ class WorkflowDistillationTests(HostFixture):
         )
         self.assertEqual(codex_aud["items"][0]["issues"], [])
 
+        # Single-entry official MCP overlap check isolated from duplicate domain entries
+        with mock.patch.dict(os.environ, {"PATH": str(fake_bin)}, clear=False):
+            single_mcp_aud = learned_tools.audit_store(
+                {
+                    "schemaVersion": 1,
+                    "entries": [{
+                        "id": "single-cf-cli", "domain": "cloudflare", "status": "adopted", "kind": "cli",
+                        "tool": "my-present-cli", "triggers": ["cf"], "note": "", "cooldownUntil": None,
+                        "createdAt": recent_ts, "updatedAt": recent_ts, "lastUsedAt": recent_ts, "hitCount": 1,
+                    }],
+                },
+                self.project,
+                "claude",
+                {"mcps": {"cloudflare": "configured"}, "agent_skills": {"skills": {}}, "companions": {}},
+                now=fixed_now,
+            )
+            self.assertEqual(single_mcp_aud["items"][0]["issues"], ["overlap"])
+            self.assertIn("mcp:cloudflare", single_mcp_aud["items"][0]["overlapWith"])
+
     def test_v3_hook_zero_subprocess_cold_start_and_high_signal_gate(self):
         # Put corrupt text / "candidate" string into journal.json — normal prompts must stay at 0 python3 and 0 wc launches
         pj_dir = self.tmp / "sg-state" / "pattern-journal"
@@ -3030,6 +3049,7 @@ class WorkflowDistillationTests(HostFixture):
 
         env = os.environ.copy()
         env["SPEC_GUARD_HOST"] = "claude"
+        env["SPEC_GUARD_SKILL_BRIDGE"] = "auto"
         env["PATH"] = f"{spy_bin}:{env.get('PATH', '')}"
 
         # Unit test prompt -> 0 python3, 0 wc
@@ -3084,8 +3104,8 @@ class WorkflowDistillationTests(HostFixture):
         self.assertEqual(p_bare.stdout.strip(), "")
         self.assertFalse(wc_cnt.exists())
 
-        # High-value signal prompt -> emits distill-reflect (or candidate id) cleanly, including "这次踩了不少坑" without agent-skills
-        for sig_prompt in ("今天部署脚本踩坑绕弯半天才通，帮我复盘一下", "这次踩了不少坑"):
+        # High-value signal prompt -> emits distill-reflect (or candidate id) cleanly, including escaped quotes & "这次踩了不少坑"
+        for sig_prompt in ("今天部署脚本踩坑绕弯半天才通，帮我复盘一下", "这次踩了不少坑", '把"登录"写成 SOP'):
             py_cnt.unlink(missing_ok=True)
             p_sig = subprocess.run(
                 ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
@@ -3116,7 +3136,7 @@ class WorkflowDistillationTests(HostFixture):
         (self.project / ".agent").mkdir(exist_ok=True)
         (self.project / ".agent" / "config.json").write_text('{"version":1,"skillBridge":"off"}', encoding="utf-8")
         out_off = io.StringIO()
-        with contextlib.redirect_stdout(out_off):
+        with mock.patch.dict(os.environ, {"SPEC_GUARD_SKILL_BRIDGE": ""}, clear=False), contextlib.redirect_stdout(out_off):
             skill_router.main(["spot", "--project", str(self.project), "--host", "claude", "--prompt", "沉淀成 SOP", "--json"])
         self.assertEqual(json.loads(out_off.getvalue())["lines"], [])
 
