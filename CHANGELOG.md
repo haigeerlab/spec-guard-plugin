@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.109.0] - 2026-12-15
+
+### 新增与能力演进
+
+- **调整 `strict + autopilot` 停点为里程碑粒度并放行同里程碑内普通模块连续推进（PR `#565`）。**
+  - `milestone_blocking()` 改为仅 `workflow: "lite"` 返回 `False`，`strict + autopilot` 下归属可读用法草案里程碑的非重要普通模块免去逐模块确认与单模块 `final-gate` 停点，统一在里程碑末尾 `milestone-stop` 验收，同时完整保留 `overall_wait()`、`important`、`T3/T4`、`mid-gate` 与 `scope_overreach()` 急停红线；同步更新 `map_view.py`、`interface.json`、`workflow-checkpoints.md` 与 `node-rules.md`。
+
+### 修复与体验优化
+
+- **三宿主融合减法修债、降噪与 Plan Mode 只读防撞墙（PR `#564`）。**
+  - 清理 `plugins/spec-guard/registry/host-profiles.json` 未消费字段与本机环境偏好，修复 Codex Skill 调用模板 `@{id}` → `${id}`。
+  - 在 `plugins/spec-guard/hooks/skill_router.py` 渲染 `overrides.note`、收窄 `sensing-policy.json` / `phase-guard.sh` V2 预筛（移除 `droid` 与裸 `\bpr\b` 误触且保留常规单测/Git Spot 路由），并在 `.github/autopilot.yml` 或 `.gitlab/autopilot.yml` 生效时抑制重复 `distill-reflect`。
+  - 在 `phase-guard.sh` 与 `module_stage.py` 识别 Claude `permission_mode == "plan"` 切换只读 Plan Mode 防撞墙文案，并为 AGY / Codex 补充两阶段 `宿主 Plan Mode` 提示。
+
 ## [0.108.0] - 2026-12-15
 
 ### 新增与能力演进
