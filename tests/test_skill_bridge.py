@@ -38,6 +38,7 @@ def _load_hook_module(name: str):
 sibling_plugins = _load_hook_module("sibling_plugins")
 skill_router = _load_hook_module("skill_router")
 learned_tools = _load_hook_module("learned_tools")
+pattern_journal = _load_hook_module("pattern_journal")
 
 EXPECTED_26_SKILLS = {
     "using-agent-skills",
@@ -2613,6 +2614,424 @@ class ToolSensingLearningTests(HostFixture):
             ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
             self.assertIn(expected_marker, ctx, prompt_txt)
             self.assertEqual(len(py_cnt.read_text(encoding="utf-8").splitlines()), 1, prompt_txt)
+
+
+class WorkflowDistillationTests(HostFixture):
+    """V3 workflow-distillation: pattern journal, kb:save delegation, audit/prune metabolism, and cold-start safety."""
+
+    @staticmethod
+    def _run_pj(*args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                rc = pattern_journal.main(list(args))
+            except SystemExit as exc:
+                rc = int(exc.code) if isinstance(exc.code, int) else 2
+        return rc, out.getvalue(), err.getvalue()
+
+    @staticmethod
+    def _install_kb(fixture: HostFixture, host: str, enabled: bool) -> None:
+        if host == "claude":
+            kb_dir = fixture.claude / "plugins" / "cache" / "kb-plugin"
+            (kb_dir / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+            fixture.write_json(kb_dir / ".claude-plugin" / "plugin.json", {"name": "kb", "version": "1.0.0"})
+            fixture.write_json(fixture.claude / "plugins" / "installed_plugins.json", {
+                "plugins": {"kb@kb-mkt": [{"installPath": str(kb_dir)}]}
+            })
+            fixture.write_json(fixture.claude / "settings.json", {
+                "enabledPlugins": {"kb@kb-mkt": enabled}
+            })
+        elif host == "codex":
+            kb_dir = fixture.codex / "plugins" / "cache" / "kb-mkt" / "kb" / "1.0.0"
+            (kb_dir / ".codex-plugin").mkdir(parents=True, exist_ok=True)
+            fixture.write_json(kb_dir / ".codex-plugin" / "plugin.json", {"name": "kb", "version": "1.0.0"})
+            fixture.codex.mkdir(parents=True, exist_ok=True)
+            (fixture.codex / "config.toml").write_text(
+                f'[plugins."kb@kb-mkt"]\nenabled = {"true" if enabled else "false"}\n',
+                encoding="utf-8",
+            )
+        else:
+            kb_dir = fixture.agy / "plugins" / "kb"
+            (kb_dir / ".antigravity-plugin").mkdir(parents=True, exist_ok=True)
+            fixture.write_json(kb_dir / ".antigravity-plugin" / "plugin.json", {"name": "kb", "version": "1.0.0"})
+            if not enabled:
+                fixture.write_json(fixture.agy / "config.json", {"plugins": {"kb": {"enabled": False}}})
+            else:
+                fixture.write_json(fixture.agy / "config.json", {"plugins": {"kb": {"enabled": True}}})
+
+    def test_pattern_journal_cli_preview_confirm_and_safety_boundaries(self):
+        # Zero subprocess inside new module
+        pj_src = (HOOKS_DIR / "pattern_journal.py").read_text(encoding="utf-8")
+        self.assertNotIn("import subprocess", pj_src)
+        self.assertNotIn("import urllib", pj_src)
+
+        jdir = self.tmp / "sg-state" / "pattern-journal"
+        jfile = jdir / "journal.json"
+
+        # Abbreviated --conf must fail (allow_abbrev=False)
+        rc_abb, _o, _e = self._run_pj(
+            "record", "--id", "auth-pitfall", "--signal", "workaround",
+            "--summary", "SSO cookie issue", "--trigger", "cookie", "--conf",
+        )
+        self.assertEqual(rc_abb, 2)
+        self.assertFalse(jfile.exists())
+
+        # Preview writes nothing
+        rc_prev, out_prev, _e = self._run_pj(
+            "record", "--id", "auth-pitfall", "--signal", "workaround",
+            "--summary", "SSO cookie issue", "--trigger", "cookie", "--json",
+        )
+        self.assertEqual(rc_prev, 0)
+        self.assertFalse(json.loads(out_prev)["written"])
+        self.assertFalse(jfile.exists())
+
+        # Confirmed write succeeds and persists
+        rc_ok, out_ok, _e = self._run_pj(
+            "record", "--id", "auth-pitfall", "--signal", "workaround",
+            "--summary", "SSO cookie issue", "--trigger", "cookie", "--confirm", "--json",
+        )
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue(json.loads(out_ok)["written"])
+        self.assertTrue(jfile.is_file())
+
+        # State inside git repo rejected
+        repo_dir = self.tmp / "repo-pj"
+        (repo_dir / ".git").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": str(repo_dir / "state")}, clear=False):
+            rc_git, _o, _e = self._run_pj(
+                "record", "--id", "x", "--signal", "repeat", "--summary", "s", "--trigger", "t", "--confirm", "--json"
+            )
+            self.assertEqual(rc_git, 2)
+            self.assertFalse((repo_dir / "state").exists())
+
+        # Oversized rejection on both preview & confirm (start from empty store so oversize triggers on write serialize)
+        jfile.unlink()
+        with mock.patch.object(pattern_journal, "MAX_STORE_BYTES", 220):
+            rc_p, out_p, _e = self._run_pj(
+                "record", "--id", "big-note", "--signal", "repeat", "--summary", "x" * 100, "--trigger", "t", "--json"
+            )
+            self.assertEqual(rc_p, 2)
+            self.assertEqual(json.loads(out_p)["error"], "oversized-store")
+            rc_c, out_c, _e = self._run_pj(
+                "record", "--id", "big-note", "--signal", "repeat", "--summary", "x" * 100, "--trigger", "t", "--confirm", "--json"
+            )
+            self.assertEqual(rc_c, 2)
+            self.assertEqual(json.loads(out_c)["error"], "oversized-store")
+
+        # Write readback verification mismatch -> exit 4
+        with mock.patch.object(pattern_journal, "_read_store_checked", side_effect=[
+            (pattern_journal._empty_store(), [], False),
+            (pattern_journal._empty_store(), ["invalid-store:pattern-journal:json"], True),
+        ]):
+            rc_rb, out_rb, _e = self._run_pj(
+                "record", "--id", "rb-fail", "--signal", "repeat", "--summary", "s", "--trigger", "t", "--confirm", "--json"
+            )
+            self.assertEqual(rc_rb, 4)
+            self.assertEqual(json.loads(out_rb)["error"], "write-verify-failed")
+
+        # FIFO non-blocking check
+        fifo_dir = self.tmp / "fifo-pj" / "pattern-journal"
+        fifo_dir.mkdir(parents=True)
+        os.mkfifo(fifo_dir / "journal.json")
+        with mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": str(self.tmp / "fifo-pj")}, clear=False):
+            t0 = time.monotonic()
+            st, diags = pattern_journal.load_journal()
+            self.assertLess(time.monotonic() - t0, 1.0)
+            self.assertEqual(st["entries"], [])
+            self.assertIn("invalid-store:pattern-journal:not-regular-file", diags)
+
+    def test_plan_three_hosts_kb_states_and_4plus1_levels(self):
+        # Omitted --level -> model-forward guide only (zero writes)
+        rc_g, out_g, _e = self._run_pj("plan", "--host", "claude", "--project", str(self.project), "--json")
+        self.assertEqual(rc_g, 0)
+        g_data = json.loads(out_g)
+        self.assertEqual(g_data["mode"], "guide")
+        self.assertFalse(g_data["written"])
+        self.assertEqual(set(g_data["levels"]), {"kb", "sop", "skill", "script", "mcp-proposal"})
+
+        # Check kb three states (absent, disabled, enabled) across all 3 hosts
+        for host in ("claude", "codex", "agy"):
+            fix_absent = HostFixture()
+            fix_absent.setUp()
+            try:
+                with mock.patch.dict(os.environ, {
+                    "CLAUDE_CONFIG_DIR": str(fix_absent.claude),
+                    "CODEX_HOME": str(fix_absent.codex),
+                    "ANTIGRAVITY_CONFIG_DIR": str(fix_absent.agy),
+                }):
+                    p_abs = pattern_journal.plan_distillation("kb", project=fix_absent.project, host=host, summary="pitfall")
+                    self.assertEqual(p_abs["kbPluginState"], "absent")
+                    self.assertIsNone(p_abs["delegateTo"])
+                    self.assertIn("markdownDraft", p_abs)
+
+                    self._install_kb(fix_absent, host, enabled=False)
+                    p_dis = pattern_journal.plan_distillation("kb", project=fix_absent.project, host=host, summary="pitfall")
+                    self.assertEqual(p_dis["kbPluginState"], "disabled")
+                    self.assertIsNone(p_dis["delegateTo"])
+                    self.assertIn("markdownDraft", p_dis)
+
+                    self._install_kb(fix_absent, host, enabled=True)
+                    p_en = pattern_journal.plan_distillation("kb", project=fix_absent.project, host=host, summary="pitfall")
+                    self.assertEqual(p_en["kbPluginState"], "enabled")
+                    self.assertEqual(p_en["delegateTo"], "kb:save")
+                    self.assertNotIn("markdownDraft", p_en)
+            finally:
+                fix_absent.doCleanups()
+
+        # sop / skill / script / mcp-proposal checks (zero disk writes)
+        for lvl in ("sop", "skill", "script"):
+            rc_l, out_l, _e = self._run_pj("plan", "--level", lvl, "--host", "agy", "--project", str(self.project), "--json")
+            self.assertEqual(rc_l, 0)
+            d = json.loads(out_l)
+            self.assertIn("communityFirstHint", d)
+            self.assertFalse(d["written"])
+        rc_m, out_m, _e = self._run_pj("plan", "--level", "mcp-proposal", "--host", "codex", "--project", str(self.project), "--json")
+        self.assertEqual(rc_m, 0)
+        dm = json.loads(out_m)
+        self.assertFalse(dm["codeGenerationAllowed"])
+        self.assertIn("proposalDraft", dm)
+        self.assertFalse(dm["written"])
+
+    def test_mark_distilled_cross_store_failures_and_idempotent_retry(self):
+        self.assertEqual(self._run_pj(
+            "record", "--id", "cf-deploy-sop", "--signal", "repeat",
+            "--summary", "Always validate wrangler routes", "--trigger", "wrangler", "--confirm", "--json"
+        )[0], 0)
+
+        # Case 1: Step 1 (learned-tools) fails on capacity -> journal stays candidate
+        with mock.patch.object(learned_tools, "MAX_ENTRIES", 0):
+            rc_cap, out_cap, _e = self._run_pj(
+                "mark-distilled", "--id", "cf-deploy-sop", "--level", "sop", "--artifact", "docs/cf-sop.md",
+                "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler", "--confirm", "--json",
+            )
+            self.assertEqual(rc_cap, 2)
+            self.assertEqual(json.loads(out_cap)["error"], "capacity-reached")
+        pj_after_cap, _ = pattern_journal.load_journal()
+        self.assertEqual(pj_after_cap["entries"][0]["status"], "candidate")
+
+        # Pre-seed learned-tools with hitCount=4 and preserved lastUsedAt
+        self.assertEqual(LearnedToolsCliTests._run_cli(
+            "adopt", "--id", "cf-deploy-sop", "--domain", "cloudflare", "--kind", "cli",
+            "--tool", "wrangler", "--trigger", "wrangler", "--confirm", "--json"
+        )[0], 0)
+        for _ in range(4):
+            self.assertEqual(LearnedToolsCliTests._run_cli("touch", "--id", "cf-deploy-sop", "--confirm", "--json")[0], 0)
+        lt_before, _ = learned_tools.load_store()
+        saved_hits = lt_before["entries"][0]["hitCount"]
+        saved_last_used = lt_before["entries"][0]["lastUsedAt"]
+        self.assertEqual(saved_hits, 4)
+
+        # Case 2: Step 2 (journal write) fails -> partial success diagnostic emitted, retry is idempotent
+        with mock.patch.object(pattern_journal, "_atomic_write_store", side_effect=OSError("disk full")):
+            rc_p2, out_p2, _e = self._run_pj(
+                "mark-distilled", "--id", "cf-deploy-sop", "--level", "sop", "--artifact", "docs/cf-sop.md",
+                "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler", "--confirm", "--json",
+            )
+            self.assertEqual(rc_p2, 2)
+            d_p2 = json.loads(out_p2)
+            self.assertTrue(d_p2["learnedToolsUpdated"])
+            self.assertFalse(d_p2["journalUpdated"])
+
+        # Retry cleanly -> journal becomes distilled, learned-tools remains 1 entry with preserved hitCount & lastUsedAt
+        rc_retry, out_retry, _e = self._run_pj(
+            "mark-distilled", "--id", "cf-deploy-sop", "--level", "sop", "--artifact", "docs/cf-sop.md",
+            "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler", "--confirm", "--json",
+        )
+        self.assertEqual(rc_retry, 0)
+        self.assertTrue(json.loads(out_retry)["written"])
+        pj_final, _ = pattern_journal.load_journal()
+        self.assertEqual(pj_final["entries"][0]["status"], "distilled")
+        lt_after, _ = learned_tools.load_store()
+        self.assertEqual(len(lt_after["entries"]), 1)
+        self.assertEqual(lt_after["entries"][0]["hitCount"], saved_hits)
+        self.assertEqual(lt_after["entries"][0]["lastUsedAt"], saved_last_used)
+
+    def test_learned_tools_audit_overlap_touch_and_prune_concurrency_safety(self):
+        # Create dummy user asset on disk to assert prune never deletes user files
+        user_skill = self.project / ".claude" / "skills" / "custom-sop" / "SKILL.md"
+        user_skill.parent.mkdir(parents=True, exist_ok=True)
+        user_skill.write_text("# custom\n", encoding="utf-8")
+
+        # Configure official cloudflare MCP on claude to trigger single-entry overlap with cli:custom-cf
+        self.write_json(self.project / ".mcp.json", {"mcpServers": {"cloudflare": {"command": "npx"}}})
+        old_ts = "2020-01-01T00:00:00Z"
+        past_cd = "2020-01-01T00:00:00Z"
+        tools_file = self.tmp / "sg-state" / "learned-tools" / "tools.json"
+        tools_file.parent.mkdir(parents=True, exist_ok=True)
+        tools_file.write_text(json.dumps({
+            "schemaVersion": 1,
+            "entries": [
+                {
+                    "id": "stale-python", "domain": "custom-py", "status": "adopted", "kind": "cli",
+                    "tool": Path(sys.executable).name, "triggers": ["py"], "note": "", "cooldownUntil": None,
+                    "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 2,
+                },
+                {
+                    "id": "missing-cli", "domain": "custom-miss", "status": "adopted", "kind": "cli",
+                    "tool": "definitely-missing-cli-xyz-999", "triggers": ["xyz"], "note": "", "cooldownUntil": None,
+                    "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 0,
+                },
+                {
+                    "id": "old-cf-cli", "domain": "cloudflare", "status": "adopted", "kind": "cli",
+                    "tool": Path(sys.executable).name, "triggers": ["cf"], "note": "", "cooldownUntil": None,
+                    "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+                    "lastUsedAt": "2026-12-14T00:00:00Z", "hitCount": 1,
+                },
+                {
+                    "id": "expired-cool", "domain": "figma", "status": "dismissed", "kind": "mcp",
+                    "tool": "none", "triggers": ["figma"], "note": "", "cooldownUntil": past_cd,
+                    "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": None, "hitCount": 0,
+                },
+            ],
+        }), encoding="utf-8")
+
+        rc_aud, out_aud = LearnedToolsCliTests._run_cli(
+            "audit", "--host", "claude", "--project", str(self.project), "--json"
+        )
+        self.assertEqual(rc_aud, 0)
+        aud = out_aud
+        self.assertEqual(aud["summary"]["missingTool"], 1)
+        self.assertGreaterEqual(aud["summary"]["stale"], 2)
+        self.assertEqual(aud["summary"]["expiredDismiss"], 1)
+        self.assertGreaterEqual(aud["summary"]["overlap"], 1)
+        by_id = {x["id"]: x for x in aud["items"]}
+        self.assertIn("overlap", by_id["old-cf-cli"]["issues"])  # single still-usable entry overlapping configured official MCP!
+        self.assertEqual(by_id["expired-cool"]["issues"], ["expired-dismiss"])
+
+        # Preview prune (default excludes overlap unless requested)
+        rc_pr, out_pr = LearnedToolsCliTests._run_cli(
+            "prune", "--host", "claude", "--project", str(self.project), "--json"
+        )
+        self.assertEqual(rc_pr, 0)
+        pr_prev = out_pr
+        self.assertFalse(pr_prev["written"])
+        self.assertIn("stale-python", pr_prev["candidateIds"])
+        self.assertIn("missing-cli", pr_prev["candidateIds"])
+        self.assertIn("expired-cool", pr_prev["candidateIds"])
+
+        # confirm without --ids must reject
+        rc_noid, _o = LearnedToolsCliTests._run_cli(
+            "prune", "--host", "claude", "--project", str(self.project), "--confirm", "--json"
+        )
+        self.assertEqual(rc_noid, 2)
+
+        # Concurrent touch refreshes stale-python to healthy + concurrent new stale item stale-new added
+        self.assertEqual(LearnedToolsCliTests._run_cli("touch", "--id", "stale-python", "--confirm", "--json")[0], 0)
+        cur_after_touch, _ = learned_tools.load_store()
+        cur_after_touch["entries"].append({
+            "id": "stale-new", "domain": "custom-new", "status": "adopted", "kind": "cli",
+            "tool": "definitely-missing-cli-xyz-999", "triggers": ["new"], "note": "", "cooldownUntil": None,
+            "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 0,
+        })
+        tools_file.write_text(json.dumps(cur_after_touch), encoding="utf-8")
+
+        # Confirm with previewed --ids only -> spares refreshed stale-python AND spares unpreviewed stale-new
+        bound_ids = ",".join(pr_prev["candidateIds"])
+        rc_cf, out_cf = LearnedToolsCliTests._run_cli(
+            "prune", "--host", "claude", "--project", str(self.project), "--ids", bound_ids, "--confirm", "--json"
+        )
+        self.assertEqual(rc_cf, 0)
+        cf_data = out_cf
+        self.assertTrue(cf_data["written"])
+        self.assertEqual(cf_data["skippedHealthyIds"], ["stale-python"])
+        self.assertCountEqual(cf_data["removedIds"], ["missing-cli", "expired-cool"])
+        remaining_ids = {e["id"] for e in learned_tools.load_store()[0]["entries"]}
+        self.assertEqual(remaining_ids, {"stale-python", "old-cf-cli", "stale-new"})
+        self.assertTrue(user_skill.is_file())
+
+    def test_v3_hook_zero_subprocess_cold_start_and_high_signal_gate(self):
+        # Put corrupt text / "candidate" string into journal.json — normal prompts must stay at 0 python3 and 0 wc launches
+        pj_dir = self.tmp / "sg-state" / "pattern-journal"
+        pj_dir.mkdir(parents=True, exist_ok=True)
+        (pj_dir / "journal.json").write_text('{"corrupt": "candidate"', encoding="utf-8")
+
+        spy_bin = self.tmp / "spy-bin"
+        spy_bin.mkdir()
+        py_cnt = self.tmp / "py-v3.txt"
+        wc_cnt = self.tmp / "wc-v3.txt"
+        (spy_bin / "python3").write_text(f"#!/bin/sh\necho x >> '{py_cnt}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        (spy_bin / "wc").write_text(f"#!/bin/sh\necho x >> '{wc_cnt}'\nexec /usr/bin/wc \"$@\"\n", encoding="utf-8")
+        os.chmod(spy_bin / "python3", 0o755)
+        os.chmod(spy_bin / "wc", 0o755)
+
+        env = os.environ.copy()
+        env["SPEC_GUARD_HOST"] = "claude"
+        env["PATH"] = f"{spy_bin}:{env.get('PATH', '')}"
+
+        # Unit test prompt -> 0 python3, 0 wc
+        p_ut = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下 Docker 解析器的单元测试"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_ut.returncode, 0)
+        self.assertEqual(p_ut.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+        self.assertFalse(wc_cnt.exists())
+
+        # Valid journal with "candidate" string in summary -> normal prompt still 0 python3 & 0 wc
+        (pj_dir / "journal.json").write_text(json.dumps({
+            "schemaVersion": 1,
+            "entries": [{
+                "id": "demo", "signal": "repeat", "level": None, "status": "candidate",
+                "triggers": ["发布脚本"], "summary": "has candidate word in summary",
+                "artifactRef": "", "cooldownUntil": None, "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+            }],
+        }), encoding="utf-8")
+        p_norm = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "把局部变量 foo 改成 bar"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_norm.returncode, 0)
+        self.assertEqual(p_norm.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+        self.assertFalse(wc_cnt.exists())
+
+        # Bare "复盘一下" without candidate trigger or high-value signal -> silent (no popup)
+        p_bare = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "复盘一下"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_bare.returncode, 0)
+        self.assertEqual(p_bare.stdout.strip(), "")
+        self.assertFalse(wc_cnt.exists())
+
+        # High-value signal prompt -> emits distill-reflect (or candidate id) cleanly
+        py_cnt.unlink(missing_ok=True)
+        p_sig = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "今天部署脚本踩坑绕弯半天才通，帮我复盘一下"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_sig.returncode, 0, p_sig.stderr)
+        ctx = json.loads(p_sig.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("<!-- sg-spot: distill-", ctx)
+        self.assertFalse(wc_cnt.exists())
+
+        # Doctor JSON + format check + spot --json compatibility + skillBridge=off
+        rep = skill_router.doctor(self.project, "claude")
+        self.assertIn("health", rep["learnedTools"])
+        self.assertIn("patternJournal", rep)
+        self.assertEqual(rep["patternJournal"]["candidate"], 1)
+        self.assertIn("沉淀轨迹账本", skill_router.format_doctor_text(rep, zh=True))
+        self.assertIn("patternJournal:", skill_router.format_doctor_text(rep, zh=False))
+
+        # spot --json keeps legacy keys/types & respects skillBridge=off
+        out_spot = io.StringIO()
+        with contextlib.redirect_stdout(out_spot):
+            skill_router.main(["spot", "--project", str(self.project), "--host", "claude", "--prompt", "hello", "--json"])
+        sp_data = json.loads(out_spot.getvalue())
+        self.assertEqual(sp_data["distillation"], [])
+        self.assertEqual(sp_data["matched"], [])
+
+        (self.project / ".agent").mkdir(exist_ok=True)
+        (self.project / ".agent" / "config.json").write_text('{"version":1,"skillBridge":"off"}', encoding="utf-8")
+        out_off = io.StringIO()
+        with contextlib.redirect_stdout(out_off):
+            skill_router.main(["spot", "--project", str(self.project), "--host", "claude", "--prompt", "沉淀成 SOP", "--json"])
+        self.assertEqual(json.loads(out_off.getvalue())["lines"], [])
 
 
 if __name__ == "__main__":

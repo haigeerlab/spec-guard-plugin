@@ -633,6 +633,21 @@ has_adopted_learned_tools() {  # pure bash 3.2 bounded regular-file check for lo
   return 1
 }
 
+raw_may_match_distill() {  # $1=raw hook json; pure bash 3.2 zero-subprocess prefilter for V3 distillation
+  local _PF_TEXT=""
+  _extract_prompt_for_prefilter "${1:-}" || return 1
+  [ -n "$_PF_TEXT" ] || return 0
+  case "$_PF_TEXT" in
+    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
+      return 1 ;;
+  esac
+  case "$_PF_TEXT" in
+    *沉淀*|*复盘*|*踩坑*|*总反复*|*老出错*|*老是出错*|*记住这个坑*|*总结成*|*写成SOP*|*写成sop*|*写成Skill*|*写成skill*|*写成脚本*|*[dD][iI][sS][tT][iI][lL][lL]*|*[rR][uU][nN][bB][oO][oO][kK]*|*[pP][oO][sS][tT][mM][oO][rR][tT][eE][mM]*)
+      return 0 ;;
+  esac
+  return 1
+}
+
 run_spot_only() {  # $1=目标项目目录 $2=hook输入
   [ -n "${2:-}" ] || return 0
   local proj="${1:-.}" shost
@@ -641,7 +656,7 @@ run_spot_only() {  # $1=目标项目目录 $2=hook输入
     *) config_skill_bridge_disabled "$proj" && return 0 ;;
   esac
   shost="$(spot_host_hint)"
-  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || raw_may_match_sensing "$2" || has_adopted_learned_tools || return 0
+  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || raw_may_match_sensing "$2" || has_adopted_learned_tools || raw_may_match_distill "$2" || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   printf '%s' "$2" | python3 -B "$HOOKDIR/skill_router.py" spot --project "$proj" --host "$shost" --hook-input --hook-output 2>/dev/null || true
 }

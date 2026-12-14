@@ -1,5 +1,5 @@
 {
-  "interface": "1.31",
+  "interface": "1.32",
   "mapView": {
     "command": [
       "python3",
@@ -776,10 +776,10 @@
     ],
     "contract": "spec/skill-bridge-core.md",
     "exitCodes": {
-      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, capabilitySummary, learnedTools, skills, capabilities}",
+      "0": "ok; stdout is {schemaVersion, host, project, agentSkills, mcpServers, mcpDiagnostics, companions, summary, capabilitySummary, learnedTools, patternJournal, skills, capabilities}",
       "2": "usage error or invalid option"
     },
-    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md); extended in 1.30 (spec/sensory-tooling-bridge.md) with sensory tooling capabilities and capabilitySummary; extended in 1.31 (spec/tool-sensing-learning.md) with learnedTools summary and entries. Read-only cross-host diagnostics without subprocesses or disk writes."
+    "notes": "since interface 1.29 (spec/skill-bridge-hooks.md); extended in 1.30 (spec/sensory-tooling-bridge.md) with sensory tooling capabilities and capabilitySummary; extended in 1.31 (spec/tool-sensing-learning.md) with learnedTools summary and entries; extended in 1.32 (spec/workflow-distillation.md) with learnedTools.health and patternJournal summary. Read-only cross-host diagnostics without subprocesses or disk writes."
   },
   "learnedTools": {
     "commands": {
@@ -831,16 +831,112 @@
         "-B",
         "hooks/learned_tools.py",
         "reset"
+      ],
+      "touch": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "touch",
+        "--id",
+        "<id>"
+      ],
+      "audit": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "audit",
+        "--json"
+      ],
+      "prune": [
+        "python3",
+        "-B",
+        "hooks/learned_tools.py",
+        "prune",
+        "--json"
       ]
     },
     "schemaVersion": 1,
     "stateDir": "~/.spec-guard/learned-tools",
-    "confirm": "adopt, dismiss, remove, and reset only preview unless --confirm is added; list is read-only",
+    "confirm": "adopt, dismiss, remove, reset, touch, and prune (--ids bound to preview) only preview unless --confirm is added; list and audit are read-only",
     "contract": "spec/tool-sensing-learning.md",
     "exitCodes": {
-      "0": "ok (list, preview, or confirmed write)",
+      "0": "ok (list, audit, preview, or confirmed write)",
       "2": "validation error, entry not found, symlink rejected, or capacity exceeded",
       "4": "readback verification mismatch after atomic write"
     }
+  },
+  "workflowDistillation": {
+    "commands": {
+      "list": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "list",
+        "--json"
+      ],
+      "plan": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "plan",
+        "--json"
+      ],
+      "record": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "record",
+        "--id",
+        "<id>",
+        "--signal",
+        "<repeat|workaround|correction>",
+        "--summary",
+        "<text>",
+        "--trigger",
+        "<phrase>"
+      ],
+      "markDistilled": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "mark-distilled",
+        "--id",
+        "<id>",
+        "--level",
+        "<kb|sop|skill|script|mcp-proposal>"
+      ],
+      "dismiss": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "dismiss",
+        "--id",
+        "<id>"
+      ],
+      "remove": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "remove",
+        "--id",
+        "<id>"
+      ],
+      "reset": [
+        "python3",
+        "-B",
+        "hooks/pattern_journal.py",
+        "reset"
+      ]
+    },
+    "schemaVersion": 1,
+    "stateDir": "~/.spec-guard/pattern-journal",
+    "confirm": "record, mark-distilled, dismiss, remove, and reset only preview unless --confirm is added; list and plan are read-only",
+    "contract": "spec/workflow-distillation.md",
+    "exitCodes": {
+      "0": "ok (list, plan, preview, or confirmed write)",
+      "2": "validation error, entry not found, symlink rejected, or capacity exceeded",
+      "4": "readback verification mismatch after atomic write"
+    },
+    "notes": "since interface 1.32 (spec/workflow-distillation.md). Read-only kb:save delegation, 4+1 distillation skeletons, and metabolic pruning bound to tools.json only."
   }
 }

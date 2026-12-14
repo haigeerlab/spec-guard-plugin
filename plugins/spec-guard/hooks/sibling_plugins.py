@@ -650,8 +650,8 @@ def _validate_toml_assignment(clean: str) -> tuple[str, list[str], str]:
     return k_raw, k_parts, v_strip
 
 
-def _codex_enabled_plugins_map(text: str) -> dict[str, list[str]]:
-    """Parse enabled `[plugins."<name>@<market>"]` or single-quoted equivalents using TOML syntax."""
+def _codex_plugins_states(text: str) -> dict[tuple[str, str], bool]:
+    """Parse `[plugins."<name>@<market>"]` enabled booleans using bounded TOML syntax."""
     states: dict[tuple[str, str], bool] = {}
     current_plugin: str | None = None
     current_market: str | None = None
@@ -681,8 +681,13 @@ def _codex_enabled_plugins_map(text: str) -> dict[str, list[str]]:
                         states[(current_plugin, current_market)] = val
     except ValueError:
         return {}
+    return states
+
+
+def _codex_enabled_plugins_map(text: str) -> dict[str, list[str]]:
+    """Parse enabled `[plugins."<name>@<market>"]` or single-quoted equivalents using TOML syntax."""
     result: dict[str, list[str]] = {}
-    for (plugin_name, market_name), is_enabled in states.items():
+    for (plugin_name, market_name), is_enabled in _codex_plugins_states(text).items():
         if is_enabled:
             result.setdefault(plugin_name, []).append(market_name)
     return result
@@ -1537,6 +1542,7 @@ def detect_companions(project, host) -> dict[str, bool]:
         "modern-web-guidance-plugin": False,
         "chrome-devtools-plugin": False,
         "context7": False,
+        "kb": False,
         "codex-browser": False,
         "codex-chrome": False,
         "codex-code-review": False,
@@ -1544,7 +1550,7 @@ def detect_companions(project, host) -> dict[str, bool]:
     if host not in ("claude", "codex", "agy"):
         return companions
     proj = Path(project)
-    names = ("delegate", "modern-web-guidance-plugin", "chrome-devtools-plugin", "context7")
+    names = ("delegate", "modern-web-guidance-plugin", "chrome-devtools-plugin", "context7", "kb")
     try:
         if host == "claude":
             enabled_set = {plugin_name for plugin_name, _root in _iter_enabled_claude_plugins(proj)}
@@ -1608,3 +1614,109 @@ def is_plugin_enabled_readonly(project, host: str, plugin: str) -> bool:
         return enabled
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def _claude_plugin_installed_disabled(proj: Path, target: str) -> bool:
+    home = _claude_home_dir()
+    record, r_state = _bounded_read_json(
+        home / "plugins" / "installed_plugins.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=home
+    )
+    if r_state == "ok" and isinstance(record, dict) and isinstance(record.get("plugins"), dict):
+        proj_real = _resolve_trusted_project(proj)
+        for key, installs in list(record["plugins"].items())[:MAX_SCAN_ENTRIES]:
+            if not isinstance(key, str) or key.split("@", 1)[0] != target or not isinstance(installs, list):
+                continue
+            for install in installs[:MAX_SCAN_ENTRIES]:
+                if not isinstance(install, dict):
+                    continue
+                scoped_raw = install.get("projectPath")
+                if scoped_raw is not None:
+                    scoped_valid = _valid_str_path(scoped_raw)
+                    if scoped_valid is None or proj_real is None:
+                        continue
+                    try:
+                        if Path(scoped_valid).resolve(strict=True) != proj_real:
+                            continue
+                    except (OSError, RuntimeError, ValueError):
+                        continue
+                return True
+    settings_candidates: list[tuple[Path, Path]] = [(home / "settings.json", home)]
+    proj_claude = _resolve_dir_within_root(proj / ".claude", proj, strict_child=True, no_symlink=True)
+    if proj_claude is not None:
+        settings_candidates.append((proj_claude / "settings.json", proj_claude))
+        settings_candidates.append((proj_claude / "settings.local.json", proj_claude))
+    for settings_path, boundary in settings_candidates:
+        data, s_state = _bounded_read_json(settings_path, max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=boundary)
+        if s_state == "ok" and isinstance(data, dict) and isinstance(data.get("enabledPlugins"), dict):
+            for key, val in data["enabledPlugins"].items():
+                if isinstance(key, str) and key.split("@", 1)[0] == target and val is False:
+                    return True
+    return False
+
+
+def _codex_plugin_installed_disabled(target: str) -> bool:
+    codex_home = _codex_home_dir()
+    text, state = _bounded_read_text(codex_home / "config.toml", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=codex_home)
+    if state == "ok" and text is not None:
+        for (plugin_name, _market), is_enabled in _codex_plugins_states(text).items():
+            if plugin_name == target and not is_enabled:
+                return True
+    plugins_dir = _resolve_dir_within_root(codex_home / "plugins", codex_home, strict_child=True)
+    cache_root = _resolve_dir_within_root(plugins_dir / "cache", plugins_dir, strict_child=True) if plugins_dir else None
+    if cache_root is None:
+        return False
+    markets, _trunc = _bounded_iterdir(cache_root)
+    for m_dir in markets:
+        resolved_m = _resolve_dir_within_root(m_dir, cache_root, strict_child=True)
+        if resolved_m is not None and _resolve_dir_within_root(resolved_m / target, resolved_m, strict_child=True) is not None:
+            return True
+    return False
+
+
+def _agy_plugin_installed_disabled(target: str) -> bool:
+    home = _agy_home_dir()
+    plugins_dir = _resolve_dir_within_root(home / "plugins", home, strict_child=True)
+    if plugins_dir is None:
+        return False
+    config, c_state = _bounded_read_json(home / "config.json", max_bytes=MAX_HOST_CONFIG_BYTES, allowed_root=home)
+    if c_state != "ok" or not isinstance(config, dict):
+        config = {}
+    entries, _trunc = _bounded_iterdir(plugins_dir)
+    for entry in entries:
+        resolved_entry = _resolve_dir_within_root(entry, plugins_dir, strict_child=True)
+        if resolved_entry is None:
+            continue
+        manifest: dict | None = None
+        for rel in (".antigravity-plugin/plugin.json", "plugin.json"):
+            m_data, m_state = _bounded_read_json(resolved_entry / rel, allowed_root=resolved_entry)
+            if m_state == "ok" and isinstance(m_data, dict):
+                manifest = m_data
+                break
+        if manifest is None:
+            continue
+        raw_name = manifest.get("name")
+        declared_name = raw_name if isinstance(raw_name, str) and raw_name.strip() else resolved_entry.name
+        if declared_name != target:
+            continue
+        disabled_override = _agy_disabled(resolved_entry, declared_name, config)
+        if disabled_override is True or (disabled_override is None and manifest.get("disabled") is True):
+            return True
+    return False
+
+
+def probe_plugin_state_readonly(project, host: str, plugin: str) -> str:
+    """Zero-subprocess read-only probe returning `'enabled'`, `'disabled'`, or `'absent'`."""
+    if not isinstance(plugin, str) or not plugin.strip() or host not in ("claude", "codex", "agy"):
+        return "absent"
+    target = plugin.strip()
+    if is_plugin_enabled_readonly(project, host, target):
+        return "enabled"
+    proj = Path(project)
+    try:
+        if host == "claude":
+            return "disabled" if _claude_plugin_installed_disabled(proj, target) else "absent"
+        if host == "codex":
+            return "disabled" if _codex_plugin_installed_disabled(target) else "absent"
+        return "disabled" if _agy_plugin_installed_disabled(target) else "absent"
+    except (OSError, RuntimeError, ValueError):
+        return "absent"

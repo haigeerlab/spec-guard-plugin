@@ -316,7 +316,7 @@ python3 "$ROOT/hooks/history-migration.py" preview "$PROJECT"
 
 ## learned-tools
 
-管理本机学习档案（`~/.spec-guard/learned-tools/tools.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:learned-tools`）：`list` 为只读；其余操作默认仅预览，取得用户确认后再加 `--confirm` 原子写盘并读回核对：
+管理本机学习档案（`~/.spec-guard/learned-tools/tools.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:learned-tools`）：`list` 与 `audit` 为只读；其余操作默认仅预览，取得用户确认后再加 `--confirm` 原子写盘并读回核对（`prune --confirm` 须绑定预览 `--ids`，且绝不删磁盘上的用户资产）：
 
 ```bash
 python3 -B "$ROOT/hooks/learned_tools.py" list [--status <all|adopted|dismissed>] [--json]
@@ -324,4 +324,21 @@ python3 -B "$ROOT/hooks/learned_tools.py" adopt --id <id> --domain <domain> --ki
 python3 -B "$ROOT/hooks/learned_tools.py" dismiss --id <id> --domain <domain> --trigger <词> [--kind <cli|skill|mcp|plugin>] [--tool <tool>] [--days <0..365>] [--note <说明>] [--confirm] [--json]
 python3 -B "$ROOT/hooks/learned_tools.py" remove --id <id> [--confirm] [--json]
 python3 -B "$ROOT/hooks/learned_tools.py" reset [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" touch --id <id> [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" audit [--host <claude|codex|agy|auto>] [--project <路径>] [--stale-days <天数>] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" prune [--category <missing-tool|stale|expired-dismiss|overlap>] [--ids <id1,id2>] [--stale-days <天数>] [--host <claude|codex|agy|auto>] [--project <路径>] [--confirm] [--json]
+```
+
+## distill
+
+管理本机沉淀轨迹账本与 4+1 级分流（`~/.spec-guard/pattern-journal/journal.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:distill`）：`list` 与 `plan` 只读；其余写入操作默认仅预览，经用户明确确认后再追加 `--confirm`：
+
+```bash
+python3 -B "$ROOT/hooks/pattern_journal.py" list [--status <all|candidate|distilled|dismissed>] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" plan [--id <id>] [--level <kb|sop|skill|script|mcp-proposal>] [--summary <摘要>] [--host <claude|codex|agy|auto>] [--project <路径>] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" record --id <id> --signal <repeat|workaround|correction> --summary <摘要> --trigger <词> [--level <kb|sop|skill|script|mcp-proposal>] [--confirm] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" mark-distilled --id <id> --level <kb|sop|skill|script|mcp-proposal> [--artifact <引用>] [--register-tool --domain <域> --kind <cli|skill|mcp|plugin> --tool <工具> [--tool-id <tid>] [--trigger <词>] [--note <说明>]] [--confirm] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" dismiss --id <id> [--days <0..365>] [--confirm] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" remove --id <id> [--confirm] [--json]
+python3 -B "$ROOT/hooks/pattern_journal.py" reset [--confirm] [--json]
 ```
