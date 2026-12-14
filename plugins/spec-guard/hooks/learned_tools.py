@@ -663,7 +663,7 @@ def audit_store(
                 mcp_state, _mname = sibling_plugins.resolve_mcp_alias_state(mcps, [tool])
                 ready = mcp_state == "configured"
             elif kind == "plugin":
-                ready = _plugin_state(tool) == "enabled"
+                ready = (companions.get(tool) is True) or (_plugin_state(tool) == "enabled")
             elif kind == "skill":
                 ready = tool in installed_skills
             if not ready:
@@ -900,9 +900,8 @@ def main(argv: list[str] | None = None) -> int:
             host = _resolve_cli_host(args.host)
             categories = list(dict.fromkeys(args.category)) if args.category else list(DEFAULT_PRUNE_CATEGORIES)
             requested_ids = _parse_ids_arg(args.ids)
-            snap = _probe_host_snapshot(args.project, host)
 
-            def _select_prune(cur: dict[str, Any], bound_ids: list[str] | None) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
+            def _select_prune(cur: dict[str, Any], bound_ids: list[str] | None, snap: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
                 audit_res = audit_store(cur, args.project, host, snap, stale_days=args.stale_days)
                 by_id = {item["id"]: item for item in audit_res["items"]}
                 candidates: list[str] = []
@@ -913,9 +912,7 @@ def main(argv: list[str] | None = None) -> int:
                         item = by_id.get(eid)
                         if item is None:
                             missing_ids.append(eid)
-                        elif not item["issues"]:
-                            skipped_healthy.append(eid)
-                        elif args.category and not any(c in categories for c in item["issues"]):
+                        elif not any(c in categories for c in item["issues"]):
                             skipped_healthy.append(eid)
                         else:
                             candidates.append(eid)
@@ -933,8 +930,9 @@ def main(argv: list[str] | None = None) -> int:
             if not args.confirm:
                 _reject_inside_git_repo(target)
                 cur_store = _load_strict_for_write(target)
+                snap = _probe_host_snapshot(args.project, host)
                 next_store, cand_ids, skipped_healthy, missing_ids = _select_prune(
-                    cur_store, requested_ids if requested_ids else None
+                    cur_store, requested_ids if requested_ids else None, snap
                 )
                 _serialize_and_validate(next_store)
                 payload = {
@@ -956,7 +954,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise StoreError("missing-ids", "prune --confirm requires explicit --ids from preview")
             with _locked_store_dir(target):
                 cur_store = _load_strict_for_write(target)
-                next_store, removed_ids, skipped_healthy, missing_ids = _select_prune(cur_store, requested_ids)
+                snap = _probe_host_snapshot(args.project, host)
+                next_store, removed_ids, skipped_healthy, missing_ids = _select_prune(cur_store, requested_ids, snap)
                 if removed_ids:
                     _atomic_write_store(target, next_store)
                     written = True

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 from _paths import HOOKS_DIR, PLUGIN_ROOT, ensure_hooks_on_path
@@ -2729,25 +2730,59 @@ class WorkflowDistillationTests(HostFixture):
             self.assertEqual(rc_rb, 4)
             self.assertEqual(json.loads(out_rb)["error"], "write-verify-failed")
 
-        # FIFO non-blocking check
+        # FIFO non-blocking check (bounded subprocess timeout so blocking read fails fast)
         fifo_dir = self.tmp / "fifo-pj" / "pattern-journal"
         fifo_dir.mkdir(parents=True)
         os.mkfifo(fifo_dir / "journal.json")
-        with mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": str(self.tmp / "fifo-pj")}, clear=False):
-            t0 = time.monotonic()
-            st, diags = pattern_journal.load_journal()
-            self.assertLess(time.monotonic() - t0, 1.0)
-            self.assertEqual(st["entries"], [])
-            self.assertIn("invalid-store:pattern-journal:not-regular-file", diags)
+        fifo_env = os.environ.copy()
+        fifo_env["SPEC_GUARD_STATE_DIR"] = str(self.tmp / "fifo-pj")
+        fifo_code = (
+            "import json, sys; "
+            f"sys.path.insert(0, {str(HOOKS_DIR)!r}); "
+            "import pattern_journal; "
+            "st, diags = pattern_journal.load_journal(); "
+            "print(json.dumps({'entries': st['entries'], 'diags': diags}))"
+        )
+        p_fifo = subprocess.run(
+            [sys.executable, "-B", "-c", fifo_code],
+            capture_output=True, text=True, env=fifo_env, timeout=5,
+        )
+        self.assertEqual(p_fifo.returncode, 0, p_fifo.stderr)
+        fifo_res = json.loads(p_fifo.stdout)
+        self.assertEqual(fifo_res["entries"], [])
+        self.assertIn("invalid-store:pattern-journal:not-regular-file", fifo_res["diags"])
 
     def test_plan_three_hosts_kb_states_and_4plus1_levels(self):
-        # Omitted --level -> model-forward guide only (zero writes)
+        # Omitted --level -> model-forward guide only (zero writes), even when entry already records level=sop
         rc_g, out_g, _e = self._run_pj("plan", "--host", "claude", "--project", str(self.project), "--json")
         self.assertEqual(rc_g, 0)
         g_data = json.loads(out_g)
         self.assertEqual(g_data["mode"], "guide")
         self.assertFalse(g_data["written"])
         self.assertEqual(set(g_data["levels"]), {"kb", "sop", "skill", "script", "mcp-proposal"})
+
+        self.assertEqual(self._run_pj(
+            "record", "--id", "preset-sop", "--signal", "repeat", "--level", "sop",
+            "--summary", "Preset level guide check", "--trigger", "preset-sop", "--confirm", "--json",
+        )[0], 0)
+        rc_idg, out_idg, _e = self._run_pj(
+            "plan", "--id", "preset-sop", "--host", "claude", "--project", str(self.project), "--json"
+        )
+        self.assertEqual(rc_idg, 0)
+        idg_data = json.loads(out_idg)
+        self.assertEqual(idg_data["mode"], "guide")
+        self.assertEqual(idg_data["recordedLevel"], "sop")
+        self.assertEqual(set(idg_data["levels"]), {"kb", "sop", "skill", "script", "mcp-proposal"})
+
+        # Skill skeleton YAML description escapes internal double quotes
+        rc_sk, out_sk, _e = self._run_pj(
+            "plan", "--level", "skill", "--host", "claude", "--project", str(self.project),
+            "--summary", '修复 "timeout" 设置', "--json",
+        )
+        self.assertEqual(rc_sk, 0)
+        sk_data = json.loads(out_sk)
+        desc_line = [ln for ln in sk_data["skeleton"].splitlines() if ln.startswith("description:")][0]
+        self.assertEqual(json.loads(desc_line.split("description:", 1)[1].strip()), '修复 "timeout" 设置')
 
         # Check kb three states (absent, disabled, enabled) across all 3 hosts
         for host in ("claude", "codex", "agy"):
@@ -2821,21 +2856,26 @@ class WorkflowDistillationTests(HostFixture):
         saved_last_used = lt_before["entries"][0]["lastUsedAt"]
         self.assertEqual(saved_hits, 4)
 
-        # Case 2: Step 2 (journal write) fails -> partial success diagnostic emitted, retry is idempotent
+        # Case 2: Step 2 (journal write) fails with distinct tool -> learned-tools updated immediately while journal stays candidate
         with mock.patch.object(pattern_journal, "_atomic_write_store", side_effect=OSError("disk full")):
             rc_p2, out_p2, _e = self._run_pj(
                 "mark-distilled", "--id", "cf-deploy-sop", "--level", "sop", "--artifact", "docs/cf-sop.md",
-                "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler", "--confirm", "--json",
+                "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler-v2", "--confirm", "--json",
             )
             self.assertEqual(rc_p2, 2)
             d_p2 = json.loads(out_p2)
             self.assertTrue(d_p2["learnedToolsUpdated"])
             self.assertFalse(d_p2["journalUpdated"])
 
-        # Retry cleanly -> journal becomes distilled, learned-tools remains 1 entry with preserved hitCount & lastUsedAt
+        lt_mid, _ = learned_tools.load_store()
+        self.assertEqual(lt_mid["entries"][0]["tool"], "wrangler-v2")
+        pj_mid, _ = pattern_journal.load_journal()
+        self.assertEqual(pj_mid["entries"][0]["status"], "candidate")
+
+        # Retry cleanly -> journal becomes distilled, learned-tools keeps wrangler-v2 with preserved hitCount & lastUsedAt
         rc_retry, out_retry, _e = self._run_pj(
             "mark-distilled", "--id", "cf-deploy-sop", "--level", "sop", "--artifact", "docs/cf-sop.md",
-            "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler", "--confirm", "--json",
+            "--register-tool", "--domain", "cloudflare", "--kind", "cli", "--tool", "wrangler-v2", "--confirm", "--json",
         )
         self.assertEqual(rc_retry, 0)
         self.assertTrue(json.loads(out_retry)["written"])
@@ -2843,6 +2883,7 @@ class WorkflowDistillationTests(HostFixture):
         self.assertEqual(pj_final["entries"][0]["status"], "distilled")
         lt_after, _ = learned_tools.load_store()
         self.assertEqual(len(lt_after["entries"]), 1)
+        self.assertEqual(lt_after["entries"][0]["tool"], "wrangler-v2")
         self.assertEqual(lt_after["entries"][0]["hitCount"], saved_hits)
         self.assertEqual(lt_after["entries"][0]["lastUsedAt"], saved_last_used)
 
@@ -2852,10 +2893,19 @@ class WorkflowDistillationTests(HostFixture):
         user_skill.parent.mkdir(parents=True, exist_ok=True)
         user_skill.write_text("# custom\n", encoding="utf-8")
 
-        # Configure official cloudflare MCP on claude to trigger single-entry overlap with cli:custom-cf
+        # Deterministic PATH + clock fixture for audit & prune checks
+        fake_bin = self.tmp / "fake-bin"
+        fake_bin.mkdir(exist_ok=True)
+        present_cli = fake_bin / "my-present-cli"
+        present_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(present_cli, 0o755)
+        fixed_now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+
+        # Configure official cloudflare MCP on claude to trigger single-entry overlap with cli:old-cf-cli & stale-and-overlap
         self.write_json(self.project / ".mcp.json", {"mcpServers": {"cloudflare": {"command": "npx"}}})
         old_ts = "2020-01-01T00:00:00Z"
         past_cd = "2020-01-01T00:00:00Z"
+        recent_ts = "2026-05-20T00:00:00Z"
         tools_file = self.tmp / "sg-state" / "learned-tools" / "tools.json"
         tools_file.parent.mkdir(parents=True, exist_ok=True)
         tools_file.write_text(json.dumps({
@@ -2863,8 +2913,13 @@ class WorkflowDistillationTests(HostFixture):
             "entries": [
                 {
                     "id": "stale-python", "domain": "custom-py", "status": "adopted", "kind": "cli",
-                    "tool": Path(sys.executable).name, "triggers": ["py"], "note": "", "cooldownUntil": None,
+                    "tool": "my-present-cli", "triggers": ["py"], "note": "", "cooldownUntil": None,
                     "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 2,
+                },
+                {
+                    "id": "stale-and-overlap", "domain": "cloudflare", "status": "adopted", "kind": "cli",
+                    "tool": "my-present-cli", "triggers": ["workers"], "note": "", "cooldownUntil": None,
+                    "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 1,
                 },
                 {
                     "id": "missing-cli", "domain": "custom-miss", "status": "adopted", "kind": "cli",
@@ -2873,9 +2928,8 @@ class WorkflowDistillationTests(HostFixture):
                 },
                 {
                     "id": "old-cf-cli", "domain": "cloudflare", "status": "adopted", "kind": "cli",
-                    "tool": Path(sys.executable).name, "triggers": ["cf"], "note": "", "cooldownUntil": None,
-                    "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
-                    "lastUsedAt": "2026-12-14T00:00:00Z", "hitCount": 1,
+                    "tool": "my-present-cli", "triggers": ["cf"], "note": "", "cooldownUntil": None,
+                    "createdAt": recent_ts, "updatedAt": recent_ts, "lastUsedAt": recent_ts, "hitCount": 1,
                 },
                 {
                     "id": "expired-cool", "domain": "figma", "status": "dismissed", "kind": "mcp",
@@ -2885,59 +2939,79 @@ class WorkflowDistillationTests(HostFixture):
             ],
         }), encoding="utf-8")
 
-        rc_aud, out_aud = LearnedToolsCliTests._run_cli(
-            "audit", "--host", "claude", "--project", str(self.project), "--json"
-        )
-        self.assertEqual(rc_aud, 0)
-        aud = out_aud
-        self.assertEqual(aud["summary"]["missingTool"], 1)
-        self.assertGreaterEqual(aud["summary"]["stale"], 2)
-        self.assertEqual(aud["summary"]["expiredDismiss"], 1)
-        self.assertGreaterEqual(aud["summary"]["overlap"], 1)
-        by_id = {x["id"]: x for x in aud["items"]}
-        self.assertIn("overlap", by_id["old-cf-cli"]["issues"])  # single still-usable entry overlapping configured official MCP!
-        self.assertEqual(by_id["expired-cool"]["issues"], ["expired-dismiss"])
+        with mock.patch.dict(os.environ, {"PATH": str(fake_bin)}, clear=False), mock.patch.object(
+            learned_tools, "utc_now", return_value=fixed_now
+        ):
+            rc_aud, aud = LearnedToolsCliTests._run_cli(
+                "audit", "--host", "claude", "--project", str(self.project), "--json"
+            )
+            self.assertEqual(rc_aud, 0)
+            self.assertEqual(aud["summary"]["missingTool"], 1)
+            self.assertGreaterEqual(aud["summary"]["stale"], 3)
+            self.assertEqual(aud["summary"]["expiredDismiss"], 1)
+            self.assertGreaterEqual(aud["summary"]["overlap"], 2)
+            by_id = {x["id"]: x for x in aud["items"]}
+            self.assertEqual(by_id["old-cf-cli"]["issues"], ["overlap"])  # single still-usable entry overlapping configured official MCP!
+            self.assertEqual(by_id["expired-cool"]["issues"], ["expired-dismiss"])
 
-        # Preview prune (default excludes overlap unless requested)
-        rc_pr, out_pr = LearnedToolsCliTests._run_cli(
-            "prune", "--host", "claude", "--project", str(self.project), "--json"
-        )
-        self.assertEqual(rc_pr, 0)
-        pr_prev = out_pr
-        self.assertFalse(pr_prev["written"])
-        self.assertIn("stale-python", pr_prev["candidateIds"])
-        self.assertIn("missing-cli", pr_prev["candidateIds"])
-        self.assertIn("expired-cool", pr_prev["candidateIds"])
+            # Preview prune (default excludes overlap unless requested)
+            rc_pr, pr_prev = LearnedToolsCliTests._run_cli(
+                "prune", "--host", "claude", "--project", str(self.project), "--json"
+            )
+            self.assertEqual(rc_pr, 0)
+            self.assertFalse(pr_prev["written"])
+            self.assertIn("stale-python", pr_prev["candidateIds"])
+            self.assertIn("stale-and-overlap", pr_prev["candidateIds"])
+            self.assertIn("missing-cli", pr_prev["candidateIds"])
+            self.assertIn("expired-cool", pr_prev["candidateIds"])
+            self.assertNotIn("old-cf-cli", pr_prev["candidateIds"])
 
-        # confirm without --ids must reject
-        rc_noid, _o = LearnedToolsCliTests._run_cli(
-            "prune", "--host", "claude", "--project", str(self.project), "--confirm", "--json"
-        )
-        self.assertEqual(rc_noid, 2)
+            # confirm without --ids must reject
+            rc_noid, _o = LearnedToolsCliTests._run_cli(
+                "prune", "--host", "claude", "--project", str(self.project), "--confirm", "--json"
+            )
+            self.assertEqual(rc_noid, 2)
 
-        # Concurrent touch refreshes stale-python to healthy + concurrent new stale item stale-new added
-        self.assertEqual(LearnedToolsCliTests._run_cli("touch", "--id", "stale-python", "--confirm", "--json")[0], 0)
-        cur_after_touch, _ = learned_tools.load_store()
-        cur_after_touch["entries"].append({
-            "id": "stale-new", "domain": "custom-new", "status": "adopted", "kind": "cli",
-            "tool": "definitely-missing-cli-xyz-999", "triggers": ["new"], "note": "", "cooldownUntil": None,
-            "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 0,
-        })
-        tools_file.write_text(json.dumps(cur_after_touch), encoding="utf-8")
+            # Concurrent touch refreshes stale-python to healthy AND stale-and-overlap to overlap-only + new stale-new added
+            self.assertEqual(LearnedToolsCliTests._run_cli("touch", "--id", "stale-python", "--confirm", "--json")[0], 0)
+            self.assertEqual(LearnedToolsCliTests._run_cli("touch", "--id", "stale-and-overlap", "--confirm", "--json")[0], 0)
+            cur_after_touch, _ = learned_tools.load_store()
+            cur_after_touch["entries"].append({
+                "id": "stale-new", "domain": "custom-new", "status": "adopted", "kind": "cli",
+                "tool": "definitely-missing-cli-xyz-999", "triggers": ["new"], "note": "", "cooldownUntil": None,
+                "createdAt": old_ts, "updatedAt": old_ts, "lastUsedAt": old_ts, "hitCount": 0,
+            })
+            tools_file.write_text(json.dumps(cur_after_touch), encoding="utf-8")
 
-        # Confirm with previewed --ids only -> spares refreshed stale-python AND spares unpreviewed stale-new
-        bound_ids = ",".join(pr_prev["candidateIds"])
-        rc_cf, out_cf = LearnedToolsCliTests._run_cli(
-            "prune", "--host", "claude", "--project", str(self.project), "--ids", bound_ids, "--confirm", "--json"
+            # Confirm with previewed --ids (default categories) -> spares stale-python, spares overlap-only stale-and-overlap, spares unpreviewed stale-new
+            bound_ids = ",".join(pr_prev["candidateIds"])
+            rc_cf, cf_data = LearnedToolsCliTests._run_cli(
+                "prune", "--host", "claude", "--project", str(self.project), "--ids", bound_ids, "--confirm", "--json"
+            )
+            self.assertEqual(rc_cf, 0)
+            self.assertTrue(cf_data["written"])
+            self.assertCountEqual(cf_data["skippedHealthyIds"], ["stale-python", "stale-and-overlap"])
+            self.assertCountEqual(cf_data["removedIds"], ["missing-cli", "expired-cool"])
+            remaining_ids = {e["id"] for e in learned_tools.load_store()[0]["entries"]}
+            self.assertEqual(remaining_ids, {"stale-python", "stale-and-overlap", "old-cf-cli", "stale-new"})
+            self.assertTrue(user_skill.is_file())
+
+        # Codex companion plugin alias (`codex-browser`) marked ready when companion flag is True
+        codex_aud = learned_tools.audit_store(
+            {
+                "schemaVersion": 1,
+                "entries": [{
+                    "id": "codex-br", "domain": "user-browser", "status": "adopted", "kind": "plugin",
+                    "tool": "codex-browser", "triggers": ["browser"], "note": "", "cooldownUntil": None,
+                    "createdAt": recent_ts, "updatedAt": recent_ts, "lastUsedAt": recent_ts, "hitCount": 1,
+                }],
+            },
+            self.project,
+            "codex",
+            {"mcps": {}, "agent_skills": {"skills": {}}, "companions": {"codex-browser": True}},
+            now=fixed_now,
         )
-        self.assertEqual(rc_cf, 0)
-        cf_data = out_cf
-        self.assertTrue(cf_data["written"])
-        self.assertEqual(cf_data["skippedHealthyIds"], ["stale-python"])
-        self.assertCountEqual(cf_data["removedIds"], ["missing-cli", "expired-cool"])
-        remaining_ids = {e["id"] for e in learned_tools.load_store()[0]["entries"]}
-        self.assertEqual(remaining_ids, {"stale-python", "old-cf-cli", "stale-new"})
-        self.assertTrue(user_skill.is_file())
+        self.assertEqual(codex_aud["items"][0]["issues"], [])
 
     def test_v3_hook_zero_subprocess_cold_start_and_high_signal_gate(self):
         # Put corrupt text / "candidate" string into journal.json — normal prompts must stay at 0 python3 and 0 wc launches
@@ -2966,6 +3040,18 @@ class WorkflowDistillationTests(HostFixture):
         )
         self.assertEqual(p_ut.returncode, 0)
         self.assertEqual(p_ut.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+        self.assertFalse(wc_cnt.exists())
+
+        # JSON Unicode-escaped routine unit test prompt -> 0 python3, 0 wc
+        py_cnt.unlink(missing_ok=True)
+        p_ut_esc = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下单测"}, ensure_ascii=True),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_ut_esc.returncode, 0)
+        self.assertEqual(p_ut_esc.stdout.strip(), "")
         self.assertFalse(py_cnt.exists())
         self.assertFalse(wc_cnt.exists())
 
@@ -2998,17 +3084,18 @@ class WorkflowDistillationTests(HostFixture):
         self.assertEqual(p_bare.stdout.strip(), "")
         self.assertFalse(wc_cnt.exists())
 
-        # High-value signal prompt -> emits distill-reflect (or candidate id) cleanly
-        py_cnt.unlink(missing_ok=True)
-        p_sig = subprocess.run(
-            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
-            input=json.dumps({"cwd": str(self.project), "lastUserInput": "今天部署脚本踩坑绕弯半天才通，帮我复盘一下"}, ensure_ascii=False),
-            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
-        )
-        self.assertEqual(p_sig.returncode, 0, p_sig.stderr)
-        ctx = json.loads(p_sig.stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("<!-- sg-spot: distill-", ctx)
-        self.assertFalse(wc_cnt.exists())
+        # High-value signal prompt -> emits distill-reflect (or candidate id) cleanly, including "这次踩了不少坑" without agent-skills
+        for sig_prompt in ("今天部署脚本踩坑绕弯半天才通，帮我复盘一下", "这次踩了不少坑"):
+            py_cnt.unlink(missing_ok=True)
+            p_sig = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "lastUserInput": sig_prompt}, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+            )
+            self.assertEqual(p_sig.returncode, 0, p_sig.stderr)
+            ctx = json.loads(p_sig.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("<!-- sg-spot: distill-", ctx)
+            self.assertFalse(wc_cnt.exists())
 
         # Doctor JSON + format check + spot --json compatibility + skillBridge=off
         rep = skill_router.doctor(self.project, "claude")

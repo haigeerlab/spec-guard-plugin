@@ -243,9 +243,9 @@ def _read_store_checked(path: Path) -> tuple[dict[str, Any], list[str], bool]:
     return store, diagnostics, True
 
 
-def load_journal(path: Path | None = None) -> tuple[dict[str, Any], list[str]]:
+def load_journal() -> tuple[dict[str, Any], list[str]]:
     """Read-only loader for hooks and CLI: never creates directories, never writes files."""
-    target = path if path is not None else store_path()
+    target = store_path()
     store, diagnostics, _exists = _read_store_checked(target)
     return store, diagnostics
 
@@ -419,16 +419,17 @@ def plan_distillation(
     summary: str = "",
 ) -> dict[str, Any]:
     """Build read-only 4+1 distillation plan and skeleton (never writes to disk)."""
-    eff_level = level if level is not None else (entry.get("level") if isinstance(entry, dict) else None)
+    recorded_level = entry.get("level") if isinstance(entry, dict) else None
     title_id = entry["id"] if isinstance(entry, dict) and entry.get("id") else "pattern-topic"
     eff_summary = sanitize_text(summary or (entry.get("summary", "") if isinstance(entry, dict) else ""), limit=MAX_SUMMARY_CHARS)
     kb_state = sibling_plugins.probe_plugin_state_readonly(project, host, "kb")
 
-    if eff_level is None:
+    if level is None:
         return {
             "mode": "guide",
             "host": host,
             "kbPluginState": kb_state,
+            "recordedLevel": recorded_level,
             "written": False,
             "userPromptRequired": True,
             "levels": {
@@ -440,6 +441,8 @@ def plan_distillation(
             },
             "nextHint": "由模型结合问题归因与稳定度选定级别后，带 `--level <level>` 重新调用 `plan` 获取对应草稿。",
         }
+
+    eff_level = level
 
     if eff_level == "kb":
         if kb_state == "enabled":
@@ -500,9 +503,10 @@ def plan_distillation(
         }
 
     if eff_level == "skill":
+        desc_scalar = json.dumps(eff_summary or "Trigger when repeating this workflow across tasks.", ensure_ascii=False)
         skeleton = (
             f"---\nname: {title_id}\n"
-            f"description: \"{eff_summary or 'Trigger when repeating this workflow across tasks.'}\"\n"
+            f"description: {desc_scalar}\n"
             "---\n\n"
             f"# {title_id}\n\n"
             "## 何时触发与边界\n- 触发语境与明确不做什么\n\n"
@@ -679,7 +683,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "list":
-            store, diags = load_journal(target)
+            store, diags = load_journal()
             now = utc_now()
             rows = []
             for item in store["entries"]:
@@ -702,7 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             entry = None
             if args.id:
                 eid = _validate_id(args.id, "id")
-                store, _diags = load_journal(target)
+                store, _diags = load_journal()
                 entry = next((e for e in store["entries"] if e["id"] == eid), None)
                 if entry is None:
                     raise StoreError("not-found", f"journal entry not found: {eid}")
@@ -761,44 +765,49 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(payload, ensure_ascii=False, indent=2) if args.as_json else _format_mutation_text(payload))
                 return 0
 
-            # Step 1 when --register-tool: persist learned-tools first so rejection leaves journal untouched.
-            if args.register_tool:
-                lt_triggers = args.trigger if args.trigger else list(cur_entry["triggers"])
-                lt_note = sanitize_text(args.note or cur_entry["summary"])
-                lt_entry, lt_op = learned_tools.upsert_adopted_locked(
-                    tool_id,
-                    args.domain,
-                    args.kind,
-                    args.tool,
-                    lt_triggers,
-                    lt_note,
-                    preserve_usage=True,
-                    confirm=True,
-                )
-                tool_sync_payload = {"operation": lt_op, "entry": lt_entry}
+            with _locked_store_dir(target):
+                cur_store = _load_strict_for_write(target)
+                cur_entry = next((e for e in cur_store["entries"] if e["id"] == eid), None)
+                if cur_entry is None:
+                    raise StoreError("not-found", f"journal entry not found: {eid}")
+                next_store, op = _apply_mark_distilled(cur_store, eid, level, artifact_ref, format_utc(utc_now()))
+                _serialize_and_validate(next_store)
 
-            # Step 2: persist journal.json (report explicit partial state on failure for idempotent retry).
-            try:
-                with _locked_store_dir(target):
-                    cur_store = _load_strict_for_write(target)
-                    next_store, op = _apply_mark_distilled(cur_store, eid, level, artifact_ref, format_utc(utc_now()))
-                    _atomic_write_store(target, next_store)
-            except (StoreError, OSError) as exc:
-                err_code = exc.code if isinstance(exc, StoreError) else "journal-write-failed"
-                err_exit = exc.exit_code if isinstance(exc, StoreError) else 2
-                err_payload = {
-                    "error": err_code,
-                    "detail": str(exc),
-                    "learnedToolsUpdated": bool(args.register_tool),
-                    "journalUpdated": False,
-                }
+                # Step 1 when --register-tool: hold journal lock while updating learned-tools (strict lock order).
                 if args.register_tool:
-                    err_payload["toolId"] = tool_id
-                if args.as_json:
-                    print(json.dumps(err_payload, ensure_ascii=False))
-                else:
-                    print(f"{err_code}: {exc} (learnedToolsUpdated={err_payload['learnedToolsUpdated']}, journalUpdated=False)", file=sys.stderr)
-                return err_exit
+                    lt_triggers = args.trigger if args.trigger else list(cur_entry["triggers"])
+                    lt_note = sanitize_text(args.note or cur_entry["summary"])
+                    lt_entry, lt_op = learned_tools.upsert_adopted_locked(
+                        tool_id,
+                        args.domain,
+                        args.kind,
+                        args.tool,
+                        lt_triggers,
+                        lt_note,
+                        preserve_usage=True,
+                        confirm=True,
+                    )
+                    tool_sync_payload = {"operation": lt_op, "entry": lt_entry}
+
+                # Step 2: persist journal.json (report explicit partial state on failure for idempotent retry).
+                try:
+                    _atomic_write_store(target, next_store)
+                except (StoreError, OSError) as exc:
+                    err_code = exc.code if isinstance(exc, StoreError) else "journal-write-failed"
+                    err_exit = exc.exit_code if isinstance(exc, StoreError) else 2
+                    err_payload = {
+                        "error": err_code,
+                        "detail": str(exc),
+                        "learnedToolsUpdated": bool(args.register_tool),
+                        "journalUpdated": False,
+                    }
+                    if args.register_tool:
+                        err_payload["toolId"] = tool_id
+                    if args.as_json:
+                        print(json.dumps(err_payload, ensure_ascii=False))
+                    else:
+                        print(f"{err_code}: {exc} (learnedToolsUpdated={err_payload['learnedToolsUpdated']}, journalUpdated=False)", file=sys.stderr)
+                    return err_exit
 
             entry = next(e for e in next_store["entries"] if e["id"] == eid)
             payload = {

@@ -173,7 +173,7 @@ spec-guard 不开会话、不建 worktree、不合并；hook 只读。开关不�
 
 ## 不变量
 
-- hook 默认仅在形态 B 激活、本地事项账本（`.epiq/project.json`）触发提醒或有效指向目录时完整介入；无形态 B 激活信号的项目在非 `UserPromptSubmit`、未安装 `agent-skills`、禁用 `skillBridge` 或未命中 Spot 时保持静默退出，仅在 `UserPromptSubmit` + `skillBridge=auto` + 高置信 Spot 命中时注入 1–2 行单点按需引导（不开启 Spec/Plan 重链路）。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
+- hook 默认仅在形态 B 激活、本地事项账本（`.epiq/project.json`）触发提醒或有效指向目录时完整介入；无形态 B 激活信号的项目在非 `UserPromptSubmit`、禁用 `skillBridge` 或（`agent-skills` Spot 未命中且独立感官/领域感知/V3 显式高信号反思沉淀也均未命中）时保持静默退出，仅在 `UserPromptSubmit` + `skillBridge=auto` + 高置信 Spot（`agent-skills`、`learned-tools`、感官/领域感知或 V3 反思沉淀）命中时注入 1–2 行单点按需引导（不开启 Spec/Plan 重链路）。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
   它失效时报诊断，因为用户已经声明过要用。
 - 探测失败必须降级，不能把环境故障说成链路断裂；“读不到”报 `unknown`，不当作“没有”。
 - hook 只报告事实和建议，不写文件、不改远端状态。

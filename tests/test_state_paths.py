@@ -100,6 +100,19 @@ class Fallback(unittest.TestCase):
 class Callers(unittest.TestCase):
     """Defaults for users with no override are byte-for-byte today's paths."""
 
+    _WATCHED_MODULES = (
+        "local_ledger_runtime",
+        "proposal_closeout_local",
+        "local_ticket_journal",
+        "hosted_ticket",
+        "proposal_closeout",
+        "learned_tools",
+        "pattern_journal",
+    )
+
+    def setUp(self):
+        self._saved_modules = {name: sys.modules.get(name) for name in self._WATCHED_MODULES}
+
     def fresh(self, name):
         sys.modules.pop(name, None)
         return importlib.import_module(name)
@@ -134,9 +147,11 @@ class Callers(unittest.TestCase):
             self.assertEqual(self.fresh("proposal_closeout").JOURNAL_ROOT, old / "proposal-closeout")
 
     def tearDown(self):
-        for name in ("local_ledger_runtime", "proposal_closeout_local", "local_ticket_journal",
-                     "hosted_ticket", "proposal_closeout", "learned_tools"):
-            sys.modules.pop(name, None)
+        for name, orig in self._saved_modules.items():
+            if orig is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = orig
 
 
 if __name__ == "__main__":

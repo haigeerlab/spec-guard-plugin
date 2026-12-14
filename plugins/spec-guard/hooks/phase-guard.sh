@@ -563,19 +563,35 @@ spot_host_hint() {
   else printf '%s' "auto"; fi
 }
 
-_extract_prompt_for_prefilter() {  # $1=raw hook json; sets _PF_TEXT, returns 1 only when concept-question excluded
+_extract_prompt_for_prefilter() {  # $1=raw hook json; sets _PF_TEXT, returns 1 only when concept-question or routine excluded
   local payload="${1:-}"
   _PF_TEXT="${1:-}"
-  case "$payload" in
-    *'\u'*) _PF_TEXT=""; return 0 ;;
-  esac
   local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
   local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  local pu_re='"prompt"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  local lu_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"]*)"'
   if [[ $payload =~ $p_re ]]; then
     _PF_TEXT="${BASH_REMATCH[1]}"
   elif [[ $payload =~ $l_re ]]; then
     _PF_TEXT="${BASH_REMATCH[1]}"
+  elif [[ $payload =~ $pu_re ]]; then
+    _PF_TEXT="${BASH_REMATCH[1]}"
+  elif [[ $payload =~ $lu_re ]]; then
+    _PF_TEXT="${BASH_REMATCH[1]}"
   fi
+  case "$_PF_TEXT" in
+    *'\u'*)
+      local ut_pfx='^(请|\\[uU]8[bB][fF]7|帮我|\\[uU]5[eE]2[eE]\\[uU]6211|帮忙|\\[uU]5[eE]2[eE]\\[uU]5[fF][dD]9|先|\\[uU]5148|[[:space:]])*'
+      local ut_core='(跑一下单测|\\[uU]8[dD][dD]1\\[uU]4[eE]00\\[uU]4[eE]0[bB]\\[uU]5355\\[uU]6[dD]4[bB]|跑单测|\\[uU]8[dD][dD]1\\[uU]5355\\[uU]6[dD]4[bB]|单元测试|\\[uU]5355\\[uU]5143\\[uU]6[dD]4[bB]\\[uU]8[bB][dD]5|代码格式化|\\[uU]4[eE][eE]3\\[uU]7801\\[uU]683[cC]\\[uU]5[fF]0[fF]\\[uU]5316|[uU][nN][iI][tT][[:space:]]*[tT][eE][sS][tT][sS]?|git[[:space:]]+(commit|push|rebase|merge|status|diff)|lint[[:space:]]+fix)'
+      local ut_sfx='(。|\\[uU]3002|[[:space:].!?])*$'
+      local ut_re="${ut_pfx}${ut_core}${ut_sfx}"
+      if [[ $_PF_TEXT =~ $ut_re ]]; then
+        return 1
+      fi
+      _PF_TEXT=""
+      return 0
+      ;;
+  esac
   case "$_PF_TEXT" in
     *什么是*|*什么叫*|*解释一下*|*解释下*|*介绍一下*|*介绍下*|*说明一下*|*说明下*|*讲讲*|*科普一下*|*[wW][hH][aA][tT]' '[iI][sS]*|*[wW][hH][aA][tT]' '[aA][rR][eE]*|*[eE][xX][pP][lL][aA][iI][nN]*|*[tT][eE][lL][lL]' '[mM][eE]' '[aA][bB][oO][uU][tT]*)
       case "$_PF_TEXT" in
@@ -642,7 +658,7 @@ raw_may_match_distill() {  # $1=raw hook json; pure bash 3.2 zero-subprocess pre
       return 1 ;;
   esac
   case "$_PF_TEXT" in
-    *沉淀*|*复盘*|*踩坑*|*总反复*|*老出错*|*老是出错*|*记住这个坑*|*总结成*|*写成SOP*|*写成sop*|*写成Skill*|*写成skill*|*写成脚本*|*[dD][iI][sS][tT][iI][lL][lL]*|*[rR][uU][nN][bB][oO][oO][kK]*|*[pP][oO][sS][tT][mM][oO][rR][tT][eE][mM]*)
+    *踩*坑*|*沉淀*|*复盘*|*总反复*|*老出错*|*老是出错*|*第[二三四五两]次*|*每次都*|*反复*|*重复*|*试错*|*绕弯*|*折腾*|*记住这个坑*|*总结成*|*整理成*|*固化成*|*写成*SOP*|*写成*sop*|*写成*Skill*|*写成*skill*|*写成*脚本*|*[dD][iI][sS][tT][iI][lL][lL]*|*[rR][uU][nN][bB][oO][oO][kK]*|*[pP][oO][sS][tT][mM][oO][rR][tT][eE][mM]*)
       return 0 ;;
   esac
   return 1
