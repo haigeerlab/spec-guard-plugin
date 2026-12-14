@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.106.0] - 2026-12-14
+
+### 新增与能力演进
+
+- **新增 V2 全领域行前感知、3 步反膨胀选型引导与本机学习档案（`tool-sensing-learning`）。** 接口从 **1.30** 升至 **1.31**。
+  - 新增 `plugins/spec-guard/hooks/learned_tools.py`（经 `state_paths.py` 管理本机 `~/.spec-guard/learned-tools/tools.json`，默认预览/`--confirm` 门禁、`allow_abbrev=False`、`O_NONBLOCK` + `O_NOFOLLOW`、64 KiB 容量校验、拒绝 `.git` 仓库内路径及原子写入读回一致校验）与命令 `/spec-guard:learned-tools`（`plugins/spec-guard/commands/learned-tools.md`）。
+  - 新增 `plugins/spec-guard/registry/sensing-policy.json` 并扩展 `plugins/spec-guard/registry/host-profiles.json` 三宿主 `sensingProfile` 模板，扩展 `sibling_plugins.py`、`skill_router.py` 与 `phase-guard.sh`（纯 Bash 3.2 预筛 + `unit test` 相邻匹配与学习档案零 Python 快路径），实现全领域行前感知、3 步反膨胀选型引导、领域记忆快反射、拒绝冷却抑制、单轮合流与 `doctor` 诊断扩展。
+  - 同步更新 `plugins/spec-guard/interface.json`（`1.31`）、`skills/spec-guard-ops/SKILL.md`、`skills/skill-bridge/SKILL.md`、`docs/design.md`、`docs/commands.md`、中英 `README` 隐私边界说明及对应单测/回归测试（PR `#556`）。
+
 ## [0.105.0] - 2026-12-14
 
 ### 新增与能力演进
