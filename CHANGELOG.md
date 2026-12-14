@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.108.0] - 2026-12-15
+
+### 新增与能力演进
+
+- **落地防过度设计与极简实现护栏（`lean-design-and-guard`，M1）。**
+  - 细化 `plugins/spec-guard/references/doc-skeletons.md`（`design.md`「现状调研」「方案取舍」与 `small` 档「做法」，默认以零新抽象、零新依赖的最小可读实现作为比较基线，无新增必填章节）与 `workflow-checkpoints.md`。
+  - 在 `plugins/spec-guard/references/node-rules.md` 新增 `## 极简实现护栏`（四级选解梯、四类禁止、改共享签名/字段前跨 diff 核查全部调用方与 Never Cut 红线）并同步补充 `## 最终验收` 跨 diff 调用方核查提示；在 `plugins/spec-guard/hooks/module_stage.py` 新增 `lean_guard_block()`，按阶段独立挂载至 `NEEDS_DESIGN` / `BUILDING`（兼容 `workflow: strict` 与 `workflow: lite`，排除 `final-gate` 与 `coordinator`），并补充金丝雀不变量回归测试（PR `#560`）。
+- **新增只读轻量代码库复用地图与 `reuseMap` 开关（`codebase-reuse-map`，M2）。** 接口从 **1.32** 升至 **1.33**。
+  - 新增纯 Python 3.9+ 标准库只读引擎 `plugins/spec-guard/hooks/reuse_map.py`（受控 `git ls-files -z` / 有限深度 `os.scandir` 降级、`SAFE_PATH`/`SAFE_SYMBOL` 字符白名单、`os.lstat` + `O_NOFOLLOW` 禁软链、64 KiB/文件上限、共享目录优先排序、`<=1.5s` 超时 fail-open、`<=2000` 字符硬预算、零写盘缓存）。
+  - 在 `plugins/spec-guard/hooks/project_config.py` 新增可选配置键 `reuseMap`（`"on" | "off"`，默认 `"on"`，沿用 `config-per-key` 容错），在 `module_stage.py` `describe()` 中仅于非静默轮次（`last_state != code` 且无 `state_extra`）延迟注入且不进入 `state_key()` 哈希。
+  - 同步更新 `plugins/spec-guard/interface.json`（`1.33`）、`commands/config.md`、`skills/spec-guard-ops/SKILL.md`、`docs/design.md`、`docs/commands.md`、中英 `README`、能力图及对应安全/性能/集成回归测试（PR `#562`）。
+
+### 工程治理与维护
+
+- **升级 `autopilot-hub` 工作流引用钉至 `831acbf`（PR `#561`）。**
+  - 同步更新 `.github/workflows/{autopilot-rules.yml,ci.yml,release-tag.yml,t4-guard.yml}` 全部 6 处 hub SHA 引用，引入文档产物不计入规模升档与非 T4 路径规模升档封顶 T3 修复。
+
 ## [0.107.0] - 2026-12-14
 
 ### 新增与能力演进
