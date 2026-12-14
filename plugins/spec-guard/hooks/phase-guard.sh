@@ -602,7 +602,7 @@ raw_may_match_sensing() {  # $1=raw hook json; pure bash 3.2 prefilter for V2 do
   _extract_prompt_for_prefilter "${1:-}" || return 1
   [ -n "$_PF_TEXT" ] || return 0
   case "$_PF_TEXT" in
-    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '*[tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
+    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
       return 1 ;;
   esac
   if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH]|[cC][fF]|[rR]2|[dD]1|[pP][rR])($|[^A-Za-z0-9_]) ]]; then

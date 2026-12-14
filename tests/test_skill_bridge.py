@@ -115,10 +115,12 @@ class HostFixture(unittest.TestCase):
         self.codex = self.tmp / "codex"
         self.agy = self.tmp / "agy"
         self.agents_skills = self.tmp / "shared-agents-skills"
+        self.home = self.tmp / "home"
         self.project = self.tmp / "project"
-        for d in (self.claude, self.codex, self.agy, self.agents_skills, self.project):
+        for d in (self.claude, self.codex, self.agy, self.agents_skills, self.home, self.project):
             d.mkdir(parents=True)
         env = mock.patch.dict(os.environ, {
+            "HOME": str(self.home),
             "CLAUDE_CONFIG_DIR": str(self.claude),
             "CODEX_HOME": str(self.codex),
             "ANTIGRAVITY_CONFIG_DIR": str(self.agy),
@@ -2594,10 +2596,12 @@ class ToolSensingLearningTests(HostFixture):
         self.assertEqual(p_ut.stdout.strip(), "")
         self.assertFalse(py_cnt.exists())
 
-        # Standalone 'configure gh' and '同步 Google Sheets' must pass Bash prefilter and route accurately
+        # Standalone 'configure gh', '同步 Google Sheets' and 'configure Docker unit for latest deployment'
+        # must pass Bash prefilter and route accurately
         for prompt_txt, expected_marker in (
             ("configure gh", "sensing-github"),
             ("同步 Google Sheets", "sensing-google-workspace"),
+            ("configure Docker unit for latest deployment", "sensing-docker"),
         ):
             py_cnt.unlink(missing_ok=True)
             proc = subprocess.run(
