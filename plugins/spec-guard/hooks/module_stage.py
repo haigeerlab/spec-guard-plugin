@@ -224,7 +224,7 @@ def overall_problems(root: Path, module: str) -> list:
 def overall_wait(root: Path, module: str) -> dict | None:
     """sg-gate-flow (rule 8): the overall design a confirmed requirement still waits for; None when nothing holds."""
     found = overall_design(root, module)
-    if found is None or found["status"] == "approved" or requirement_wait(root, module):
+    if found is None or found["status"] == "approved" or requirement_blocking(root, module):
         return None
     return found
 
@@ -946,29 +946,36 @@ def _review_diff_text(root: Path, module: str, zh: bool) -> str:
              " Changes since the review (show them to the user verbatim):\n```diff\n%s\n```%s") % (shown, tail))
 
 
-def _review_first_step(module: str, cmd: dict, zh: bool) -> str:
+def _review_first_step(module: str, cmd: dict, zh: bool, milestone_auto: bool = False) -> str:
     """sg-review-rules (rules 2-4, S2): the next step while a required requirement has no review record."""
     path, mark = "spec/%s.md" % module, cmd["review-mark"]
     review = "/delegate:review --backend auto --author-host %s --paths %s" % (cmd["author-host"], path)
     if zh:
-        return ("需求文档要先审一轮，再交用户确认。三条路选一条：装了 delegate 就用 `%s` 审，把标准输出的 JSON 存成仓库外的文件，"
+        tail = ("只审一轮：按意见改完且无阻断并有可用审查者时，记下后自动继续本里程碑后续步骤（无需等用户确认）；仍有阻断或无可用审查者时再交用户。"
+                if milestone_auto else
+                "只审一轮：按意见改完直接复述交用户，附上审查提了什么、改了哪些、哪些没采纳及原因。记下之前不要请用户确认。")
+        return ("需求文档要先审一轮，再%s。三条路选一条：装了 delegate 就用 `%s` 审，把标准输出的 JSON 存成仓库外的文件，"
                 "用 %s `--target spec --state codex-reviewed --review <文件>` 记下；没装 delegate 就开一个不带本会话上下文的全新子会话审，"
                 "把它的结论原话写进「外部审查意见」一节，用 %s `--target spec --state host-reviewed --blocking <阻断数>` 记下；"
-                "都不行就用 %s `--target spec --state no-reviewer --reason \"<一行原因>\"` 写明原因。只审一轮：按意见改完直接复述交用户，"
-                "附上审查提了什么、改了哪些、哪些没采纳及原因。记下之前不要请用户确认。" % (review, mark, mark, mark))
-    return ("Review the requirement once before the user confirms it. Pick one way: with delegate installed, review it with "
+                "都不行就用 %s `--target spec --state no-reviewer --reason \"<一行原因>\"` 写明原因。%s"
+                % ("推进" if milestone_auto else "交用户确认", review, mark, mark, mark, tail))
+    tail = ("One round only: once revised with 0 blocking findings from an available reviewer, record it and continue "
+            "the milestone automatically without stopping for user confirmation; hand to the user if blocking findings "
+            "remain or no reviewer was available." if milestone_auto else
+            "One round only: fix it from the findings and hand it to the user, saying what the review raised, what you "
+            "changed and what you did not take and why. Do not ask the user to confirm before it is recorded.")
+    return ("Review the requirement once before %s. Pick one way: with delegate installed, review it with "
             "`%s`, save the standard-output JSON to a file outside the repository and record it with %s `--target spec "
             "--state codex-reviewed --review <file>`; without delegate, have a fresh host subsession with none of this "
             "conversation's context review it, write its findings verbatim into the external review section and record "
             "it with %s `--target spec --state host-reviewed --blocking <count>`; when neither works, record why with %s "
-            "`--target spec --state no-reviewer --reason \"<one line>\"`. One round only: fix it from the findings and hand "
-            "it to the user, saying what the review raised, what you changed and what you did not take and why. Do not "
-            "ask the user to confirm before it is recorded." % (review, mark, mark, mark))
+            "`--target spec --state no-reviewer --reason \"<one line>\"`. %s"
+            % ("continuing" if milestone_auto else "the user confirms it", review, mark, mark, mark, tail))
 
 
 def requirement_review_fact(root: Path, module: str) -> tuple | None:
     """sg-review-rules: what of the requirement's review changes the confirmation step, for the state code."""
-    if not module or not requirement_wait(root, module):
+    if not module or not requirement_blocking(root, module):
         return None
     review = requirement_review(root, module)
     if review is None or not review["required"]:
@@ -990,7 +997,7 @@ def requirement_hint(root: Path, module: str, wait: str, cmd: dict, zh: bool) ->
     if review is None or not review["required"]:
         return line, step
     if review["status"] == "missing":
-        return line, _review_first_step(module, cmd, zh)
+        return line, _review_first_step(module, cmd, zh, milestone_auto=milestone_autopilot(root, module))
     extra = ("交用户时附上审查提了什么、改了哪些、哪些没采纳及原因。" if zh else
              " With it, tell the user what the review raised, what you changed and what you did not take and why.")
     return line, step + extra + _review_diff_text(root, module, zh)
@@ -1448,7 +1455,7 @@ def skill_position(root: Path, module: str | None, stage: str) -> str | None:
     old-flow module or a stage with no fixed gate.  First match wins, so positions never overlap."""
     if not module or not _v2(root, module):
         return None
-    if requirement_wait(root, module):
+    if requirement_blocking(root, module):
         review = requirement_review(root, module)
         return "review-first" if review is not None and review["status"] == "missing" else "confirm"
     if stage in BEFORE_PLAN + ("BUILDING",) and overall_wait(root, module):
@@ -2076,7 +2083,7 @@ def stop_node(root: Path, module: str, stage: str, spec_review: str, plan_review
     A Spec waiting for review holds the Plan back unless the project reviews both at once.  map-review is
     answered by phase-guard.sh itself (no capability map yet).
     """
-    if requirement_wait(root, module):
+    if requirement_blocking(root, module):
         return "spec-review"  # requirement-confirm-gate: the requirement comes before the Plan and the final gate
     if stage in BEFORE_PLAN + ("BUILDING",) and overall_wait(root, module):
         return "design-review"  # sg-gate-flow: the user approves the overall design like a design
@@ -2084,17 +2091,19 @@ def stop_node(root: Path, module: str, stage: str, spec_review: str, plan_review
         return "design-review"  # design-review: the user approves the design before the regression document
     kind = None
     final = stage == "BUILDING" and at_final_gate(root, module)
+    ms_auto = milestone_autopilot(root, module)
     # pre-build-spec-batch: a revised Spec with a baseline waits for the Plan's review instead of its own.
     batched = (spec_review == "revised" and not final
                and (pre_build_batch(root, module, stage, spec_review, plan_review) or {}).get("status") == "found")
-    if stage == "NEEDS_SPEC" or spec_review == "pending" or (spec_review == "revised" and not final and not batched):
+    if (stage == "NEEDS_SPEC" and not ms_auto) or spec_review == "pending" or (spec_review == "revised" and not final and not batched):
         kind = "spec-review"
     spec_waits = kind == "spec-review" and not cadence_combined(root, module)
     auto = codex_route(root, module, "plan") == "auto"  # plan-auto-approve: a v2 Plan is never reviewed
     if not auto and ((stage == "NEEDS_PLAN" and not spec_waits) or plan_review == "pending"):
         kind = "plan-review"
     if final:
-        kind = "final-gate"
+        if not ms_auto:
+            kind = "final-gate"
     elif stage == "BUILDING" and kind is None and first_open_is_gate(root, module):
         kind = "mid-gate"
     return kind
@@ -2496,7 +2505,7 @@ def _review_hint(root: Path, module: str, stage: str, cmd: dict, zh: bool = Fals
     the validated module id only -- never text from the files.
     """
     # requirement-confirm-gate: a waiting v2 requirement comes before every other review branch, also once the todo is done.
-    wait = requirement_wait(root, module) if stage in BEFORE_PLAN + ("BUILDING", "MODULE_DONE") else None
+    wait = requirement_blocking(root, module) if stage in BEFORE_PLAN + ("BUILDING", "MODULE_DONE") else None
     if wait:
         line, step = requirement_hint(root, module, wait, cmd, zh)
         plan = "none"
@@ -2529,6 +2538,8 @@ def _review_hint(root: Path, module: str, stage: str, cmd: dict, zh: bool = Fals
                     "not a review state)." % path, "", spec, plan)
     raw = {"spec": spec, "plan": plan}
     spec, plan = effective_review(root, module, "spec", spec)[0], effective_review(root, module, "plan", plan)[0]
+    if _v2(root, module) and spec == "pending" and milestone_requirement_passthrough(root, module):
+        spec = "approved"
     codex = codex_hint(root, module, stage, cmd, zh, raw)
     if codex is not None:
         return codex[0], codex[1], spec, plan
@@ -2742,7 +2753,7 @@ def role_view(root: Path, kind: str, module: str | None, by_id: dict, cmd: dict,
                         "`%s` is suspended; resume it with %s, or ask the coordinating session to reassign or clear this "
                         "checkout's role. Do not start other modules here.") % (module, cmd["resume"] % module))
     stage = state["stage"]
-    if stage == "DONE" and requirement_wait(root, module):
+    if stage == "DONE" and requirement_blocking(root, module):
         stage = "MODULE_DONE"  # requirement-confirm-gate: the requirement still waits, so hand it on like any review
     if stage == "DONE":
         lines.append(("- 本 checkout 的模块 `%s`: DONE" if zh else "- This checkout's module `%s`: DONE") % module)
@@ -2819,14 +2830,14 @@ def _role_facts(root: Path, kind: str, module: str | None, by_id: dict, cmd: dic
     if state is None:
         return kind, module
     stage = state["stage"]
-    if stage == "DONE" and requirement_wait(root, module):
+    if stage == "DONE" and requirement_blocking(root, module):
         stage = "MODULE_DONE"
     if stage == "DONE" or state["suspended"]:
-        return kind, module, stage, state["suspended"], requirement_wait(root, module)
+        return kind, module, stage, state["suspended"], requirement_blocking(root, module)
     _line, _step, spec_review, plan_review = review_hint(root, module, stage, cmd, zh)
     role_sk = precomputed_skill_line if precomputed_skill_line is not None else skill_line(root, module, stage, zh, host=host)
     return (kind, module, stage, spec_review, plan_review, stop_node(root, module, stage, spec_review, plan_review),
-            next_gate(root, module) if stage == "BUILDING" else None, requirement_wait(root, module),
+            next_gate(root, module) if stage == "BUILDING" else None, requirement_blocking(root, module),
             design_fact(root, module, stage), regression_line(root, module, stage, zh)[0],
             author_line(root, module, stage, zh)[0], verification_line(root, module, stage, zh)[0],
             role_sk,
@@ -2872,12 +2883,58 @@ def _lite_workflow(root: Path) -> bool:
     return load(root)[0].get("workflow") == "lite"
 
 
-def milestone_blocking(root: Path, modules) -> bool:
-    """sg-gate-flow (rules 9-11): False only when every module of the milestone names the autopilot preset."""
-    if _lite_workflow(root):
+def milestone_of(root: Path, module: str) -> tuple | None:
+    """(draft file, milestone id) when `module` belongs to a readable usage draft milestone, else None."""
+    if not module:
+        return None
+    try:
+        return usage_draft.milestones(str(root)).get(module)
+    except Exception:  # fail-closed: unreadable draft never grants autopilot passthrough
+        return None
+
+
+def milestone_autopilot(root: Path, module: str) -> bool:
+    """True when a strict + autopilot module sits inside a usage-draft milestone and hits no important/risk redline."""
+    if not module or _lite_workflow(root):
         return False
     from project_config import module_preset  # late: project_config is imported by callers of this module
-    return not modules or any(module_preset(root, module) != "autopilot" for module in modules)
+    if module_preset(root, module) != "autopilot":
+        return False
+    if milestone_of(root, module) is None:
+        return False
+    if not (root / "spec" / ("%s.md" % module)).is_file():
+        return True
+    return effective_tier(root, module)["tier"] != "important" and not important(root, module)
+
+
+def milestone_requirement_passthrough(root: Path, module: str) -> bool:
+    """True when an autopilot milestone module's requirement passes through without user confirmation."""
+    if not milestone_autopilot(root, module):
+        return False
+    if file_review_state(root / "spec" / ("%s.md" % module), "spec") == "invalid":
+        return False
+    if not _v2(root, module):
+        return True
+    review = requirement_review(root, module)
+    if review is None or not review["required"]:
+        return True
+    if review["status"] != "reviewed" or not review["records"]:
+        return False
+    last = review["records"][-1]
+    return last["blocking"] == 0 and last["reviewer"] != "none"
+
+
+def requirement_blocking(root: Path, module: str) -> str | None:
+    """Requirement wait state for stage-stop gates, passing through reviewed milestone-autopilot modules."""
+    wait = requirement_wait(root, module)
+    if wait == "pending" and milestone_requirement_passthrough(root, module):
+        return None
+    return wait
+
+
+def milestone_blocking(root: Path, modules) -> bool:
+    """False only under explicit `workflow: lite`; strict mode (including autopilot) blocks at milestone stops."""
+    return not _lite_workflow(root)
 
 
 def milestone_stop(root: Path, states: list, cmd: dict, zh: bool) -> tuple:
@@ -2902,10 +2959,10 @@ def milestone_stop(root: Path, states: list, cmd: dict, zh: bool) -> tuple:
     usages = [safe_fragment(item) for item in found["usages"]]
     fact = ("stop", draft, milestone, tuple(modules))
     if not milestone_blocking(root, found["modules"]):
-        # sg-gate-flow: an autopilot milestone is reported, never a stop; the confirmation can still be recorded later.
-        line = ("- 里程碑: `%s` 的 %s 已完成，未确认（模块 %s；autopilot 档，不阻塞，写进汇报；用户事后要确认时用 %s）"
+        # workflow=lite: milestone stops stay non-blocking, while strict + autopilot stops at the milestone.
+        line = ("- 里程碑: `%s` 的 %s 已完成，未确认（模块 %s；workflow=lite，不阻塞，写进汇报；用户事后要确认时用 %s）"
                 % (draft, milestone, "、".join(modules), cmd["milestone-mark"]) if zh else
-                "- Milestone: %s of `%s` is done and not confirmed (modules %s; autopilot, not a stop -- put it in the "
+                "- Milestone: %s of `%s` is done and not confirmed (modules %s; workflow=lite, not a stop -- put it in the "
                 "report; the user can still record it later with %s)" % (milestone, draft, ", ".join(modules),
                                                                        cmd["milestone-mark"]))
         return ("report", draft, milestone, tuple(modules)), line, ""
@@ -3236,7 +3293,7 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
     role_skill_line: str | None = None
     if role_kind == "module" and role_id in by_id and not by_id[role_id]["suspended"]:
         _r_stage = by_id[role_id]["stage"]
-        if _r_stage == "DONE" and requirement_wait(root, role_id):
+        if _r_stage == "DONE" and requirement_blocking(root, role_id):
             _r_stage = "MODULE_DONE"
         if _r_stage != "DONE":
             role_skill_line = skill_line(root, role_id, _r_stage, zh, host=host)
@@ -3281,7 +3338,7 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
     suspended_ids = tuple(s["id"] for s in suspended)
     if stage == "DONE":
         # requirement-confirm-gate: a finished v2 module whose requirement was never confirmed still waits.
-        waiting = None if _lite_workflow(root) else next(((m, w) for m in order for w in (requirement_wait(root, m),) if w), None)
+        waiting = None if _lite_workflow(root) else next(((m, w) for m in order for w in (requirement_blocking(root, m),) if w), None)
         info.update(facts=["DONE", current["id"] if current else None, zh, static_notes, role_facts, suspended_ids,
                            bool(unmerged and unmerged[0] > 0), deferred, waiting] + ([ms_fact] if ms_fact else []),
                     stage="DONE", module=None, open=None, zh=zh)
@@ -3377,6 +3434,8 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         module_done = ("`%s` is done; next unfinished module in Build order is `%s` (%s). "
                        "Set activeModule to it before building." % (module, pending["id"], pending["stage"]))
     lite_mode = _lite_workflow(root)
+    ms_auto = not lite_mode and role_kind not in ("module", "coordinator") and milestone_autopilot(root, module)
+    ms_owner = milestone_of(root, module) if ms_auto else None
     review_line, review_step, spec_review, plan_review = review_hint(root, module, stage, cmd, zh)
     if review_line and not lite_mode and role_kind != "module":
         counts += "\n" + review_line
@@ -3387,8 +3446,20 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
                      if (not lite_mode and role_kind != "module") else "")
     if external_line:
         counts += "\n" + external_line
+    needs_spec_step_zh = (
+        "写 `spec/%s.md`（workflow=lite：写完即可推进，不停下交审）。" % module if lite_mode else
+        ("写 `spec/%s.md`（归属 `%s` 的 %s，autopilot 里程碑停点模式：`normal` 档经第二审查者审过无阻断、`small`/`bug` 档写完即自动继续，无需停下等用户确认）。"
+         % (module, safe_fragment(ms_owner[0]), safe_fragment(ms_owner[1])) if ms_owner else
+         "写 `spec/%s.md` 并交审。" % module)
+    )
+    needs_spec_step_en = (
+        "write `spec/%s.md` (workflow=lite: proceed without review stop)." % module if lite_mode else
+        ("write `spec/%s.md` (belongs to %s of `%s`; autopilot milestone-stop mode: `normal` continues automatically after a zero-blocking second review, and `small`/`bug` continues once written without stopping for user confirmation)."
+         % (safe_fragment(ms_owner[1]), safe_fragment(ms_owner[0]), module) if ms_owner else
+         "write and review `spec/%s.md`." % module)
+    )
     next_step = {
-        "NEEDS_SPEC": "写 `spec/%s.md`（workflow=lite：写完即可推进，不停下交审）。" % module if lite_mode else "写 `spec/%s.md` 并交审。" % module,
+        "NEEDS_SPEC": needs_spec_step_zh,
         "NEEDS_DESIGN": doc_step(module, "NEEDS_DESIGN", True) + "。",
         "NEEDS_REGRESSION": doc_step(module, "NEEDS_REGRESSION", True) + "。",
         "NEEDS_PLAN": (doc_step(module, "NEEDS_PLAN", True) + "（例如用 %s）。Plan 写完即自动批准，不交审，接着用 %s 开始构建。" % (
@@ -3399,7 +3470,7 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
                                                                                      current["open"]),
         "MODULE_DONE": push_first + module_done,
     }[stage] if zh else {
-        "NEEDS_SPEC": "write `spec/%s.md` (workflow=lite: proceed without review stop)." % module if lite_mode else "write and review `spec/%s.md`." % module,
+        "NEEDS_SPEC": needs_spec_step_en,
         # No marker says nothing about approval either way, so the suggestion names the condition.
         "NEEDS_DESIGN": doc_step(module, "NEEDS_DESIGN", False) + ".",
         "NEEDS_REGRESSION": doc_step(module, "NEEDS_REGRESSION", False) + ".",
@@ -3422,7 +3493,18 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         gate = next_gate(root, module)
         # A Plan with no marker may still be waiting for the user, so only an approved one is told to keep going.
         auto = plan_review == "approved" and codex_route(root, module, "plan") == "auto"  # plan-auto-approve
-        if gate and lite_mode and zh:
+        if gate and ms_owner and at_final_gate(root, module):
+            draft_f, ms_id = safe_fragment(ms_owner[0]), safe_fragment(ms_owner[1])
+            if zh:
+                counts += "\n- 里程碑停点模式: 本模块归属 `%s` 的 %s，跳过单模块最终验收停点，到里程碑末尾统一停下交用户验收。" % (draft_f, ms_id)
+                next_step = ("本模块归属 `%s` 的 %s（autopilot 里程碑停点模式）：完成本模块自验、勾选 `tasks/%s/todo.md` 并本地提交后，"
+                             "直接继续同里程碑下一个模块，待整个里程碑全部模块完成时在里程碑停点统一交用户验收。" % (draft_f, ms_id, module))
+            else:
+                counts += "\n- Milestone autopilot: module belongs to %s of `%s`, skipping per-module final acceptance until the milestone stop." % (ms_id, draft_f)
+                next_step = ("module belongs to %s of `%s` (autopilot milestone-stop mode): finish self-verification, tick "
+                             "`tasks/%s/todo.md`, and commit locally, then move directly to the next module in the milestone; "
+                             "user acceptance runs once at the milestone stop." % (ms_id, draft_f, module))
+        elif gate and lite_mode and zh:
             counts += "\n- 下一个门禁项: %s — workflow=lite 模式不停下，完成并勾选 `todo.md` 后继续。" % gate
         elif gate and lite_mode:
             counts += "\n- Next checkpoint: %s — workflow=lite is non-blocking; update `todo.md` and continue." % gate
@@ -3479,7 +3561,7 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
     sc_fact, sc_line, sc_step = scope_overreach(root, module, stage, zh)
     if sc_line:
         counts += "\n" + sc_line
-    if sc_step and not lite_mode and not ms_step and not requirement_wait(root, module) and role_kind not in ("module", "coordinator"):
+    if sc_step and not lite_mode and not ms_step and not requirement_blocking(root, module) and role_kind not in ("module", "coordinator"):
         # takeover-scope-check: a change outside the declared scope is a decision the Spec does not cover.
         node, next_step = "mid-gate", sc_step
     dg_fact, dg_line, dg_step = draft_gate(root, states, module, stage, zh)
@@ -3524,7 +3606,7 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
     rr_fact = requirement_review_fact(root, module)  # sg-review-rules: the confirmation step follows the review
     info.update(facts=[stage, module, spec_review, plan_review, node, zh, static_notes, role_facts, suspended_ids,
                        tuple(p["id"] for p in paused), bool(unmerged and unmerged[0] > 0),
-                       documentation_baseline_present(root), project_sections(root), requirement_wait(root, module),
+                       documentation_baseline_present(root), project_sections(root), requirement_blocking(root, module),
                        design_fact(root, module, stage) if module else None,
                        overall_wait(root, module) if module else None]
                       + ([rr_fact] if rr_fact else [])
