@@ -245,6 +245,7 @@ python3 -B "$HOOKDIR/review_mark.py" --project "$local_project" --module alpha -
   || fail "requirement-confirm-gate：review_mark 写批准失败"
 injects "新流程模块缺技术方案时报告 NEEDS_DESIGN" "$local_project" "Current stage: **NEEDS_DESIGN**"
 injects "NEEDS_DESIGN 指向技术方案与骨架" "$local_project" 'write the design `tasks/alpha/design.md`'
+injects "NEEDS_DESIGN 附带极简实现护栏" "$local_project" 'Lean implementation guard:'
 mkdir -p "$local_project/tasks/alpha" && : >"$local_project/tasks/alpha/design.md"
 injects "有技术方案缺回归时报告 NEEDS_REGRESSION" "$local_project" "Current stage: **NEEDS_REGRESSION**"
 # design-review、sg-review-rules（规则 6、7）：有接口和数据改动的技术方案交第二审查者（影响面没写路径不再算理由）；
@@ -1428,15 +1429,20 @@ is "标记无效：不建议继续" 'the review state is unknown, so do not cont
 spec_file alpha ''; plan_file alpha ''
 printf '%s\n' '- [ ] open' > "$rv/tasks/alpha/todo.md"
 out="$(ctx_of)"
-same "无标记 BUILDING：输出逐字不变" '## spec-guard local workflow
+# lean-design-and-guard：非停点 BUILDING 阶段附带极简实现护栏（仍无 Review 行）。
+same "无标记 BUILDING：输出与极简护栏一致" "## spec-guard local workflow
 
 Current stage: **BUILDING**
 
 - Capability map: present
-- Current module: `alpha` (next in Build order)
+- Current module: \`alpha\` (next in Build order)
 - Modules 2 · Specs 1 · Plans 1 · In progress 1 · Done 0
 
-Suggested next step: continue `/build` on `alpha`: 1 unchecked item(s) in `tasks/alpha/todo.md`.'
+Suggested next step: continue \`/build\` on \`alpha\`: 1 unchecked item(s) in \`tasks/alpha/todo.md\`.
+
+Lean implementation guard:
+
+$(python3 -c 'import pathlib, sys; t = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); print(t[t.index("## 极简实现护栏\n"):].rstrip())' "$HOOKDIR/../references/node-rules.md")"
 plan_file alpha "$PENDING"
 out="$(ctx_of)"
 is "Plan 待审核：Review 行" '- Review: Plan `tasks/alpha/plan.md` is awaiting the user'"'"'s review.'
