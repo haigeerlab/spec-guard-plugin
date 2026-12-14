@@ -2,19 +2,6 @@
   "schemaVersion": 1,
   "hosts": {
     "agy": {
-      "nativeCapabilities": [
-        "subagent:self",
-        "subagent:research",
-        "subagent:browser",
-        "subagent:image-generator",
-        "cmd:/plan",
-        "cmd:/grill-me",
-        "cmd:/goal",
-        "cmd:/boost",
-        "cmd:/teamwork",
-        "cmd:/browser",
-        "cmd:/compact"
-      ],
       "supportsPluginPersonas": true,
       "invokeTemplate": "已匹配单点专业 Skill `{id}`（先 `read_file` 加载 `{skillPath}` 再按其 SOP 执行）",
       "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（按其 SOP 执行）",
@@ -22,50 +9,40 @@
         "browser-fallback": "未检测到 `chrome-devtools` MCP 配置，请改用原生 `browser` 子代理做页面交互与截图检查（如需控制台/网络/DOM 底层诊断再配置该 MCP）。"
       },
       "overrides": {
-        "using-agent-skills": { "role": "skip" },
         "interview-me": {
-          "role": "complement",
           "note": "仅当用户未主动调用 /grill-me 且需求仍模糊时拉起，先列 ASSUMPTIONS 确认假设"
         },
         "idea-refine": {
-          "role": "fill",
           "note": "先明确目标与 ASSUMPTIONS，再做多方案收敛"
         },
         "planning-and-task-breakdown": {
-          "role": "complement",
           "note": "补足 /plan 的垂直切片与可验证标准"
         },
         "source-driven-development": {
-          "role": "complement",
           "optionalMcpNote": {
             "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则结合 `search_web` 或本地依赖核对"
           }
         },
         "doubt-driven-development": {
-          "role": "complement",
           "note": "主会话限定：可配合原生 `invoke_subagent` 发起独立对抗式复核"
         },
         "context-engineering": {
-          "role": "complement",
           "note": "结合 AGY `/compact` 与工作区 Rules 治理上下文"
         },
         "browser-testing-with-devtools": {
-          "role": "complement",
           "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用它执行控制台/网络/DOM 深度排查（若当前会话未连通再回退原生 `browser` 子代理）"
         },
         "code-review-and-quality": {
-          "role": "fill",
           "persona": "code-reviewer",
           "companionNote": {
             "delegate": "若属高风险或跨模块终审，优先走 `delegate:review`；常规 Diff 自审可搭档 `code-reviewer`"
           }
         },
-        "security-and-hardening": { "role": "fill", "persona": "security-auditor" },
-        "performance-optimization": { "role": "fill", "persona": "web-performance-auditor" },
-        "accessibility-engineering": { "role": "fill", "persona": "accessibility-auditor" },
-        "test-driven-development": { "role": "fill", "persona": "test-engineer" },
+        "security-and-hardening": { "persona": "security-auditor" },
+        "performance-optimization": { "persona": "web-performance-auditor" },
+        "accessibility-engineering": { "persona": "accessibility-auditor" },
+        "test-driven-development": { "persona": "test-engineer" },
         "frontend-ui-engineering": {
-          "role": "fill",
           "companionNote": {
             "modern-web-guidance-plugin": "同时装有 `modern-web-guidance`，先查现代 Web API 指南再按组件 SOP 实现"
           }
@@ -73,8 +50,8 @@
       },
       "capabilityProfiles": {
         "user-browser": {
-          "configuredZh": "检测到已配置 `{mcp}` MCP（用户级浏览器手）：请直接用它操作用户已登录的 Chrome（不先派原生 `browser` 子代理撞登录墙，禁止调用 `orca-computer-use`）；登录确认、支付与敏感授权仍交用户亲自点击",
-          "configuredEn": "Detected `{mcp}` MCP (user browser hand): use it directly for the user's logged-in Chrome instead of hitting the login wall in the isolated `browser` subagent (never invoke `orca-computer-use`); leave login/payment/auth approvals to the user",
+          "configuredZh": "检测到已配置 `{mcp}` MCP（用户级浏览器手）：请直接用它操作用户已登录的 Chrome（不先派原生 `browser` 子代理撞登录墙）；登录确认、支付与敏感授权仍交用户亲自点击",
+          "configuredEn": "Detected `{mcp}` MCP (user browser hand): use it directly for the user's logged-in Chrome instead of hitting the login wall in the isolated `browser` subagent; leave login/payment/auth approvals to the user",
           "disabledZh": "`{mcp}` MCP 当前处于停用状态：询问用户是否启用它后再操作已登录 Chrome；注意 AGY 内置 `/browser` 为隔离 WebView，无法复用用户登录态",
           "disabledEn": "`{mcp}` MCP is currently disabled: ask the user whether to enable it for logged-in Chrome; note that AGY's built-in `/browser` is an isolated WebView without user cookies",
           "missingZh": "AGY 内置 `/browser` 为隔离 WebView，无法复用用户本机 Chrome 登录态；建议安装 `playwright-extension` MCP（或先由用户在内置浏览器临时登录，或按需启用已配的 `chrome-devtools`）；未经批准禁止擅自安装或拉起第三方桌面 Harness",
@@ -89,12 +66,12 @@
           "missingEn": "`chrome-devtools` MCP is not configured: recommend installing it for Console/Network/CSS/LCP diagnostics; meanwhile fall back to the native `browser` subagent for basic visual and interaction checks"
         },
         "desktop-control": {
-          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：请优先用原生 CLI，确需 GUI 操控时按 `permissions -> app/window -> see -> click/type/hotkey` 使用 `{mcp}` 原语；禁止调用需外部密钥的 `peekaboo:agent`，登录/支付/权限弹窗必须停下交人点击，禁止未经授权拉起无关第三方桌面 Harness（如 `orca open`）",
-          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer programmatic CLIs first, and for GUI steps use `{mcp}` primitives (`permissions -> app/window -> see -> click/type/hotkey`); never call `peekaboo:agent`, pause for the user on login/payment/permission dialogs, and never launch unrelated third-party desktop harnesses (e.g. `orca open`) without approval",
-          "disabledZh": "`{mcp}` MCP 当前处于停用状态：请询问用户是否启用 `{mcp}` 完成 macOS 桌面操控，严禁未经授权拉起无关第三方桌面 Harness（如 `orca open`）",
-          "disabledEn": "`{mcp}` MCP is currently disabled: ask the user whether to enable `{mcp}` for macOS desktop control; never launch unrelated third-party desktop harnesses (e.g. `orca open`) without approval",
-          "missingZh": "未检测到桌面操控 MCP（macOS 推荐安装 `peekaboo`）：请先向用户说明需要桌面 GUI 操控并询问是否安装 `peekaboo`（或请用户代点），严禁静默安装软件或未经授权拉起无关第三方桌面 Harness（如 `orca open`）",
-          "missingEn": "No desktop GUI control MCP detected (on macOS, `peekaboo` is recommended): inform the user and ask whether to install `peekaboo` or have the user click manually; never install software silently or launch unrelated third-party desktop harnesses (e.g. `orca open`)"
+          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：请优先用原生 CLI，确需 GUI 操控时使用 `{mcp}` 原子级 GUI 原语（不调用依赖外部密钥的高阶自治工具），登录/支付/权限弹窗必须停下交人点击，严禁未经授权拉起第三方桌面自动化程序",
+          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer programmatic CLIs first, and for GUI steps use `{mcp}` atomic GUI primitives (avoid high-level autonomous agent tools requiring external keys), pause for the user on login/payment/permission dialogs, and never launch unrelated third-party desktop automation without approval",
+          "disabledZh": "`{mcp}` MCP 当前处于停用状态：请询问用户是否启用 `{mcp}` 完成 macOS 桌面操控，严禁未经授权拉起第三方桌面自动化程序",
+          "disabledEn": "`{mcp}` MCP is currently disabled: ask the user whether to enable `{mcp}` for macOS desktop control; never launch unrelated third-party desktop automation without approval",
+          "missingZh": "未检测到桌面操控 MCP（macOS 推荐安装 `peekaboo`）：请先向用户说明需要桌面 GUI 操控并询问是否安装 `peekaboo`（或请用户代点），严禁静默安装软件或未经授权拉起第三方桌面自动化程序",
+          "missingEn": "No desktop GUI control MCP detected (on macOS, `peekaboo` is recommended): inform the user and ask whether to install `peekaboo` or have the user click manually; never install software silently or launch unrelated third-party desktop automation without approval"
         },
         "browser-preview": {
           "nativeZh": "本地/公开页面隔离预览优先使用 AGY 原生 `browser` 子代理（干净隔离，不打扰用户日常 Chrome）；若后续需复用登录态或深查 Console/Network，再按需切到 `playwright-extension` / `chrome-devtools`",
@@ -125,53 +102,35 @@
       }
     },
     "codex": {
-      "nativeCapabilities": [
-        "cmd:/plan",
-        "cmd:/review",
-        "cmd:/diff",
-        "cmd:/init",
-        "cmd:/compact",
-        "subagent:explorer",
-        "subagent:worker",
-        "subagent:default"
-      ],
       "supportsPluginPersonas": false,
-      "invokeTemplate": "已匹配单点专业 Skill `{id}`（读取 `{skillPath}` 或使用 `@{id}` 执行）",
-      "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（使用 `@{id}` 执行）",
+      "invokeTemplate": "已匹配单点专业 Skill `{id}`（读取 `{skillPath}` 或使用 `${id}` 执行）",
+      "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（使用 `${id}` 执行）",
       "degradeMessages": {
         "browser-fallback": "未检测到 `chrome-devtools` MCP 配置；若已启用 Codex 内置浏览器（browser/chrome）可先用其完成页面排查。"
       },
       "overrides": {
-        "using-agent-skills": { "role": "skip" },
         "planning-and-task-breakdown": {
-          "role": "complement",
           "note": "补足 /plan 的垂直切片与可验证标准"
         },
         "doubt-driven-development": {
-          "role": "complement",
           "note": "主会话限定：可搭档独立 `explorer` 线程做对抗式复核"
         },
         "context-engineering": {
-          "role": "complement",
           "note": "结合 `/init` 与 `/compact` 治理仓库 `AGENTS.md` 上下文"
         },
         "browser-testing-with-devtools": {
-          "role": "fill",
           "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用其排查控制台/网络/DOM（若当前会话未授权或未启动再回退内置浏览器）"
         },
         "code-review-and-quality": {
-          "role": "complement",
           "note": "搭档原生 `/review` 或 `explorer`（不依赖插件 Persona）",
           "companionNote": {
             "delegate": "高风险或跨模块终审优先走 `delegate:review`"
           }
         },
         "test-driven-development": {
-          "role": "fill",
           "note": "可搭档原生 `worker` 线程推进红绿重构"
         },
         "source-driven-development": {
-          "role": "fill",
           "optionalMcpNote": {
             "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则对照本地依赖声明核实"
           }
@@ -197,8 +156,8 @@
           "missingEn": "`chrome-devtools` MCP is not configured: recommend adding it to `config.toml` for Console/Network/DOM debugging; use Codex's built-in browser if enabled"
         },
         "desktop-control": {
-          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：优先使用原生 CLI，确需桌面 GUI 操控时用 `{mcp}` 原语（禁用 `peekaboo:agent`），敏感/登录/权限弹窗交人点击",
-          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer CLIs first, use `{mcp}` primitives for GUI steps (never `peekaboo:agent`), and pause for the user on sensitive/login/permission dialogs",
+          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：优先使用原生 CLI，确需桌面 GUI 操控时使用 `{mcp}` 原子级 GUI 原语（不调用依赖外部密钥的高阶自治工具），敏感/登录/权限弹窗交人点击",
+          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer CLIs first, use `{mcp}` atomic GUI primitives for GUI steps (avoid high-level autonomous agent tools requiring external keys), and pause for the user on sensitive/login/permission dialogs",
           "disabledZh": "`{mcp}` MCP 在 `config.toml` 中已禁用：询问用户是否启用 `{mcp}`（或使用宿主原生 Computer Use 能力）",
           "disabledEn": "`{mcp}` MCP is disabled in `config.toml`: ask whether to enable `{mcp}` (or rely on host-native Computer Use when available)",
           "missingZh": "未检测到桌面操控 MCP（macOS 推荐在 `config.toml` 配置 `peekaboo`）：若当前 Codex 环境支持原生 Computer Use 可优先使用，否则先说明缺口并询问是否安装或由人协助",
@@ -239,16 +198,6 @@
       }
     },
     "claude": {
-      "nativeCapabilities": [
-        "cmd:/plan",
-        "cmd:/review",
-        "cmd:/security-review",
-        "cmd:/init",
-        "cmd:/compact",
-        "subagent:Explore",
-        "subagent:Plan",
-        "subagent:general-purpose"
-      ],
       "supportsPluginPersonas": true,
       "invokeTemplate": "已匹配单点专业 Skill `{id}`（读取 `{skillPath}` 并按其步骤执行）",
       "invokeTemplateNoPath": "已匹配单点专业 Skill `{id}`（优先加载并按其步骤执行）",
@@ -256,25 +205,19 @@
         "browser-fallback": "未检测到 `chrome-devtools` MCP 配置，暂无法直接操作浏览器 DevTools；可先静态排查或配置 chrome-devtools MCP 后复现。"
       },
       "overrides": {
-        "using-agent-skills": { "role": "skip" },
         "planning-and-task-breakdown": {
-          "role": "complement",
           "note": "补足 /plan 与 `Plan` 子代理的垂直切片与可验证标准"
         },
         "doubt-driven-development": {
-          "role": "complement",
           "note": "主会话限定：搭档独立只读子代理做对抗式复核，避免嵌套子代理"
         },
         "context-engineering": {
-          "role": "complement",
           "note": "结合 `/init` 与 `/compact` 治理 `CLAUDE.md` 与会话上下文"
         },
         "browser-testing-with-devtools": {
-          "role": "fill",
           "mcpConfiguredNote": "检测到已配置 `chrome-devtools` MCP，请用其排查控制台/网络/DOM（若当前会话未连通请核对 MCP 授权或配置）"
         },
         "code-review-and-quality": {
-          "role": "complement",
           "persona": "code-reviewer",
           "note": "搭档原生 `/review` 与 `code-reviewer`",
           "companionNote": {
@@ -282,15 +225,13 @@
           }
         },
         "security-and-hardening": {
-          "role": "complement",
           "persona": "security-auditor",
           "note": "与原生 `/security-review` 及 `security-auditor` 互补"
         },
-        "performance-optimization": { "role": "fill", "persona": "web-performance-auditor" },
-        "accessibility-engineering": { "role": "fill", "persona": "accessibility-auditor" },
-        "test-driven-development": { "role": "fill", "persona": "test-engineer" },
+        "performance-optimization": { "persona": "web-performance-auditor" },
+        "accessibility-engineering": { "persona": "accessibility-auditor" },
+        "test-driven-development": { "persona": "test-engineer" },
         "source-driven-development": {
-          "role": "fill",
           "optionalMcpNote": {
             "context7": "已探测配置 `context7` MCP，优先用其核查官方最新文档；未连通则对照本地依赖声明核实"
           }
@@ -314,8 +255,8 @@
           "missingEn": "Claude Code has no built-in browser and `chrome-devtools` MCP is not configured: recommend adding `chrome-devtools` to `.mcp.json`, or inspect source code statically meanwhile"
         },
         "desktop-control": {
-          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：优先使用 CLI，确需桌面 GUI 操控时用 `{mcp}` 原语（禁用 `peekaboo:agent`），敏感/登录/权限弹窗交人点击",
-          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer CLIs first, use `{mcp}` primitives for GUI steps (never `peekaboo:agent`), and pause for the user on sensitive/login/permission dialogs",
+          "configuredZh": "检测到已配置 `{mcp}` MCP（macOS 桌面手眼）：优先使用 CLI，确需桌面 GUI 操控时使用 `{mcp}` 原子级 GUI 原语（不调用依赖外部密钥的高阶自治工具），敏感/登录/权限弹窗交人点击",
+          "configuredEn": "Detected `{mcp}` MCP (macOS desktop hand-eye): prefer CLIs first, use `{mcp}` atomic GUI primitives for GUI steps (avoid high-level autonomous agent tools requiring external keys), and pause for the user on sensitive/login/permission dialogs",
           "disabledZh": "`{mcp}` MCP 当前已禁用：询问用户是否启用 `{mcp}` 完成 macOS 桌面操控",
           "disabledEn": "`{mcp}` MCP is currently disabled: ask whether to enable `{mcp}` for macOS desktop control",
           "missingZh": "未检测到桌面操控 MCP（macOS 推荐配置 `peekaboo`）：请向用户说明缺少桌面 GUI 工具并询问是否安装 `peekaboo` 或请人代操作，严禁静默安装",

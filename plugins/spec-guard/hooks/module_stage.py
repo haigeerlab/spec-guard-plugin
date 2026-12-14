@@ -2860,14 +2860,15 @@ def brief_line(root: Path, stage: str, module: str | None, open_items: int | Non
 
 
 def describe(root: Path, host: str | None = None,
-             state_extra: str | None = None, last_state: str | None = None) -> str:
+             state_extra: str | None = None, last_state: str | None = None,
+             plan_mode: bool = False) -> str:
     """The stage hint; with `state_extra` (the hook's own facts: location, linked project) it ends with the state code.
 
     When `last_state` equals that code, only the one line comes back.  Diagnostics (an unreadable or invalid map) carry no code, so they are never shortened.
     """
     root = Path(root)
     info: dict = {}
-    text = _describe_body(root, host, info)
+    text = _describe_body(root, host, info, plan_mode=plan_mode)
     if state_extra is None or "facts" not in info:
         return text + _reuse_map_block(root, info)
     code = state_key(*info["facts"], state_extra)
@@ -3240,7 +3241,7 @@ def scope_overreach(root: Path, module: str, stage: str, zh: bool) -> tuple:
             "again; if not, undo those changes.")
 
 
-def _describe_body(root: Path, host: str | None, info: dict) -> str:
+def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = False) -> str:
     zh = hint_language(root) == "zh-CN"  # hint-language-follow: English stays byte-identical to 0.67.0
     cmd = commands(host, zh)
     try:
@@ -3531,12 +3532,24 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     if not review_step and (stage == "NEEDS_SPEC" or (stage in ("NEEDS_DESIGN", "NEEDS_REGRESSION") and _v2(root, module))):
         next_step += sections_sentence(root, stage, zh)  # project-sections
     next_step = review_step or next_step
+    plan_mode_active = bool(plan_mode and stage in ("NEEDS_SPEC", "NEEDS_DESIGN", "NEEDS_REGRESSION", "NEEDS_PLAN")
+                            and role_kind not in ("module", "coordinator"))
+    if plan_mode_active:
+        notes.append("- 权限模式: 只读 Plan Mode（禁止写仓库文件）" if zh else
+                     "- Permission mode: read-only Plan Mode (repo file writes disabled)")
+        next_step = ("当前处于只读 Plan Mode：先完成代码调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；"
+                     "退出 Plan Mode 后的第一步再落盘本阶段产物。" if zh else
+                     "Currently in read-only Plan Mode: complete research and finalize the plan for user approval "
+                     "without writing repo files; write this stage's artifacts as the first step after exiting Plan Mode.")
+    elif not plan_mode and host in ("agy", "codex") and stage in ("NEEDS_SPEC", "NEEDS_PLAN") and not review_step and role_kind not in ("module", "coordinator"):
+        next_step += ("（若使用宿主 Plan Mode 只读规划，先定稿，退出后的第一步再落盘）" if zh else
+                      " (if using host Plan Mode, finalize in read-only mode first, then write files as the first step after exiting)")
     if role_kind in ("module", "coordinator"):
         role_lines, next_step = role_view(root, role_kind, role_id, by_id, cmd, review_step, zh, host=host,
                                           precomputed_skill_line=role_skill_line)
         notes = notes + role_lines
     # rules-at-nodes: a serial project at a node gets that node's stop rules; role views follow the collaboration plugin.
-    node = None if lite_mode else stop_node(root, module, stage, spec_review, plan_review)
+    node = None if (lite_mode or plan_mode_active) else stop_node(root, module, stage, spec_review, plan_review)
     if ms_line:
         counts += "\n" + ms_line
     if ms_step and not lite_mode and role_kind not in ("module", "coordinator"):
@@ -3575,10 +3588,11 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
     vf_fact, vf_line = verification_line(root, module, stage, zh)
     if vf_line:
         counts += "\n" + vf_line
-    if dg_step and not lite_mode and not ms_step and role_kind not in ("module", "coordinator"):
+    if dg_step and not lite_mode and not ms_step and not plan_mode_active and role_kind not in ("module", "coordinator"):
         # usage-draft-gate: a multi-module batch reviews its usage draft before its first Spec.
         node, next_step = "map-review", dg_step
-    if (node is None and not review_step and stage in ("NEEDS_REGRESSION", "NEEDS_PLAN", "BUILDING")
+    if (node is None and not review_step and not plan_mode_active
+            and stage in ("NEEDS_REGRESSION", "NEEDS_PLAN", "BUILDING")
             and _v2(root, module) and role_kind not in ("module", "coordinator")):
         # sg-gate-flow (rule 24): the next steps run on without a stop, so the user hears what comes before it starts.
         next_step += (" 接着要连着做几步时，先用一句话告诉用户接下来做什么，再开始；这不是停点，不等回答。" if zh else
@@ -3602,7 +3616,8 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                       + ([rl_fact] if rl_fact else []) + ([do_fact] if do_fact else [])
                       + ([sr_fact] if sr_fact else [])
                       + ([sk_line] if sk_line else [])
-                      + ([au_fact] if au_fact else []) + ([vf_fact] if vf_fact else []),
+                      + ([au_fact] if au_fact else []) + ([vf_fact] if vf_fact else [])
+                      + (["plan-mode"] if plan_mode_active else []),
                 stage=stage, module=module, open=current["open"], zh=zh,
                 reuse_map_eligible=_lean_eligible(stage, node, review_step, role_kind))
     if zh:
@@ -3631,6 +3646,7 @@ if __name__ == "__main__":
     parser.add_argument("--state-key", action="store_true")
     parser.add_argument("--stage")
     parser.add_argument("--node")
+    parser.add_argument("--plan-mode", action="store_true")
     args = parser.parse_args()
     if args.state_key:
         root = Path(args.root)
@@ -3648,4 +3664,4 @@ if __name__ == "__main__":
     if args.config_lines:
         print("\n".join(config_lines(Path(args.root), args.host)))
         raise SystemExit(0)
-    print(describe(Path(args.root), args.host, args.state_extra, args.last_state))
+    print(describe(Path(args.root), args.host, args.state_extra, args.last_state, plan_mode=args.plan_mode))

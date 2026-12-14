@@ -10,14 +10,14 @@
     "(?:跑一下单测|跑单测|单元测试|unit\\s*test|git\\s+(?:commit|push|rebase|merge|status|diff)|代码格式化|lint\\s+fix)"
   ],
   "actionPatterns": [
-    "操作|接入|集成|部署|发布|配置|连接|同步|管理|排查|构建|搭建|查询|创建|迁移|安装|查找|推荐|有没有|用什么|封装|(?<![a-z0-9_])(?:deploy|integrate|connect|configure|manage|setup|install|recommend|workflow|automate|sync|migrate|build)(?![a-z0-9_])"
+    "有没有|推荐|用什么|找个|找一下|安装|装个|装一个|接入|集成|连接|(?<![a-z0-9_])(?:recommend|install|integrate|connect)(?![a-z0-9_])"
   ],
   "genericDomainPatterns": [
     "插件|(?<![a-z0-9_])plugin(?![a-z0-9_])|(?<![a-z0-9_])mcp(?![a-z0-9_])|(?<![a-z0-9_])cli(?![a-z0-9_])|云服务|设计稿|工单|容器|集群|模拟器|真机|开源|轮子|第三方"
   ],
   "strongPatterns": [
-    "(?:有没有|推荐|查找|安装|用什么).{0,16}(?:插件|plugin|mcp|skill|cli|开源|轮子)",
-    "(?:接入|部署|操作|配置|连接|同步|管理|deploy|connect|configure|manage|setup).{0,16}(?:cloudflare|wrangler|figma|linear|supabase|vercel|netlify|stripe|docker|kubectl|kubernetes|k8s|android|droid|notion|postgres|gdocs|gdrive|gmail|gsheets)"
+    "(?:有没有|推荐|找个|找一下|用什么|装个|装一个|安装).{0,16}(?:插件|plugin|mcp|skill|cli|开源|轮子|工具)",
+    "(?:which|any|recommend|install).{0,20}(?:plugin|mcp|skill|cli|tool|open[-\\s]?source)"
   ],
   "domains": [
     {
@@ -40,7 +40,7 @@
     },
     {
       "id": "github",
-      "patterns": ["github|\\bpr\\b|\\bgh\\b"],
+      "patterns": ["github|(?<![a-z0-9_])gh(?![a-z0-9_])"],
       "cli": ["gh"],
       "mcpAliases": ["github", "github-github"]
     },
@@ -88,8 +88,8 @@
     },
     {
       "id": "android",
-      "patterns": ["android|安卓|模拟器|真机|(?<![a-z0-9_])(?:droid|adb)(?![a-z0-9_])"],
-      "cli": ["droid", "adb"],
+      "patterns": ["android|安卓|模拟器|真机|(?<![a-z0-9_])adb(?![a-z0-9_])"],
+      "cli": ["adb"],
       "mcpAliases": ["android"]
     },
     {

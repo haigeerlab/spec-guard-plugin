@@ -623,11 +623,15 @@ raw_may_match_sensing() {  # $1=raw hook json; pure bash 3.2 prefilter for V2 do
     *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
       return 1 ;;
   esac
-  if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH]|[cC][fF]|[rR]2|[dD]1|[pP][rR])($|[^A-Za-z0-9_]) ]]; then
+  case "$_PF_TEXT" in
+    *有没有*|*推荐*|*用什么*|*找个*|*找一下*|*安装*|*装个*|*装一个*|*接入*|*集成*|*连接*|*[rR][eE][cC][oO][mM][mM][eE][nN][dD]*|*[iI][nN][sS][tT][aA][lL][lL]*|*[iI][nN][tT][eE][gG][rR][aA][tT][eE]*|*[cC][oO][nN][nN][eE][cC][tT]*|*[wW][hH][iI][cC][hH]*|*[aA][nN][yY]*) ;;
+    *) return 1 ;;
+  esac
+  if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH])($|[^A-Za-z0-9_]) ]]; then
     return 0
   fi
   case "$_PF_TEXT" in
-    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[cC][lL][iI]*|*云服务*|*设计稿*|*工单*|*容器*|*集群*|*模拟器*|*真机*|*开源*|*轮子*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*[dD][rR][oO][iI][dD]*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][oO][oO][gG][lL][eE]*[dD][oO][cC][sS]*|*[gG][oO][oO][gG][lL][eE]*[dD][rR][iI][vV][eE]*|*[gG][oO][oO][gG][lL][eE]*[sS][hH][eE][eE][tT][sS]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*|*推荐*|*有没有*)
+    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[sS][kK][iI][lL][lL]*|*[cC][lL][iI]*|*开源*|*轮子*|*工具*|*[tT][oO][oO][lL]*|*[oO][pP][eE][nN]*[sS][oO][uU][rR][cC][eE]*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*设计稿*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*容器镜像*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*集群*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*模拟器*|*真机*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][oO][oO][gG][lL][eE]*[dD][oO][cC][sS]*|*[gG][oO][oO][gG][lL][eE]*[dD][rR][iI][vV][eE]*|*[gG][oO][oO][gG][lL][eE]*[sS][hH][eE][eE][tT][sS]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*)
       return 0 ;;
   esac
   return 1
@@ -664,6 +668,14 @@ raw_may_match_distill() {  # $1=raw hook json; pure bash 3.2 zero-subprocess pre
       return 0 ;;
   esac
   return 1
+}
+
+_hook_is_plan_mode() {
+  case "${SPEC_GUARD_PERMISSION_MODE:-}" in
+    plan) return 0 ;;
+  esac
+  local payload="${1:-}" re='"permission_mode"[[:space:]]*:[[:space:]]*"plan"'
+  [[ $payload =~ $re ]]
 }
 
 run_spot_only() {  # $1=目标项目目录 $2=hook输入
@@ -1016,8 +1028,12 @@ Linked project: \`${LINK_SHOWN}\` — this session's directory \`${LINK_FROM}\` 
 fi
 
 # quiet-injection（D5）：状态码里本 hook 自己掌握的事实——位置行与跟随指向的项目；其余由 module_stage.py 算。
+PLAN_MODE=""
+_hook_is_plan_mode "${HOOK_INPUT:-${RAW:-}}" && PLAN_MODE=1
 STATE_EXTRA="${LOCATION}
 ${LINKED:+${LINK_SOURCE}:${LINK_SHOWN}:${LINK_FROM}}"
+[ -z "$PLAN_MODE" ] || STATE_EXTRA="${STATE_EXTRA}
+plan_mode=1"
 
 SPECS=0
 for spec in spec/*.md; do
@@ -1068,7 +1084,7 @@ WF_MODE=""
 if [ ! -f spec/CAPABILITY-MAP.md ] || [ "$SPECS" -eq 0 ]; then
   WF_MODE="$(config_workflow .)"
   if [ ! -f spec/CAPABILITY-MAP.md ]; then NODE='map-review'; else NODE='spec-review'; fi
-  if [ "$NODE" != spec-review ] || [ "$WF_MODE" != lite ]; then
+  if [ -z "$PLAN_MODE" ] && { [ "$NODE" != spec-review ] || [ "$WF_MODE" != lite ]; }; then
     SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
     if [ -n "$SECTION" ]; then
       case "$NODE${ZH:+-zh}" in
@@ -1103,6 +1119,8 @@ ${SECTION}"
 fi
 
 if [ ! -f spec/CAPABILITY-MAP.md ] && [ -n "$ZH" ]; then
+  NEXT_IDLE_ZH="先跟用户确认需求已说完，再写能力图并交审，然后做规划。"
+  [ -z "$PLAN_MODE" ] || NEXT_IDLE_ZH="当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。"
   emit "${HEADER}
 
 当前阶段: **IDLE**
@@ -1110,11 +1128,13 @@ if [ ! -f spec/CAPABILITY-MAP.md ] && [ -n "$ZH" ]; then
 - 能力图: 没有
 - 模块 Spec: ${SPECS}${CONFIG_LINES}
 
-建议下一步: 先跟用户确认需求已说完，再写能力图并交审，然后做规划。${STOP_RULES}"
+建议下一步: ${NEXT_IDLE_ZH}${STOP_RULES}"
   exit 0
 fi
 
 if [ ! -f spec/CAPABILITY-MAP.md ]; then
+  NEXT_IDLE_EN="confirm with the user that the requirement is complete, then create and review a capability map before planning."
+  [ -z "$PLAN_MODE" ] || NEXT_IDLE_EN="Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
   emit "${HEADER}
 
 Current stage: **IDLE**
@@ -1122,12 +1142,14 @@ Current stage: **IDLE**
 - Capability map: absent
 - Module specs: ${SPECS}${CONFIG_LINES}
 
-Suggested next step: confirm with the user that the requirement is complete, then create and review a capability map before planning.${STOP_RULES}"
+Suggested next step: ${NEXT_IDLE_EN}${STOP_RULES}"
   exit 0
 fi
 
 if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
-  if [ "$WF_MODE" = lite ]; then
+  if [ -n "$PLAN_MODE" ]; then
+    NEXT_MAP_ZH="当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。"
+  elif [ "$WF_MODE" = lite ]; then
     NEXT_MAP_ZH="先跟用户确认第一个模块的需求，再在 \`spec/\` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
   else
     NEXT_MAP_ZH="先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。"
@@ -1144,7 +1166,9 @@ if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
 fi
 
 if [ "$SPECS" -eq 0 ]; then
-  if [ "$WF_MODE" = lite ]; then
+  if [ -n "$PLAN_MODE" ]; then
+    NEXT_MAP_EN="Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
+  elif [ "$WF_MODE" = lite ]; then
     NEXT_MAP_EN="confirm the first module requirement, then write the first module spec under \`spec/\` (workflow=lite: proceed without review stop)."
   else
     NEXT_MAP_EN="confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`."
@@ -1161,7 +1185,7 @@ Suggested next step: ${NEXT_MAP_EN}${STOP_RULES}"
 fi
 
 # 按模块判断当前在哪一步（module_stage.py，只读）；它失败时注入诊断，而不是静默。
-if STAGE="$(python3 "$HOOKDIR/module_stage.py" . ${HOST:+--host "$HOST"} --state-extra "$STATE_EXTRA" ${LAST:+--last-state "$LAST"} 2>/dev/null)"; then
+if STAGE="$(python3 "$HOOKDIR/module_stage.py" . ${HOST:+--host "$HOST"} --state-extra "$STATE_EXTRA" ${LAST:+--last-state "$LAST"} ${PLAN_MODE:+--plan-mode} 2>/dev/null)"; then
   case "$STAGE" in
     'spec-guard: '*) emit "$STAGE" ;;  # quiet-injection：状态码与上一次相同，只给一行
     *) emit "${HEADER}

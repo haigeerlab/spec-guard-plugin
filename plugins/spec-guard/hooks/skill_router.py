@@ -711,9 +711,7 @@ def match_sensing_intent(
         if strong_hit or (action_spans and _has_disjoint_pair(action_spans, dom_spans)):
             return {"domain": str(domain_entry["id"]), "entry": domain_entry}
 
-    gen_compiled = _compile_list(policy.get("genericDomainPatterns") or [])
-    gen_spans = _find_spans(gen_compiled, text) if (action_spans or strong_hit) else []
-    if strong_hit or (action_spans and gen_spans and _has_disjoint_pair(action_spans, gen_spans)):
+    if strong_hit:
         return {"domain": "general", "entry": None}
     return None
 
@@ -992,6 +990,31 @@ def route_distillation(
     }
 
 
+_AUTOPILOT_DISABLED_RE = re.compile(r"(?mi)^enabled\s*:\s*false\b")
+
+
+def _has_active_autopilot(project: str | Path) -> bool:
+    """Read-only check whether `.github/autopilot.yml` or `.gitlab/autopilot.yml` is present and not disabled."""
+    try:
+        root = Path(project)
+    except Exception:
+        return False
+    for dname in (".github", ".gitlab"):
+        d = root / dname
+        p = d / "autopilot.yml"
+        try:
+            if d.is_symlink() or not d.is_dir():
+                continue
+            if p.is_symlink() or not p.is_file():
+                continue
+            with p.open("r", encoding="utf-8", errors="ignore") as f:
+                content = f.read(8192)
+        except OSError:
+            continue
+        return _AUTOPILOT_DISABLED_RE.search(content) is None
+    return False
+
+
 def route_pipeline(
     position: str,
     host: str,
@@ -1051,10 +1074,14 @@ def route_pipeline(
                 continue
         chosen.append(skill_id)
         ov = overrides.get(skill_id, {})
-        if zh and skill_id == "interview-me" and host == "agy":
-            rendered.append("interview-me（未主动用 `/grill-me` 且需求信息不全时用）")
-        elif isinstance(ov.get("persona"), str) and host_profile.get("supportsPluginPersonas"):
-            rendered.append(f"{skill_id}（搭档 `{ov['persona']}`）" if zh else f"{skill_id} (with `{ov['persona']}`)")
+        extras: list[str] = []
+        if isinstance(ov.get("persona"), str) and host_profile.get("supportsPluginPersonas"):
+            extras.append(f"搭档 `{ov['persona']}`" if zh else f"with `{ov['persona']}`")
+        if zh and isinstance(ov.get("note"), str) and ov["note"].strip():
+            extras.append(ov["note"].strip())
+        if extras:
+            sep = "；" if zh else "; "
+            rendered.append(f"{skill_id}（{sep.join(extras)}）" if zh else f"{skill_id} ({sep.join(extras)})")
         else:
             rendered.append(skill_id)
 
@@ -1497,7 +1524,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         sensing_ids = [sensing_res["id"]] if sensing_res["lines"] and sensing_res["id"] else []
         distill_budget = min(1, max(0, 2 - len(result["lines"]) - len(cap_res["lines"]) - len(sensing_res["lines"])))
-        allow_distill = (distill_budget > 0) and (not cap_res["lines"]) and (not sensing_res["lines"])
+        has_autopilot = _has_active_autopilot(args.project)
+        allow_distill = (
+            (distill_budget > 0)
+            and (not cap_res["lines"])
+            and (not sensing_res["lines"])
+            and (not (has_autopilot and raw_pj_entry is None))
+        )
         distill_res = route_distillation(
             prompt,
             args.project,
