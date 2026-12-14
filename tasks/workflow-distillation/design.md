@@ -17,7 +17,7 @@
 | `plugins/spec-guard/hooks/pattern_journal.py` | 新增 V3 轨迹账本与 4+1 级沉淀分流、预览/`--confirm` 管理 CLI（经 `state_paths.state_dir("pattern-journal")` 派生路径，只读探测 `kb` 插件与安全联动 `learned_tools.py`） |
 | `plugins/spec-guard/hooks/learned_tools.py` | 增量扩展 FR-6：`touch`、`audit`（`missing-tool`/`stale`/`expired-dismiss`/`overlap`）、`prune`（预览/`--confirm`）及统一 `health` 汇总 |
 | `plugins/spec-guard/hooks/skill_router.py` | 增量新增 `match_distillation_candidate`、`route_distillation` 接入 `spot`（遵守总预算 `<= 2` 与冷却优先让位），并在 `doctor` 增量返回 `learnedTools.health` 与 `patternJournal` |
-| `plugins/spec-guard/hooks/phase-guard.sh` | 新增纯 Bash 3.2 `raw_may_match_distill` 与 `has_pending_distill_journal`（按字节/行数限制安全预读） |
+| `plugins/spec-guard/hooks/phase-guard.sh` | 新增纯 Bash 3.2 内建 `raw_may_match_distill` 显式语境预筛（零子进程、不预读 `journal.json`） |
 | `plugins/spec-guard/commands/distill.md` | 新增全局 `/spec-guard:distill` 命令（不调用 `project_link.py follow`） |
 | `plugins/spec-guard/skills/spec-guard-ops/SKILL.md` | 扩展 `## learned-tools`（补充 `touch`/`audit`/`prune`）并新增 `## distill` 对称路由与全部参数 |
 | `plugins/spec-guard/skills/skill-bridge/SKILL.md` | 同步 `doctor --json` 新增 `learnedTools.health` 与 `patternJournal` 说明 |
@@ -30,15 +30,15 @@
 1. **轨迹账本与 4+1 级分流模块（`pattern_journal.py`）**：
    - 纯 Python 3.9+ 标准库 + `state_paths.py`，零 `subprocess`、零联网。复用 `learned_tools.py` 验证过的安全持久化模型：单文件 `journal.json`（上限 64 KB / 100 条），单条支持 `id`、`signal`（`repeat|workaround|correction`）、`triggers`、`level`（`kb|sop|skill|script|mcp-proposal`）、`status`（`candidate|distilled|dismissed`）、`summary`、`artifactRef`、`cooldownUntil`、`createdAt`、`updatedAt`。
    - `record`/`mark-distilled`/`dismiss`/`remove`/`reset` 均设 `allow_abbrev=False`，默认仅打印预览，加 `--confirm` 先校验非 `.git` 仓库路径再经 `.journal.lock` 加锁原子落盘并读回校验（不一致退出码 `4`）。
-   - `plan`（纯只读）：按 `--level`（未指定时根据信号与描述轻量判定）输出结构化分级引导与极简草稿——若 `level == "kb"`，只读调用 `sibling_plugins.is_plugin_enabled_readonly(project, host, "kb")`，启用时给出 `delegateTo: "kb:save"` 载荷；`sop`/`skill`/`script` 输出开源参考优先提醒与可直接审阅的精简文本骨架；`mcp-proposal` 仅输出标准化立项摘要卡片。
-   - `mark-distilled --register-tool --confirm`：在同一显式确认动作中调用 `learned_tools.py` 的加锁写逻辑追加/更新已采纳工具条目，受其自身 64 KB/100 条上限与原子校验保护，绝不绕过安全约束。
+   - `plan`（纯只读）：按显式 `--level` 输出结构化引导与极简草稿（未传 `--level` 时不做描述关键词推测，只输出 4+1 分级对照提示由模型按规律稳定度选择）。当 `level == "kb"` 时只读检查 `kb` 插件在当前宿主的三态：`enabled`（输出 `delegateTo: "kb:save"` 载荷）、`disabled`（提示先启用并附 Markdown 草稿）或 `absent`（附 Markdown 草稿与安装提示），三种状态均零写盘；`sop`/`skill`/`script` 输出开源参考优先提醒与精简骨架；`mcp-proposal` 仅输出标准化立项摘要卡片。
+   - `mark-distilled --register-tool --confirm`：按「先写 `learned-tools/tools.json` → 再写 `pattern-journal/journal.json`」顺序执行；若第一步因容量或合法性校验拒写则提前中止且两份档案保持未改动，若第一步已落盘而第二步失败则返回明确部分成功诊断，再次以同一 `--id` 重试可幂等收敛。
 2. **本机学习档案新陈代谢扩展（`learned_tools.py`）**：
    - `touch --id <id> --confirm`：加锁把指定条目 `hitCount += 1`、`lastUsedAt = utc_now()`、`updatedAt = utc_now()`；不支持未指定的全量批量改写，Hook 永不调用。
-   - `audit_store(store, project, host, env_snapshot, stale_days=90, now=None)`（纯只读内存计算）：结合 `shutil.which`（CLI）、`sibling_plugins`（MCP/Plugin）与已有 `env_snapshot`（Skill）把每条归入 `healthy`、`missingTool`、`stale`（`adopted` 且参考时间戳距今 `> stale_days` 天）、`expiredDismiss`（`dismissed` 且 `cooldownUntil <= now`）、`overlap`（同域出现多条有效 `adopted` 或关联工具在宿主已缺失而同域存在其他就绪工具，按只读确定性规则判定），并输出摘要供 `doctor --json` 与 `audit --json` 复用。
-   - `prune`：默认只读列出命中分类（默认 `expired-dismiss` + `missing-tool` + `stale`，可用 `--category` / `--id` 过滤）的待清理条目并计算更新后序列化大小，传 `--confirm` 时方才原子删条目，严禁触碰档案外的任何文件。
+   - `audit_store(store, project, host, env_snapshot, policy=None, stale_days=90, now=None)`（纯只读内存计算）：结合 `shutil.which`（CLI）、`sibling_plugins`（MCP/Plugin）与 `env_snapshot`（当前宿主已启用官方插件/MCP/Skill）及 `sensing-policy.json` 领域工具映射把每条归入 `healthy`、`missingTool`、`stale`（`adopted` 且参考时间戳距今 `> stale_days` 天）、`expiredDismiss`（`dismissed` 且 `cooldownUntil <= now`）、`overlap`（覆盖「同域多条有效 `adopted`」与「单条仍可用旧映射对应工具在同域已被当前宿主新启用的官方插件/MCP 覆盖」两类冲突），输出摘要供 `doctor --json` 与 `audit --json` 复用。
+   - `prune`：默认只读列出命中分类（默认 `expired-dismiss` + `missing-tool` + `stale`，支持 `--category` / `--id` 过滤）的待清理条目与更新后序列化大小；加 `--confirm` 时先在锁内重新评估当前实时健康状态（仅允许清理仍处于目标非健康/过期分类中的条目；若预览后期间被 `touch` 刷新或新增为 `healthy` 则受保护跳过并给出变更提示），绝不触碰档案外的任何用户磁盘文件。
 3. **Hook 门控与路由合流（`phase-guard.sh` + `skill_router.py`）**：
-   - `phase-guard.sh`：在 `raw_may_match_distill()` 先用窄正则排除普通单测（相邻 `unit test`）及 git/格式指令，仅在命中显式复盘/沉淀/踩坑/总反复错/老要重做等语境词时返回 0；`has_pending_distill_journal()` 仅在普通文件、非 symlink、可读、`wc -c <= 65536` 且前数行含 `"candidate"` 时放行，否则普通对话保持 0 次 `python3` 启动。
-   - `skill_router.py`：`spot()` 按「Skill（<= 2）→ V1 感官（余量 <= 1）→ V2 学习/感知（余量 <= 1）→ V3 反思沉淀（仅当余量 >= 1 且本轮未产出强 V1/V2 新发现、且未处于 `distill-*` 冷却与 `dismiss` 冷却时触发）」合流，总输出 `<= 2`；`doctor()` 在 `learnedTools` 下增附 `health` 摘要并在顶层增附 `patternJournal` 汇总。
+   - `phase-guard.sh`：严格仅用 Bash 3.2 内建语法（零 `wc`、零 `grep` 等外部子进程）在 `raw_may_match_distill()` 中先排除普通单测与 git/格式指令，仅在命中显式复盘/沉淀/踩坑/总反复错等语境词时返回 0 放行；不检查 `journal.json` 文本内容，确保普通纯代码与单测对话在任意 `journal.json` 状态（含损坏或摘要含 `"candidate"`）下都保持 0 次 `python3` 启动与 0 次子进程派生。
+   - `skill_router.py`：`spot()` 按「Skill（<= 2）→ V1 感官（余量 <= 1）→ V2 学习/感知（余量 <= 1）→ V3 反思沉淀（仅当余量 >= 1 且本轮未产出强 V1/V2 新发现、且未处于 `distill-*` 冷却与 `dismiss` 冷却时，从 `journal.json` 有效候选或显式语境输出 1 句引导）」合流，总输出 `<= 2`；`doctor()` 在 `learnedTools` 下增附 `health` 摘要并在顶层增附 `patternJournal` 汇总。
 
 ## 接口和数据改动
 
@@ -67,12 +67,13 @@ Python 3.9+ 标准库（`argparse`、`contextlib`、`datetime`、`fcntl`、`json
 
 ```mermaid
 flowchart LR
-  IN["用户输入"] --> PG["phase-guard.sh\nraw_may_match_distill / candidate预筛"]
+  IN["用户输入"] --> PG["phase-guard.sh\n纯 Bash 3.2 raw_may_match_distill (0子进程)"]
   PG --> SR["skill_router.py spot / doctor"]
   PJ["pattern_journal.py (只读 load_journal)\n~/.spec-guard/pattern-journal/journal.json"] --> SR
   LT["learned_tools.py\n(audit / touch / prune)"] --> SR
-  KB["sibling_plugins\nis_plugin_enabled_readonly(kb)"] --> PLAN["pattern_journal.py plan (4+1级分流)"]
-  PLAN -- "kb已装" --> KBS["引导转交 kb:save"]
+  KB["sibling_plugins\n三态探测 (enabled / disabled / absent)"] --> PLAN["pattern_journal.py plan (4+1级分流)"]
+  PLAN -- "kb已启用" --> KBS["引导转交 kb:save (零写盘)"]
+  PLAN -- "kb禁用/未装" --> KBD["Markdown知识草稿 (零写盘)"]
   PLAN -- "sop/skill/script/mcp-proposal" --> SKEL["开源参考提示 + 精简草稿"]
   PLAN -- "mark-distilled --register-tool --confirm" --> LT
 ```

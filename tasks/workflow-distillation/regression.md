@@ -11,23 +11,23 @@
 - 命令：`python3 -B tests/test_skill_bridge.py`
 - 证据：运行输出
 
-### R2: 4+1 级沉淀分流、`kb:save` 联动与学习档案反哺
-- 步骤：在三宿主夹具下分别测试 `pattern_journal.py plan` 的 `kb`（已装 vs 未装 `kb` 插件）、`sop`、`skill`、`script`、`mcp-proposal`（仅输出立项摘要而不建代码工程），以及 `mark-distilled --register-tool --confirm` 联动写入 `~/.spec-guard/learned-tools/tools.json` 并在容量受限时正确拒写
-- 预期：已装 `kb` 时准确给出 `delegateTo: "kb:save"`，`mcp-proposal` 仅输出草稿，联动写入受 `learned_tools.py` 容量与原子安全边界约束
+### R2: 4+1 级沉淀分流、`kb:save` 三态联动与跨档案反哺容错
+- 步骤：在三宿主夹具下测试 `pattern_journal.py plan` 未传 `--level` 时仅输出选型对照表、传 `kb` 时覆盖「已启用（只输出 `delegateTo: "kb:save"`） / 已安装但禁用 / 未安装（均给 Markdown 草稿且零写盘）」三态、`sop`/`skill`/`script`（含开源参考复用提示）、`mcp-proposal`（仅立项草稿）；测试 `mark-distilled --register-tool --confirm` 在 `learned-tools` 超容量拒写、模拟第二步写 `journal.json` 失败及幂等重试时的两份档案状态
+- 预期：未传 `--level` 不猜级，`kb` 三态全部零写盘不建第二套库，`learned-tools` 拒写时 `journal.json` 零改动且支持幂等重试
 - 执行方式：command
 - 命令：`python3 -B tests/test_skill_bridge.py`
 - 证据：运行输出
 
-### R3: 稀缺反思 Hook 感知、预算约束、冷却抑制与零开销门控
-- 步骤：验证 `phase-guard.sh` 在无 `agent-skills` 且无未抑制候选、无沉淀语境的普通代码/单测（如 Docker 单测）保持 0 次 `python3` 启动；显式反思/沉淀语境命中时合流总条数 `<= 2`、`sg-spot` 4 轮冷却生效、`dismiss` 冷却抑制有效且 Hook 零写盘、零 `__pycache__`
-- 预期：日常开发 0 打扰、0 Python 冷启动；命中时精准合流并在冷却期内抑制重复提示
+### R3: 稀缺反思 Hook 感知、冷却抑制与零子进程/零 Python 冷启动门控
+- 步骤：在含损坏 `journal.json` 及摘要含 `"candidate"` 文本的离线夹具下测试普通代码与单测（如 Docker 单测）请求，验证 `phase-guard.sh` 保持 0 次 `python3` 启动且预筛不派生任何外部子进程；再验证显式反思/沉淀语境命中时合流总条数 `<= 2`、`sg-spot` 4 轮冷却、`dismiss` 冷却及 Hook 零写盘、零 `__pycache__`
+- 预期：日常与单测对话 0 次 Python 启动、0 外部子进程；显式语境精准合流且冷却期内 0 重复打扰
 - 执行方式：command
 - 命令：`python3 -B tests/test_skill_bridge.py`
 - 证据：运行输出
 
 ### R4: 学习档案新陈代谢（`touch`、`audit`、`prune`）与 `doctor` 健康度扩展
-- 步骤：构造含正常 `adopted`、缺失工具（`missing-tool`）、超过 90 天未使用（`stale`）、过期冷却（`expired-dismiss`）与重叠条目的夹具档案，测试 `touch --confirm` 计数更新、只读 `audit` 分类、默认 `prune` 只预览不改文件、`prune --confirm` 原子清理（且不删磁盘上任意用户资产文件）及 `doctor --json` 增量字段
-- 预期：`audit` 精准分类不写盘，`prune` 预览与确认行为严格区分，用户资产零误删，`doctor --json` 向后兼容旧字段
+- 步骤：构造含正常 `adopted`、单条仍可用旧映射与同域新启用官方插件/MCP 重叠、同域多条有效映射、缺失工具（`missing-tool`）、超 90 天未刷新（`stale`）与过期冷却（`expired-dismiss`）的夹具，测试 `touch --confirm`、只读 `audit`、`prune` 预览后并发插入 `touch` 刷新某条为 `healthy` 再 `--confirm`（确认受保护不被误删且磁盘用户资产零删除）以及 `doctor --json` 增量字段
+- 预期：`audit` 精准分类不写盘（含官方插件重叠识别），`prune --confirm` 不误删已转健康的条目与任何磁盘用户文件，`doctor --json` 向后兼容旧字段
 - 执行方式：command
 - 命令：`python3 -B tests/test_skill_bridge.py`
 - 证据：运行输出
