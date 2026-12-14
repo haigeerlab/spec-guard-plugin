@@ -2054,6 +2054,8 @@ NODE_TITLES = {"map-review": "能力图审阅", "spec-review": "Spec 交审", "p
 NODE_LABELS_EN = {"map-review": "capability map review", "spec-review": "Spec review", "plan-review": "Plan review",
                   "mid-gate": "middle gate", "final-gate": "final acceptance", "milestone-stop": "milestone stop",
                   "design-review": "design review"}
+LEAN_GUARD_TITLE = "极简实现护栏"
+LEAN_GUARD_STAGES = ("NEEDS_DESIGN", "BUILDING")
 
 
 def first_open_is_gate(root: Path, module: str) -> bool:
@@ -2098,11 +2100,8 @@ def stop_node(root: Path, module: str, stage: str, spec_review: str, plan_review
     return kind
 
 
-def node_rules(kind: str) -> str:
-    """The `## ` section of node-rules.md for a node kind, up to the next section; "" when it cannot be had."""
-    title = NODE_TITLES.get(kind)
-    if title is None:
-        return ""
+def _read_node_section(title: str) -> str:
+    """The `## <title>` section of node-rules.md up to the next `## ` heading; "" when absent or unreadable."""
     try:
         text = NODE_RULES.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -2113,6 +2112,23 @@ def node_rules(kind: str) -> str:
         return ""
     end = text.find("\n## ", start + len(head))
     return (text[start:] if end < 0 else text[start:end + 1]).strip() + "\n"
+
+
+def node_rules(kind: str) -> str:
+    """The `## ` section of node-rules.md for a node kind, up to the next section; "" when it cannot be had."""
+    title = NODE_TITLES.get(kind)
+    return _read_node_section(title) if title is not None else ""
+
+
+def lean_guard_block(stage: str, node: str | None, review_step: str, role_kind: str | None, zh: bool) -> str:
+    """Attach the lean-implementation guard in NEEDS_DESIGN / BUILDING (strict and lite), off stops and coordinator."""
+    if stage not in LEAN_GUARD_STAGES or node is not None or review_step or role_kind == "coordinator":
+        return ""
+    section = _read_node_section(LEAN_GUARD_TITLE)
+    if not section:
+        return ""
+    label = "极简实现护栏：" if zh else "Lean implementation guard:"
+    return "\n\n%s\n\n%s" % (label, section.rstrip("\n"))
 
 
 def stop_rules_block(kind: str | None, zh: bool) -> str:
@@ -3470,6 +3486,7 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                       " Before going on through several steps, tell the user in one sentence what comes next, then "
                       "start; this is not a stop and needs no answer.")
     stop = stop_rules_block(node, zh) if role_kind not in ("module", "coordinator") else ""
+    guard = lean_guard_block(stage, node, review_step, role_kind, zh)
     if node == "final-gate" and role_kind not in ("module", "coordinator") and documentation_baseline_present(root):
         notes = notes + [documentation_check_line(module, cmd, zh)]
     # review-residual-fixes (C4): the final gate's documentation-check line depends on the baseline, so its presence is a fact.
@@ -3489,12 +3506,12 @@ def _describe_body(root: Path, host: str | None, info: dict) -> str:
                       + ([au_fact] if au_fact else []) + ([vf_fact] if vf_fact else []),
                 stage=stage, module=module, open=current["open"], zh=zh)
     if zh:
-        return ("当前阶段: **%s**\n\n- 能力图: 已有\n- 当前模块: `%s`（%s）\n%s\n%s\n建议下一步: %s%s"
+        return ("当前阶段: **%s**\n\n- 能力图: 已有\n- 当前模块: `%s`（%s）\n%s\n%s\n建议下一步: %s%s%s"
                 % (stage, module, "Build order 中下一个" if source == "next in Build order" else source, counts,
-                   "".join(n + "\n" for n in notes), next_step, stop))
+                   "".join(n + "\n" for n in notes), next_step, stop, guard))
     return ("Current stage: **%s**\n\n- Capability map: present\n- Current module: `%s` (%s)\n%s\n%s"
-            "\nSuggested next step: %s%s" % (stage, module, source, counts,
-                                            "".join(n + "\n" for n in notes), next_step, stop))
+            "\nSuggested next step: %s%s%s" % (stage, module, source, counts,
+                                              "".join(n + "\n" for n in notes), next_step, stop, guard))
 
 
 if __name__ == "__main__":

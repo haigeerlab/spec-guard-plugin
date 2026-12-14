@@ -98,7 +98,9 @@ class LiteWorkflowTest(unittest.TestCase):
 
             self.assertIsNone(l_info["facts"][4])
             self.assertIn("workflow=lite", l_text)
+            self.assertIn("极简实现护栏：", l_text)
             self.assertIn("workflow=lite", module_stage.describe(l_root, "agy"))
+            self.assertIn("极简实现护栏：", module_stage.describe(l_root, "agy"))
             self.assertNotIn("交审", l_text)
             self.assertNotIn("等用户确认", l_text)
             self.assertIn("todo.md", l_text)

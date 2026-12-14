@@ -36,7 +36,7 @@ plugins/spec-guard/
 | 部件 | 职责 |
 |---|---|
 | `hooks.json` → `phase-guard.sh` | `UserPromptSubmit` hook 与只在上下文压缩后触发的 `SessionStart`（matcher `compact`）hook：判断项目是否激活，读本地文件，输出阶段注入；另一项 `SessionStart`（matcher `startup\|clear`）只在项目启用了本地事项账本时出一句读回提醒 |
-| `module_stage.py` | 按模块计算阶段、当前模块、计数、Paused／Suspended 与上下文提醒 |
+| `module_stage.py` | 按模块计算阶段、当前模块、计数、Paused／Suspended 与上下文提醒，并在 `NEEDS_DESIGN` / `BUILDING`（含 `workflow: lite`、非停点与非协调角色）附带 `node-rules.md` 的极简实现护栏 |
 | `capability_map.py` | 能力图的唯一严格解析器；阶段提示、`verify-artifacts`、`add-module`、Proposal 共用 |
 | `spec-digest.py` | 唯一的指纹算法，能力图与 Proposal 校验共用 |
 | `session_context.py` | 从 hook 输入与会话记录读位置行、宿主与最近一次 spec-guard 注入的状态码；另有 `--resolve-root`、`--received` 两种用法 |

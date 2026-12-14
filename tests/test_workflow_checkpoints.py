@@ -998,8 +998,8 @@ class SiblingRulesOutTests(unittest.TestCase):
 
 class NodeRulesTests(unittest.TestCase):
     """rules-at-nodes: the stop rules the phase hint attaches at each node, kept in step with the full contract."""
-    TITLES = ("## 能力图审阅", "## Spec 交审", "## 技术方案交审", "## Plan 交审", "## 中途 gate", "## 最终验收", "## 里程碑停点")
-    LIMITS = {"## 最终验收": 3200}
+    TITLES = ("## 能力图审阅", "## Spec 交审", "## 技术方案交审", "## Plan 交审", "## 中途 gate", "## 最终验收", "## 里程碑停点", "## 极简实现护栏")
+    LIMITS = {"## 最终验收": 3400}
     # What each section must say (Spec C2).
     ELEMENTS = {
         "## 技术方案交审": ("确认框之前", "只给链接", "技术方案六节", "第二审查者的意见逐条列出", "这一轮没有第二审查者",
@@ -1033,7 +1033,7 @@ class NodeRulesTests(unittest.TestCase):
         "## Plan 交审": ("中途会停下来问你的地方", "没有中途 `gate` 写“无，做完直接交", "只在这几类情况停下问用户",
                        "删除工作区外的文件", "下载脚本直接执行", "测试改不红", "批准本 Plan 即授权以下公共改动"),
         "## 中途 gate": ("接下来要做的那一步", "开头的五件事落在这几项里", "不按默认推荐继续重试", "去哪个会话"),
-        "## 最终验收": ("单独一张表放在最前", "文档改动：无", "新增依赖、锁文件改动：无", "超出 Plan 预计影响面",
+        "## 最终验收": ("单独一张表放在最前", "文档改动：无", "新增依赖、锁文件改动：无", "超出 Plan 预计影响面", "diff 之外",
                       "可以原样发送的完整文字", "同意按这段文字发送", "重新给用户看", "同时批准修订后的 Spec",
                       "README 从用法草案展开"),
         "## 里程碑停点": ("先不开下一个模块", "用安装后的版本跑", "跑不了的写明原因", "不调用 milestone-mark"),
@@ -1424,6 +1424,40 @@ class GateFlowRules(unittest.TestCase):
         for phrase in ("`autopilot`", "不阻塞", "`milestoneStop.blocking` 为 `false`", "`milestone-mark`", "其余情况照下文停下"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, body)
+
+
+class LeanDesignAndGuardInvariants(unittest.TestCase):
+    """lean-design-and-guard: canary assertions for minimal design baseline, cross-diff caller check and Never Cut lines."""
+
+    def test_lean_implementation_invariants_survive(self):
+        node_rules_text = (PLUGIN_ROOT / "references" / "node-rules.md").read_text(encoding="utf-8")
+        skeletons_text = (PLUGIN_ROOT / "references" / "doc-skeletons.md").read_text(encoding="utf-8")
+        checkpoint_text = (PLUGIN_ROOT / CONTRACT).read_text(encoding="utf-8")
+
+        guard_marker = "## 极简实现护栏\n"
+        self.assertIn(guard_marker, node_rules_text)
+        guard_start = node_rules_text.index(guard_marker)
+        guard_end = node_rules_text.find("\n## ", guard_start + len(guard_marker))
+        guard_body = node_rules_text[guard_start:] if guard_end < 0 else node_rules_text[guard_start:guard_end]
+        for phrase in ("已有代码复用", "最小可读实现", "全部调用方", "信任边界校验", "防数据丢失", "回归用例",
+                       "停点汇报要点与验收表格"):
+            with self.subTest(guard_phrase=phrase):
+                self.assertIn(phrase, guard_body)
+        # test_lite_workflow asserts `交审` never appears in lite BUILDING output.
+        self.assertNotIn("交审", guard_body)
+
+        final_marker = "## 最终验收\n"
+        final_start = node_rules_text.index(final_marker)
+        final_end = node_rules_text.find("\n## ", final_start + len(final_marker))
+        final_body = node_rules_text[final_start:final_end]
+        self.assertIn("diff 之外", final_body)
+
+        for phrase in ("可复用的已有模块", "最小可读实现"):
+            with self.subTest(skeleton_phrase=phrase):
+                self.assertIn(phrase, skeletons_text)
+        for phrase in ("最小可读实现", "diff 之外"):
+            with self.subTest(checkpoint_phrase=phrase):
+                self.assertIn(phrase, checkpoint_text)
 
 
 if __name__ == "__main__":
