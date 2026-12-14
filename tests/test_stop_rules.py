@@ -280,5 +280,70 @@ class DocumentationCheckLine(unittest.TestCase):
             self.assertNotIn("Documentation check", v.describe())
 
 
+class LeanGuardBlock(unittest.TestCase):
+    """lean-design-and-guard: attach lean implementation guard in NEEDS_DESIGN / BUILDING, off stops and coordinator."""
+
+    def _v2_spec(self, tier="normal"):
+        from module_stage import review_approved_line, review_digest
+        text = ("# alpha\n\n<!-- spec-guard: review pending -->\n<!-- spec-guard: flow v2 tier=%s -->\n\n"
+                "## 目标\nBuild alpha.\n" % tier)
+        return text.replace("<!-- spec-guard: review pending -->", review_approved_line(review_digest(text)))
+
+    def test_needs_design_and_building_attach_guard_in_both_languages(self):
+        design_ready = {"spec/alpha.md": self._v2_spec()}
+        for zh, label in ((True, "\n\n极简实现护栏：\n\n## 极简实现护栏"),
+                          (False, "\n\nLean implementation guard:\n\n## 极简实现护栏")):
+            with self.subTest(stage="NEEDS_DESIGN", zh=zh):
+                with Project(design_ready, zh=zh) as p:
+                    out = describe(p.root)
+                self.assertIn(label, out)
+                self.assertNotIn("停点规则（", out)
+                self.assertNotIn("Stop rules", out)
+                self.assertNotIn("交审", out)
+
+            with self.subTest(stage="BUILDING", zh=zh):
+                with Project(building("- [ ] t\n- [ ] 最终验收（gate）\n"), zh=zh) as p:
+                    out = describe(p.root)
+                self.assertIn(label, out)
+                self.assertIn("已有代码复用", out)
+                self.assertNotIn("停点规则（", out)
+                self.assertNotIn("Stop rules", out)
+
+    def test_stops_done_and_coordinator_do_not_attach_guard(self):
+        cases = (
+            ("spec-review", {}),
+            ("plan-review", {"spec/alpha.md": "# alpha\n"}),
+            ("design-review", {"spec/alpha.md": self._v2_spec(),
+                               "tasks/alpha/design.md": "# d\n\n## 影响面\n\n- 新增 `src/a.py`\n"}),
+            ("mid-gate", building("- [ ] 检查点 1（gate）：中途\n- [ ] 最终验收（gate）\n")),
+            ("final-gate", building("- [x] t\n- [ ] 最终验收（gate）\n")),
+            ("DONE", building("- [x] t\n- [x] 最终验收（gate）\n")),
+        )
+        for name, files in cases:
+            with self.subTest(case=name):
+                with Project(files, zh=True) as p:
+                    out = describe(p.root)
+                self.assertNotIn("极简实现护栏：", out)
+                self.assertNotIn("Lean implementation guard:", out)
+
+        role_files = {"tasks/beta/plan.md": APPROVED_PLAN, "tasks/beta/todo.md": "- [ ] a\n- [ ] 最终验收（gate）\n"}
+        with View(role_files, "coordinator\n") as v:
+            self.assertNotIn("Lean implementation guard:", v.describe())
+        with View(role_files, "module beta\n") as v:
+            self.assertIn("Lean implementation guard:", v.describe())
+
+    def test_missing_node_rules_and_quiet_injection_short_circuit(self):
+        with Project(building("- [ ] t\n- [ ] 最终验收（gate）\n"), zh=True) as p:
+            with tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.object(module_stage, "NODE_RULES", Path(tmp) / "absent.md"):
+                    bare = describe(p.root)
+            self.assertNotIn("极简实现护栏：", bare)
+            full = describe(p.root, state_extra="loc")
+            state_code = full.rsplit("<!-- spec-guard-state: ", 1)[1].split(" -->", 1)[0]
+            brief = describe(p.root, state_extra="loc", last_state=state_code)
+            self.assertTrue(brief.startswith("spec-guard: "))
+            self.assertNotIn("极简实现护栏：", brief)
+
+
 if __name__ == "__main__":
     unittest.main()
