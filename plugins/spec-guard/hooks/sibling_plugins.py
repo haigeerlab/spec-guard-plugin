@@ -1589,3 +1589,22 @@ def detect_companions(project, host) -> dict[str, bool]:
     except (OSError, RuntimeError, ValueError):
         return companions
     return companions
+
+
+def is_plugin_enabled_readonly(project, host: str, plugin: str) -> bool:
+    """Zero-subprocess read-only check whether `plugin` is installed and enabled on `host`."""
+    if not isinstance(plugin, str) or not plugin.strip() or host not in ("claude", "codex", "agy"):
+        return False
+    target = plugin.strip()
+    try:
+        if host == "claude":
+            return any(name == target for name, _root in _iter_enabled_claude_plugins(Path(project)))
+        if host == "agy":
+            return any(
+                declared_name == target and not enable_unknown
+                for declared_name, _root, enable_unknown in _probe_agy_plugins()
+            )
+        enabled, _root = _bounded_codex_plugin_root(target)
+        return enabled
+    except (OSError, RuntimeError, ValueError):
+        return False

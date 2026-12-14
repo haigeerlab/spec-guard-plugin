@@ -563,29 +563,73 @@ spot_host_hint() {
   else printf '%s' "auto"; fi
 }
 
-raw_may_match_capability() {  # $1=raw hook json; pure bash 3.2 prefilter for sensory tools
-  local payload="${1:-}" text="${1:-}"
+_extract_prompt_for_prefilter() {  # $1=raw hook json; sets _PF_TEXT, returns 1 only when concept-question excluded
+  local payload="${1:-}"
+  _PF_TEXT="${1:-}"
   case "$payload" in
-    *'\u'*) return 0 ;;
+    *'\u'*) _PF_TEXT=""; return 0 ;;
   esac
   local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
   local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
   if [[ $payload =~ $p_re ]]; then
-    text="${BASH_REMATCH[1]}"
+    _PF_TEXT="${BASH_REMATCH[1]}"
   elif [[ $payload =~ $l_re ]]; then
-    text="${BASH_REMATCH[1]}"
+    _PF_TEXT="${BASH_REMATCH[1]}"
   fi
-  case "$text" in
+  case "$_PF_TEXT" in
     *什么是*|*什么叫*|*解释一下*|*解释下*|*介绍一下*|*介绍下*|*说明一下*|*说明下*|*讲讲*|*科普一下*|*[wW][hH][aA][tT]' '[iI][sS]*|*[wW][hH][aA][tT]' '[aA][rR][eE]*|*[eE][xX][pP][lL][aA][iI][nN]*|*[tT][eE][lL][lL]' '[mM][eE]' '[aA][bB][oO][uU][tT]*)
-      case "$text" in
+      case "$_PF_TEXT" in
         *排查*|*检查*|*修*|*改*|*配置*|*打开*|*调试*|*定位*|*怎么*|*[dD][eE][bB][uU][gG]*|*[cC][hH][eE][cC][kK]*|*[fF][iI][xX]*|*[oO][pP][eE][nN]*) ;;
         *) return 1 ;;
       esac ;;
   esac
-  case "$text" in
+  return 0
+}
+
+raw_may_match_capability() {  # $1=raw hook json; pure bash 3.2 prefilter for sensory tools
+  local _PF_TEXT=""
+  _extract_prompt_for_prefilter "${1:-}" || return 1
+  [ -n "$_PF_TEXT" ] || return 0
+  case "$_PF_TEXT" in
     *[cC][hH][rR][oO][mM][eE]*|*浏览器*|*[sS][sS][oO]*|*[pP][lL][aA][yY][wW][rR][iI][gG][hH][tT]*|*标签页*|*控制台*|*[cC][oO][nN][sS][oO][lL][eE]*|*[nN][eE][tT][wW][oO][rR][kK]*|*网络请求*|*白屏*|*黑屏*|*[dD][eE][vV][tT][oO][oO][lL][sS]*|*[dD][oO][mM]*|*计算样式*|*样式错乱*|*页面报错*|*渲染异常*|*堆快照*|*[lL][cC][pP]*|*电脑*|*桌面*|*[mM][aA][cC]*|*系统设置*|*[fF][iI][nN][dD][eE][rR]*|*原生*|*弹窗*|*对话框*|*[pP][eE][eE][kK][aA][bB][oO][oO]*|*[gG][uU][iI]*|*[dD][eE][sS][kK][tT][oO][pP]*|*[lL][oO][cC][aA][lL][hH][oO][sS][tT]*|*127.0.0.1*|*本地页面*|*本地前端*|*本地预览*|*本地站点*|*本地服务*|*静态页*|*公开页*|*公开网站*|*网页效果*|*页面样式*|*官方文档*|*[oO][fF][fF][iI][cC][iI][aA][lL]*[dD][oO][cC][sS]*|*[cC][oO][nN][tT][eE][xX][tT]7*|*[lL][iI][bB][rR][aA][rR][yY]*[dD][oO][cC][sS]*|*最新版本*|*升级用法*|*签名*)
       return 0 ;;
   esac
+  return 1
+}
+
+raw_may_match_sensing() {  # $1=raw hook json; pure bash 3.2 prefilter for V2 domain/tool sensing
+  local _PF_TEXT=""
+  _extract_prompt_for_prefilter "${1:-}" || return 1
+  [ -n "$_PF_TEXT" ] || return 0
+  case "$_PF_TEXT" in
+    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
+      return 1 ;;
+  esac
+  if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH]|[cC][fF]|[rR]2|[dD]1|[pP][rR])($|[^A-Za-z0-9_]) ]]; then
+    return 0
+  fi
+  case "$_PF_TEXT" in
+    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[cC][lL][iI]*|*云服务*|*设计稿*|*工单*|*容器*|*集群*|*模拟器*|*真机*|*开源*|*轮子*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*[dD][rR][oO][iI][dD]*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][oO][oO][gG][lL][eE]*[dD][oO][cC][sS]*|*[gG][oO][oO][gG][lL][eE]*[dD][rR][iI][vV][eE]*|*[gG][oO][oO][gG][lL][eE]*[sS][hH][eE][eE][tT][sS]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*|*推荐*|*有没有*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+has_adopted_learned_tools() {  # pure bash 3.2 bounded regular-file check for local adopted tools
+  local sroot="${SPEC_GUARD_STATE_DIR:-$HOME/.spec-guard}"
+  [ -n "$sroot" ] && [ -d "$sroot" ] && [ ! -L "$sroot" ] || return 1
+  local ldir="${sroot}/learned-tools"
+  [ -d "$ldir" ] && [ ! -L "$ldir" ] || return 1
+  local f="${ldir}/tools.json"
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 1
+  local line count=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *'"adopted"'*) return 0 ;;
+    esac
+    count=$((count + 1))
+    [ "$count" -lt 1500 ] || return 1
+  done < "$f"
   return 1
 }
 
@@ -597,7 +641,7 @@ run_spot_only() {  # $1=目标项目目录 $2=hook输入
     *) config_skill_bridge_disabled "$proj" && return 0 ;;
   esac
   shost="$(spot_host_hint)"
-  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || return 0
+  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || raw_may_match_sensing "$2" || has_adopted_learned_tools || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   printf '%s' "$2" | python3 -B "$HOOKDIR/skill_router.py" spot --project "$proj" --host "$shost" --hook-input --hook-output 2>/dev/null || true
 }

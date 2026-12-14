@@ -12,9 +12,11 @@ fail() { echo "  ❌ $1" >&2; exit 1; }
 # 宿主信号（codex-command-wording）：跑测试的宿主自己的 PLUGIN_ROOT／SPEC_GUARD_HOST 不得漏进被测 hook；用例要指定宿主时设 SG_HOST。
 # 插件记录（delegate-review-hint）：跑测试的机器上装的插件不得漏进被测 hook；默认指向空目录，用例要伪造安装时设
 # SG_CLAUDE_HOME／SG_CODEX_HOME。
-mkdir -p "$WORK/no-claude-home" "$WORK/no-codex-home"
+mkdir -p "$WORK/no-claude-home" "$WORK/no-codex-home" "$WORK/no-home" "$WORK/no-state"
+export SPEC_GUARD_STATE_DIR="${SG_STATE_DIR:-$WORK/no-state}"
 run() {  # $1=项目目录；可用 RUN_PATH 替换 PATH
   env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST ${SG_HOST:+SPEC_GUARD_HOST="$SG_HOST"} \
+    SPEC_GUARD_STATE_DIR="${SG_STATE_DIR:-$WORK/no-state}" \
     CLAUDE_CONFIG_DIR="${SG_CLAUDE_HOME:-$WORK/no-claude-home}" CODEX_HOME="${SG_CODEX_HOME:-$WORK/no-codex-home}" \
     PATH="${RUN_PATH:-$PATH}" CLAUDE_PROJECT_DIR="$1" /bin/bash "$HOOKDIR/phase-guard.sh" </dev/null
 }
@@ -3124,6 +3126,7 @@ printf '%s\n' '{"enabledPlugins":{"agent-skills@addy":true}}' > "$SB_CLAUDE/sett
 sb_run() {  # $1=项目目录 $2=stdin_json $3=claude_home(默认$SB_CLAUDE) $4...=hook参数
   local root="$1" input="$2" chome="${3:-$SB_CLAUDE}"; shift 3 || shift $#
   env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST \
+    HOME="$WORK/no-home" SPEC_GUARD_STATE_DIR="${SG_STATE_DIR:-$WORK/no-state}" \
     SPEC_GUARD_SKILL_BRIDGE="${SG_BRIDGE:-}" SPEC_GUARD_HOST=claude CLAUDE_CONFIG_DIR="$chome" CODEX_HOME="$SB_CODEX" \
     ANTIGRAVITY_CONFIG_DIR="$SB_AGY" AGENTS_SKILLS_DIR="$SB_SHARED" \
     CLAUDE_PROJECT_DIR="$root" /bin/bash "$HOOKDIR/phase-guard.sh" "$@" <<<"$input"

@@ -313,3 +313,15 @@ python3 "$ROOT/hooks/history-migration.py" preview "$PROJECT"
 ```
 
 历史快照与旧 state 是证据，不是恢复旧 tracker 工作流的授权。
+
+## learned-tools
+
+管理本机学习档案（`~/.spec-guard/learned-tools/tools.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:learned-tools`）：`list` 为只读；其余操作默认仅预览，取得用户确认后再加 `--confirm` 原子写盘并读回核对：
+
+```bash
+python3 -B "$ROOT/hooks/learned_tools.py" list [--status <all|adopted|dismissed>] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" adopt --id <id> --domain <domain> --kind <cli|skill|mcp|plugin> --tool <tool> --trigger <词> [--note <说明>] [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" dismiss --id <id> --domain <domain> --trigger <词> [--kind <cli|skill|mcp|plugin>] [--tool <tool>] [--days <0..365>] [--note <说明>] [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" remove --id <id> [--confirm] [--json]
+python3 -B "$ROOT/hooks/learned_tools.py" reset [--confirm] [--json]
+```

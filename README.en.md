@@ -139,7 +139,7 @@ Self-check:
 
 - `/spec-guard:phase` shows the same stage information;
 - `/spec-guard:verify-artifacts` should report every check as passed;
-- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, and core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`) across hosts; sensory routing and missing-tool hints also work standalone without `agent-skills`;
+- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`), and local learned-tools status across hosts; standalone sensory & anti-bloat domain sensing (`CLI -> disabled MCP -> official marketplace/open-source`) also works without `agent-skills`, with adopt/dismiss cooldowns managed via `/spec-guard:learned-tools`;
 - In a project where setup has not been run, the hook stays silent except when a high-confidence spot skill or sensory tool intent matches. That is expected.
 
 ## Update and uninstall
@@ -290,7 +290,8 @@ version, the exit codes and what each value means, so a reader can check the int
 - **What it reads**:
   - At the start of every turn the hook reads only this project's capability map, module Specs, plans, todos, the
     settings under `.agent/` and local git refs (it never fetches).
-  - At a review checkpoint it also reads this machine's plugin records to see whether delegate is installed.
+  - At review checkpoints or on-demand skill/sensing/doctor turns, it also reads this machine's plugin & MCP records and
+    the local learned-tools store `~/.spec-guard/learned-tools/tools.json` (overridable via `SPEC_GUARD_STATE_DIR`).
   - From the session transcript the host provides it reads only the tail: the latest usage numbers (to suggest
     freeing context at a module boundary), the state code of its own last injection (one line when nothing changed)
     and compaction markers; on Codex it also reads the first record to tell an unattended run. It does not read the
@@ -299,9 +300,9 @@ version, the exit codes and what each value means, so a reader can check the int
     does not read the ledger.
   - A project with only the ledger and no convention still gets the ledger reminders at session start, after a clear
     or a compaction, and when another session's message arrives.
-- **What it writes**: the hook writes no files. Commands write only after you have seen a preview and confirmed:
+- **What it writes**: the hook writes no files. Commands write only after you have seen a preview and confirmed (`--confirm`):
   `spec/`, `tasks/`, `.agent/` and the convention block in `CLAUDE.md`／`AGENTS.md` inside the project; machine state
-  goes to `~/.spec-guard/` (move it with `SPEC_GUARD_STATE_DIR`).
+  (including learned tools) goes to `~/.spec-guard/` (move it with `SPEC_GUARD_STATE_DIR`; never inside a git repository).
 - **When it goes online**: only when you explicitly use one of these. Proposal commands, `ticket` with GitHub/GitLab,
   and archiving, restoring or handing over local tickets reach GitHub／GitLab through your local `gh`／`glab` and
   `git ls-remote`／`git fetch`, using the logins those tools already have; enabling the local ticket ledger installs

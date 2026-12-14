@@ -2,7 +2,9 @@
 """Unit and golden-set regression tests for skill-bridge-core (M1)."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -35,6 +37,7 @@ def _load_hook_module(name: str):
 
 sibling_plugins = _load_hook_module("sibling_plugins")
 skill_router = _load_hook_module("skill_router")
+learned_tools = _load_hook_module("learned_tools")
 
 EXPECTED_26_SKILLS = {
     "using-agent-skills",
@@ -112,14 +115,17 @@ class HostFixture(unittest.TestCase):
         self.codex = self.tmp / "codex"
         self.agy = self.tmp / "agy"
         self.agents_skills = self.tmp / "shared-agents-skills"
+        self.home = self.tmp / "home"
         self.project = self.tmp / "project"
-        for d in (self.claude, self.codex, self.agy, self.agents_skills, self.project):
+        for d in (self.claude, self.codex, self.agy, self.agents_skills, self.home, self.project):
             d.mkdir(parents=True)
         env = mock.patch.dict(os.environ, {
+            "HOME": str(self.home),
             "CLAUDE_CONFIG_DIR": str(self.claude),
             "CODEX_HOME": str(self.codex),
             "ANTIGRAVITY_CONFIG_DIR": str(self.agy),
             "AGENTS_SKILLS_DIR": str(self.agents_skills),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state"),
         })
         env.start()
         self.addCleanup(env.stop)
@@ -1663,6 +1669,9 @@ class SensoryToolingBridgeTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="sg-sensory-"))
         self.project = self.tmp / "proj"
         self.project.mkdir()
+        env = mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state")})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -1912,6 +1921,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
             "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state"),
             "SPEC_GUARD_HOST": "agy",
             "PATH": f"{py_shim}:{env.get('PATH', '')}",
         })
@@ -1998,6 +2008,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
             "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-doc"),
         })
         with mock.patch.dict(os.environ, env, clear=False):
             report = skill_router.doctor(self.project, "agy", root=PLUGIN_ROOT)
@@ -2037,6 +2048,7 @@ class SensoryToolingBridgeTests(unittest.TestCase):
             "ANTIGRAVITY_CONFIG_DIR": str(self.tmp / "no-agy"),
             "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
             "HOME": str(self.tmp / "empty-home"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-pipe"),
             "SG_STAGE_TEXT": "- Skill：优先执行 `browser-testing-with-devtools`。\n<!-- spec-guard-state: abcd1234 -->",
         })
         payload = json.dumps(
@@ -2070,6 +2082,537 @@ class SensoryToolingBridgeTests(unittest.TestCase):
         self.assertEqual(p_excl.returncode, 0, p_excl.stderr)
         res_excl = json.loads(p_excl.stdout)
         self.assertEqual(res_excl["lines"], [])
+
+
+class LearnedToolsCliTests(HostFixture):
+    """V2 local learned-tools store: preview-first CLI, atomic confirmed writes, symlink/size safety."""
+
+    @staticmethod
+    def _run_cli(*argv: str) -> tuple[int, dict]:
+        buf = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            try:
+                rc = learned_tools.main(list(argv))
+            except SystemExit as exc:
+                rc = int(exc.code) if isinstance(exc.code, int) else 2
+        out = buf.getvalue().strip()
+        return rc, (json.loads(out) if out else {})
+
+    def test_preview_writes_nothing_and_confirm_persists_with_readback(self):
+        store_file = self.tmp / "sg-state" / "learned-tools" / "tools.json"
+        self.assertFalse(store_file.exists())
+
+        with mock.patch("subprocess.run", side_effect=AssertionError("subprocess forbidden")), \
+             mock.patch("subprocess.Popen", side_effect=AssertionError("subprocess forbidden")):
+            # Preview adopt does not create directories or files
+            rc, data = self._run_cli(
+                "adopt", "--id", "cf-wrangler", "--domain", "cloudflare", "--kind", "cli",
+                "--tool", "wrangler", "--trigger", "cloudflare workers", "--trigger", "cf",
+                "--note", "优先用 wrangler", "--json",
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(data["written"])
+            self.assertFalse((self.tmp / "sg-state" / "learned-tools").exists())
+            self.assertEqual(list(self.project.iterdir()), [])
+
+            # Confirm adopt writes and reads back cleanly
+            rc, data = self._run_cli(
+                "adopt", "--id", "cf-wrangler", "--domain", "cloudflare", "--kind", "cli",
+                "--tool", "wrangler", "--trigger", "cloudflare workers", "--trigger", "cf",
+                "--note", "优先用 wrangler", "--confirm", "--json",
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(data["written"])
+            self.assertTrue(store_file.is_file())
+            self.assertEqual(list(self.project.iterdir()), [])
+
+            # Update existing increments hitCount
+            rc, data = self._run_cli(
+                "adopt", "--id", "cf-wrangler", "--domain", "cloudflare", "--kind", "cli",
+                "--tool", "wrangler", "--trigger", "cloudflare workers", "--confirm", "--json",
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(data["operation"], "updated")
+            store, diags = learned_tools.load_store(store_file)
+            self.assertEqual(diags, [])
+            self.assertEqual(len(store["entries"]), 1)
+            self.assertEqual(store["entries"][0]["hitCount"], 1)
+
+            # Dismiss preview vs confirm
+            rc, data = self._run_cli(
+                "dismiss", "--id", "figma-skip", "--domain", "figma", "--trigger", "设计稿",
+                "--days", "14", "--json",
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(data["written"])
+            self.assertEqual(len(learned_tools.load_store(store_file)[0]["entries"]), 1)
+
+            rc, data = self._run_cli(
+                "dismiss", "--id", "figma-skip", "--domain", "figma", "--trigger", "设计稿",
+                "--days", "14", "--confirm", "--json",
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(data["written"])
+            entries = {e["id"]: e for e in learned_tools.load_store(store_file)[0]["entries"]}
+            self.assertEqual(entries["figma-skip"]["status"], "dismissed")
+            self.assertTrue(learned_tools.is_dismiss_active(entries["figma-skip"]))
+
+            # Remove & reset
+            self.assertEqual(self._run_cli("remove", "--id", "missing-id", "--json")[0], 2)
+            self.assertEqual(self._run_cli("remove", "--id", "figma-skip", "--confirm", "--json")[0], 0)
+            self.assertEqual(len(learned_tools.load_store(store_file)[0]["entries"]), 1)
+
+            self.assertEqual(self._run_cli("reset", "--confirm", "--json")[0], 0)
+            self.assertEqual(learned_tools.load_store(store_file)[0]["entries"], [])
+
+    def test_validation_symlink_rejection_and_atomic_verification(self):
+        # Invalid id / tool / kind / days
+        self.assertEqual(
+            self._run_cli(
+                "adopt", "--id", "Bad_Id", "--domain", "cf", "--kind", "cli",
+                "--tool", "wrangler", "--trigger", "cf", "--json",
+            )[0],
+            2,
+        )
+        self.assertEqual(
+            self._run_cli(
+                "adopt", "--id", "ok-id", "--domain", "cf", "--kind", "bogus",
+                "--tool", "wrangler", "--trigger", "cf", "--json",
+            )[0],
+            2,
+        )
+        self.assertEqual(
+            self._run_cli(
+                "dismiss", "--id", "ok-id", "--domain", "cf", "--trigger", "cf", "--days", "999", "--json",
+            )[0],
+            2,
+        )
+
+        # Symlink state file is rejected by both load_store and --confirm
+        sdir = self.tmp / "sg-state" / "learned-tools"
+        sdir.mkdir(parents=True)
+        outside = self.tmp / "outside.json"
+        outside.write_text('{"schemaVersion":1,"entries":[]}', encoding="utf-8")
+        link_path = sdir / "tools.json"
+        link_path.symlink_to(outside)
+        loaded, diags = learned_tools.load_store(link_path)
+        self.assertEqual(loaded["entries"], [])
+        self.assertTrue(any("symlink" in d for d in diags), diags)
+        self.assertEqual(
+            self._run_cli(
+                "adopt", "--id", "sym", "--domain", "cf", "--kind", "cli",
+                "--tool", "wrangler", "--trigger", "cf", "--confirm", "--json",
+            )[0],
+            2,
+        )
+
+    def test_abbreviations_long_triggers_limits_fifo_readback_and_repo_isolation(self):
+        # 1. Option abbreviations (e.g. --conf for --confirm) must be rejected (exit 2) without writing
+        rc_abbr, _ = self._run_cli("reset", "--conf", "--json")
+        self.assertEqual(rc_abbr, 2)
+        store_file = self.tmp / "sg-state" / "learned-tools" / "tools.json"
+        self.assertFalse(store_file.exists())
+
+        # 2. Boundary trigger (63 'a' + space + 'b') stays idempotent across write + readback
+        boundary_trigger = ("a" * 63) + " b"
+        rc_long, data_long = self._run_cli(
+            "adopt", "--id", "long-trig", "--domain", "cloudflare", "--kind", "cli",
+            "--tool", "wrangler", "--trigger", boundary_trigger, "--confirm", "--json",
+        )
+        self.assertEqual(rc_long, 0, data_long)
+        self.assertTrue(data_long["written"])
+        self.assertEqual(data_long["entry"]["triggers"], ["a" * 63])
+
+        # 3. Byte-size cap & entry-count cap are enforced consistently on both preview and confirm (original untouched)
+        before_bytes = store_file.read_bytes()
+        with mock.patch.object(learned_tools, "MAX_STORE_BYTES", len(before_bytes) + 10):
+            rc_p, data_p = self._run_cli(
+                "adopt", "--id", "over-bytes", "--domain", "figma", "--kind", "mcp",
+                "--tool", "figma", "--trigger", "figma layout", "--json",
+            )
+            rc_c, data_c = self._run_cli(
+                "adopt", "--id", "over-bytes", "--domain", "figma", "--kind", "mcp",
+                "--tool", "figma", "--trigger", "figma layout", "--confirm", "--json",
+            )
+        self.assertEqual(rc_p, 2)
+        self.assertEqual(rc_c, 2)
+        self.assertEqual(data_p["error"], "oversized-store")
+        self.assertEqual(data_c["error"], "oversized-store")
+        self.assertEqual(store_file.read_bytes(), before_bytes)
+
+        with mock.patch.object(learned_tools, "MAX_ENTRIES", 1):
+            rc_ec, data_ec = self._run_cli(
+                "adopt", "--id", "over-count", "--domain", "linear", "--kind", "mcp",
+                "--tool", "linear", "--trigger", "linear issue", "--confirm", "--json",
+            )
+        self.assertEqual(rc_ec, 2)
+        self.assertEqual(data_ec["error"], "capacity-reached")
+        self.assertEqual(store_file.read_bytes(), before_bytes)
+
+        # 4. Readback verification mismatch returns exit 4
+        with mock.patch.object(
+            learned_tools,
+            "_read_store_checked",
+            side_effect=[
+                ({"schemaVersion": 1, "entries": []}, [], False),
+                ({"schemaVersion": 1, "entries": [{"id": "tampered"}]}, [], True),
+            ],
+        ):
+            rc_rb, data_rb = self._run_cli(
+                "adopt", "--id", "rb-check", "--domain", "linear", "--kind", "mcp",
+                "--tool", "linear", "--trigger", "linear issue", "--confirm", "--json",
+            )
+        self.assertEqual(rc_rb, 4)
+        self.assertEqual(data_rb["error"], "write-verify-failed")
+
+        # 5. Unopened FIFO does not block read-only load_store()
+        fifo_dir = self.tmp / "fifo-state" / "learned-tools"
+        fifo_dir.mkdir(parents=True)
+        fifo_path = fifo_dir / "tools.json"
+        os.mkfifo(str(fifo_path))
+        t0 = time.monotonic()
+        fifo_store, fifo_diags = learned_tools.load_store(fifo_path)
+        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertEqual(fifo_store["entries"], [])
+        self.assertTrue(fifo_diags)
+
+        # 6. SPEC_GUARD_STATE_DIR inside a git repository (direct, relative, or '..'-normalized) is refused before mkdir/lock
+        biz_repo = self.tmp / "biz-repo"
+        (biz_repo / ".git").mkdir(parents=True)
+        norm_parent = self.tmp / "outside-parent"
+        norm_parent.mkdir()
+        candidates = [
+            (str(biz_repo / "direct-state"), str(self.tmp)),
+            ("rel-state", str(biz_repo)),
+            (str(norm_parent / ".." / "biz-repo" / "dotdot-state"), str(self.tmp)),
+        ]
+        orig_cwd = os.getcwd()
+        try:
+            for state_val, run_cwd in candidates:
+                os.chdir(run_cwd)
+                with mock.patch.dict(os.environ, {"SPEC_GUARD_STATE_DIR": state_val}):
+                    for confirm_args in ((), ("--confirm",)):
+                        rc_in, data_in = self._run_cli(
+                            "adopt", "--id", "in-repo", "--domain", "cf", "--kind", "cli",
+                            "--tool", "wrangler", "--trigger", "cf", *confirm_args, "--json",
+                        )
+                        self.assertEqual(rc_in, 2, (state_val, confirm_args, data_in))
+                        self.assertEqual(data_in["error"], "state-inside-repo")
+                target_check = Path(run_cwd) / state_val if not Path(state_val).is_absolute() else Path(state_val)
+                self.assertFalse(target_check.exists())
+        finally:
+            os.chdir(orig_cwd)
+
+
+class ToolSensingLearningTests(HostFixture):
+    """V2 cross-domain sensing, 3-step anti-bloat order, learned fast hits, and cooldown suppression."""
+
+    @staticmethod
+    def _snap(mcps=None, companions=None, skills=None):
+        return {
+            "agent_skills": {"installed": bool(skills), "version": None, "skills": skills or {}, "personas": [], "sources": [], "diagnostics": []},
+            "mcps": mcps or {},
+            "mcp_diagnostics": [],
+            "companions": companions or {},
+        }
+
+    def test_policy_and_three_host_sensing_profiles_complete(self):
+        policy = skill_router.load_sensing_policy(PLUGIN_ROOT)
+        _catalog, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        self.assertEqual(policy["schemaVersion"], 1)
+        for key in ("globalExcludePatterns", "excludePatterns", "actionPatterns", "genericDomainPatterns", "strongPatterns"):
+            for pat in policy.get(key, []):
+                re.compile(pat, re.IGNORECASE)
+        for dom in policy.get("domains", []):
+            for pat in dom.get("patterns", []):
+                re.compile(pat, re.IGNORECASE)
+
+        required_keys = (
+            "learnedReadyZh", "learnedReadyEn",
+            "learnedMissingZh", "learnedMissingEn",
+            "cliPresentZh", "cliPresentEn",
+            "mcpConfiguredZh", "mcpConfiguredEn",
+            "mcpDisabledZh", "mcpDisabledEn",
+            "discoverZh", "discoverEn",
+        )
+        for host in ("agy", "codex", "claude"):
+            sp = profiles["hosts"][host].get("sensingProfile") or {}
+            for k in required_keys:
+                self.assertIn(k, sp, f"{host}.{k}")
+                self.assertNotIn("Users/", sp[k])
+
+    def test_anti_bloat_three_step_order_across_hosts(self):
+        policy = skill_router.load_sensing_policy(PLUGIN_ROOT)
+        _cat, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        empty_store = {"schemaVersion": 1, "entries": []}
+
+        # Step 1: local CLI present -> prefer CLI, do not push redundant MCP
+        with mock.patch("shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}" if name == "wrangler" else None):
+            res_cli = skill_router.route_sensing(
+                "帮我部署一个 Cloudflare Workers 服务",
+                self.project, "agy", self._snap(), policy, profiles, empty_store, zh=True,
+            )
+        self.assertEqual(res_cli["mode"], "cli")
+        self.assertIn("wrangler", res_cli["text"])
+        self.assertIn("不叠加同类冗余 MCP", res_cli["text"])
+        self.assertIn("<!-- sg-spot: sensing-cloudflare -->", res_cli["text"])
+
+        # Step 2a: no CLI, MCP disabled -> ask to enable/auth, do not recommend reinstall
+        with mock.patch("shutil.which", return_value=None):
+            res_dis = skill_router.route_sensing(
+                "连接 Figma 读取最新设计稿布局",
+                self.project, "agy", self._snap(mcps={"figma": "disabled"}), policy, profiles, empty_store, zh=True,
+            )
+            self.assertEqual(res_dis["mode"], "mcp-disabled")
+            self.assertIn("figma", res_dis["text"])
+            self.assertIn("勿重复安装", res_dis["text"])
+
+            # Step 2b: MCP configured -> guide direct usage
+            res_cfg = skill_router.route_sensing(
+                "连接 Figma 读取最新设计稿布局",
+                self.project, "agy", self._snap(mcps={"figma": "configured"}), policy, profiles, empty_store, zh=True,
+            )
+            self.assertEqual(res_cfg["mode"], "mcp-configured")
+            self.assertIn("Authenticate", res_cfg["text"])
+
+            # Step 3: true gap across AGY / Codex / Claude -> host marketplace/open-source guidance + no silent install
+            for host, marker in (
+                ("agy", "search_marketplace"),
+                ("codex", "config.toml"),
+                ("claude", ".mcp.json"),
+            ):
+                res_disc = skill_router.route_sensing(
+                    "连接 Linear 查看最近迭代工单",
+                    self.project, host, self._snap(), policy, profiles, empty_store, zh=True,
+                )
+                self.assertEqual(res_disc["mode"], "discover", host)
+                self.assertIn(marker, res_disc["text"], host)
+                self.assertIn("开源", res_disc["text"], host)
+                self.assertIn("严禁静默安装", res_disc["text"], host)
+
+    def test_learned_fast_hit_word_boundaries_and_dismiss_cooldown(self):
+        policy = skill_router.load_sensing_policy(PLUGIN_ROOT)
+        _cat, profiles = skill_router.load_registry(PLUGIN_ROOT)
+
+        self.assertEqual(LearnedToolsCliTests._run_cli(
+            "adopt", "--id", "cf-wrangler", "--domain", "cloudflare", "--kind", "cli",
+            "--tool", "wrangler", "--trigger", "cf", "--trigger", "cloudflare workers",
+            "--confirm", "--json",
+        )[0], 0)
+        self.assertEqual(LearnedToolsCliTests._run_cli(
+            "adopt", "--id", "my-figma", "--domain", "figma", "--kind", "mcp",
+            "--tool", "figma", "--trigger", "figma", "--confirm", "--json",
+        )[0], 0)
+        store, _ = learned_tools.load_store()
+
+        # ASCII word boundary: 'cf' must NOT match 'config'
+        res_boundary = skill_router.route_sensing(
+            "检查一下 config 配置项是否正确",
+            self.project, "agy", self._snap(), policy, profiles, store, zh=True,
+        )
+        self.assertEqual(res_boundary["lines"], [])
+
+        # Adopted CLI ready vs missing
+        with mock.patch("shutil.which", side_effect=lambda n: "/usr/bin/wrangler" if n == "wrangler" else None):
+            res_ready = skill_router.route_sensing(
+                "部署到 cf 环境", self.project, "agy", self._snap(), policy, profiles, store, zh=True,
+            )
+            self.assertEqual(res_ready["mode"], "learned")
+            self.assertEqual(res_ready["readiness"], "ready")
+            self.assertIn("<!-- sg-spot: learned-cf-wrangler -->", res_ready["text"])
+
+        with mock.patch("shutil.which", return_value=None):
+            res_missing = skill_router.route_sensing(
+                "部署到 cf 环境", self.project, "agy", self._snap(), policy, profiles, store, zh=True,
+            )
+            self.assertEqual(res_missing["mode"], "learned")
+            self.assertEqual(res_missing["readiness"], "missing")
+            self.assertIn("未配置或已禁用", res_missing["text"])
+
+        # Same-domain dismiss blocks BOTH discover AND same-domain adopted bypass
+        self.assertEqual(LearnedToolsCliTests._run_cli(
+            "dismiss", "--id", "skip-figma", "--domain", "figma", "--trigger", "设计稿",
+            "--days", "30", "--confirm", "--json",
+        )[0], 0)
+        store_dis, _ = learned_tools.load_store()
+        with mock.patch("shutil.which", return_value=None):
+            res_sup = skill_router.route_sensing(
+                "打开 figma 看下设计稿", self.project, "claude", self._snap(mcps={"figma": "configured"}),
+                policy, profiles, store_dis, zh=True,
+            )
+        self.assertEqual(res_sup["lines"], [])
+
+        # Expired dismiss restores sensing
+        expired = json.loads(json.dumps(store_dis))
+        for e in expired["entries"]:
+            if e["id"] == "skip-figma":
+                e["cooldownUntil"] = "2020-01-01T00:00:00Z"
+        with mock.patch("shutil.which", return_value=None):
+            res_restored = skill_router.route_sensing(
+                "打开 figma 看下设计稿", self.project, "claude", self._snap(), policy, profiles, expired, zh=True,
+            )
+        self.assertEqual(res_restored["mode"], "learned")
+
+    def test_merge_budget_cooldown_and_cold_start_gate(self):
+        fake_home = self.tmp / "home-v2"
+        agy_cfg = fake_home / ".gemini" / "config"
+        (agy_cfg / "plugins").mkdir(parents=True)
+        sg_state = self.tmp / "sg-state-v2"
+
+        py_shim = self.tmp / "py-shim-v2"
+        py_cnt = self.tmp / "py-count-v2.txt"
+        py_shim.mkdir()
+        (py_shim / "python3").write_text(f"#!/bin/sh\necho x >> '{py_cnt}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        os.chmod(py_shim / "python3", 0o755)
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
+            "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(sg_state),
+            "SPEC_GUARD_HOST": "agy",
+            "PATH": f"{py_shim}:{env.get('PATH', '')}",
+        })
+
+        # 1. Ordinary code prompt without agent-skills or adopted store -> 0 python3 launches
+        p_neg = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下单测并修复认证失败"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_neg.returncode, 0)
+        self.assertEqual(p_neg.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+
+        # 2. Cross-domain sensing prompt without agent-skills -> single python3 launch & sensing output
+        p_sense = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "帮我接入 Linear 同步工单状态"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_sense.returncode, 0, p_sense.stderr)
+        sense_ctx = json.loads(p_sense.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("sensing-linear", sense_ctx)
+        self.assertEqual(len(py_cnt.read_text(encoding="utf-8").splitlines()), 1)
+
+        # 3. Cooldown marker <!-- sg-spot: sensing-linear --> suppresses re-injection within 4 turns
+        transcript = self.tmp / "v2_transcript.jsonl"
+        transcript.write_text("\n".join([
+            json.dumps({"type": "USER_INPUT", "content": "接入 Linear"}),
+            json.dumps({"type": "SYSTEM_MESSAGE", "source": "SYSTEM_SDK", "content": "<!-- sg-spot: sensing-linear -->"}),
+            json.dumps({"type": "PLANNER_RESPONSE", "source": "MODEL", "content": "ok"}),
+        ]) + "\n", encoding="utf-8")
+        p_cd = subprocess.run(
+            [sys.executable, "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--hook-input", "--json"],
+            input=json.dumps({"lastUserInput": "帮我接入 Linear 同步工单状态", "transcriptPath": str(transcript)}),
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+        self.assertEqual(p_cd.returncode, 0)
+        self.assertEqual(json.loads(p_cd.stdout)["lines"], [])
+
+        # 4. V1 sensory capability hit suppresses generic V2 discover (no duplicate output)
+        p_v1 = subprocess.run(
+            [sys.executable, "-B", str(HOOKS_DIR / "skill_router.py"), "spot", "--project", str(self.project), "--hook-input", "--json"],
+            input=json.dumps({"lastUserInput": "打开我自己的 Chrome 去操作 Figma 页面"}),
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+        self.assertEqual(p_v1.returncode, 0)
+        v1_res = json.loads(p_v1.stdout)
+        self.assertEqual(v1_res["capabilities"], ["user-browser"])
+        self.assertEqual(v1_res["sensing"], [])
+        self.assertEqual(len(v1_res["lines"]), 1)
+
+        # 5. Custom adopted trigger outside bash keyword list triggers via has_adopted_learned_tools & shows in doctor
+        py_cnt.unlink(missing_ok=True)
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(LearnedToolsCliTests._run_cli(
+                "adopt", "--id", "custom-erp", "--domain", "custom-erp", "--kind", "cli",
+                "--tool", "myerp", "--trigger", "报销单据", "--confirm", "--json",
+            )[0], 0)
+        p_cust = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "帮我处理本月报销单据"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_cust.returncode, 0, p_cust.stderr)
+        cust_ctx = json.loads(p_cust.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("<!-- sg-spot: learned-custom-erp -->", cust_ctx)
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            rep = skill_router.doctor(self.project, "agy", root=PLUGIN_ROOT)
+        self.assertEqual(rep["learnedTools"]["total"], 1)
+        self.assertEqual(rep["learnedTools"]["adopted"], 1)
+        self.assertIn("本机学习档案", skill_router.format_doctor_text(rep, zh=True))
+        self.assertIn("learnedTools:", skill_router.format_doctor_text(rep, zh=False))
+
+        # Adopted skill missing locally must route to learnedMissing (unknown), NOT learnedReady
+        policy = skill_router.load_sensing_policy(PLUGIN_ROOT)
+        _cat, profiles = skill_router.load_registry(PLUGIN_ROOT)
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(LearnedToolsCliTests._run_cli(
+                "adopt", "--id", "missing-skill", "--domain", "frontend", "--kind", "skill",
+                "--tool", "absent-skill", "--trigger", "排版审计", "--confirm", "--json",
+            )[0], 0)
+            store_skill, _ = learned_tools.load_store()
+        res_skill_miss = skill_router.route_sensing(
+            "做一次排版审计", self.project, "agy", self._snap(skills={}), policy, profiles, store_skill, zh=True,
+        )
+        self.assertEqual(res_skill_miss["readiness"], "unknown")
+        self.assertIn("未配置或已禁用", res_skill_miss["text"])
+
+    def test_bash_prefilter_alignment_for_gh_gworkspace_and_unit_test_zero_python(self):
+        fake_home = self.tmp / "home-v2-align"
+        agy_cfg = fake_home / ".gemini" / "config"
+        (agy_cfg / "plugins").mkdir(parents=True)
+        py_shim = self.tmp / "py-shim-v2-align"
+        py_cnt = self.tmp / "py-count-v2-align.txt"
+        py_shim.mkdir()
+        (py_shim / "python3").write_text(f"#!/bin/sh\necho x >> '{py_cnt}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        os.chmod(py_shim / "python3", 0o755)
+
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(fake_home),
+            "ANTIGRAVITY_CONFIG_DIR": str(agy_cfg),
+            "AGENTS_SKILLS_DIR": str(self.tmp / "empty-shared"),
+            "CLAUDE_CONFIG_DIR": str(self.tmp / "no-claude"),
+            "CODEX_HOME": str(self.tmp / "no-codex"),
+            "SPEC_GUARD_STATE_DIR": str(self.tmp / "sg-state-v2-align"),
+            "SPEC_GUARD_HOST": "agy",
+            "PATH": f"{py_shim}:{env.get('PATH', '')}",
+        })
+
+        # Unit-test prompt mentioning Docker must stay at 0 python3 launches
+        p_ut = subprocess.run(
+            ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+            input=json.dumps({"cwd": str(self.project), "lastUserInput": "跑一下 Docker 解析器的单元测试"}, ensure_ascii=False),
+            capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+        )
+        self.assertEqual(p_ut.returncode, 0)
+        self.assertEqual(p_ut.stdout.strip(), "")
+        self.assertFalse(py_cnt.exists())
+
+        # Standalone 'configure gh', '同步 Google Sheets' and 'configure Docker unit for latest deployment'
+        # must pass Bash prefilter and route accurately
+        for prompt_txt, expected_marker in (
+            ("configure gh", "sensing-github"),
+            ("同步 Google Sheets", "sensing-google-workspace"),
+            ("configure Docker unit for latest deployment", "sensing-docker"),
+        ):
+            py_cnt.unlink(missing_ok=True)
+            proc = subprocess.run(
+                ["/bin/bash", str(HOOKS_DIR / "phase-guard.sh")],
+                input=json.dumps({"cwd": str(self.project), "lastUserInput": prompt_txt}, ensure_ascii=False),
+                capture_output=True, text=True, cwd=str(self.project), env=env, timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(expected_marker, ctx, prompt_txt)
+            self.assertEqual(len(py_cnt.read_text(encoding="utf-8").splitlines()), 1, prompt_txt)
 
 
 if __name__ == "__main__":
