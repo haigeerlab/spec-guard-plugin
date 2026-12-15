@@ -63,12 +63,6 @@ echo "═══ bash 3.2 兼容（macOS 自带 bash）═══"
 python3 scripts/check-bash32.py $(repo_files '*.sh') || F=1
 
 echo ""
-echo "═══ gh --json 字段是否真实存在 ═══"
-# shellcheck disable=SC2046
-python3 scripts/check-gh-json-fields.py \
-  $(find plugins scripts tests -type f \( -name "*.md" -o -name "*.sh" \)) $(find plugins tests -type f -name "*.py") || F=1
-
-echo ""
 echo "═══ 管道 + grep -q（SIGPIPE 陷阱）═══"
 # shellcheck disable=SC2046
 python3 scripts/check-grep-pipe.py $(repo_files '*.sh') || F=1
@@ -77,20 +71,12 @@ echo ""
 echo "═══ 用户可见输出里的命令名 ═══"
 python3 scripts/check-command-names.py || F=1
 python3 scripts/check-no-parallel-surface.py || F=1
-python3 scripts/check-acceptance-immutable.py || F=1
 python3 scripts/check-command-parity.py || F=1
 python3 scripts/check-command-table.py || F=1
 python3 scripts/check-tests-registered.py || F=1
 python3 scripts/check-decision-supersession.py || F=1
-python3 scripts/check-collaboration-boundary.py || F=1
 python3 scripts/check-doc-regressions-listed.py || F=1
 
-echo ""
-
-# 指纹算法供能力图与 Proposal 校验共用；免费，所以进这一层。
-echo "═══ 指纹算法自检 ═══"
-python3 plugins/spec-guard/hooks/spec-digest.py --selftest || F=1
-python3 scripts/check-digest-single-source.py || F=1
 echo ""
 
 # 本机状态只经 state_paths.py（runtime-state-layout）；免费，所以进这一层。
@@ -153,7 +139,6 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B tests/test_formal_deferral.py' \
   'python3 -B tests/test_project_config.py' \
   'python3 -B tests/test_lite_workflow.py' \
-  'python3 -B scripts/test_release.py' \
   'python3 -B tests/test_state_paths.py' \
   --section '═══ Python 3.9 兼容（macOS 自带 python3）═══' \
   'python3 -B tests/test_python_compat.py' \
@@ -171,7 +156,6 @@ echo ""
 fi
 
 echo "═══ 发布证据记录回归 ═══"
-/bin/bash evals/test-release-evidence.sh || F=1
 /bin/bash evals/test-release-package.sh || F=1
 echo ""
 

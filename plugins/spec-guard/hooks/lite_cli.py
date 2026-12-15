@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -249,6 +250,95 @@ def delivery_check(root: Path, *, module: str | None = None, base: str | None = 
     }
 
 
+def _map_only_summary(
+    root: Path,
+    *,
+    host: str | None,
+    state_extra: str,
+    last_state: str,
+    plan_mode: bool,
+    zh: bool,
+) -> tuple[str, bool]:
+    cfg_lines = module_stage.config_lines(root, host)
+    key = module_stage.state_key("MAP_ONLY", "spec-review", zh, tuple(cfg_lines), state_extra)
+    if last_state and key == last_state:
+        return module_stage.brief_line(root, "MAP_ONLY", None, None, key, zh), True
+    cfg_block = ("\n" + "\n".join(cfg_lines)) if cfg_lines else ""
+    if zh:
+        if plan_mode:
+            next_step = (
+                "当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；"
+                "退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。"
+            )
+        else:
+            next_step = "先跟用户确认第一个模块的需求，再在 `spec/` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
+        body = (
+            f"当前阶段: **MAP_ONLY**\n\n- 能力图: 已有\n- 模块 Spec: 没有{cfg_block}"
+            f"\n\n建议下一步: {next_step}\n\n<!-- spec-guard-state: {key} -->"
+        )
+    else:
+        if plan_mode:
+            next_step = (
+                "Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval "
+                "without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
+            )
+        else:
+            next_step = "confirm the first module requirement, then write the first module spec under `spec/` (workflow=lite: proceed without review stop)."
+        body = (
+            f"Current stage: **MAP_ONLY**\n\n- Capability map: present\n- Module specs: absent{cfg_block}"
+            f"\n\nSuggested next step: {next_step}\n\n<!-- spec-guard-state: {key} -->"
+        )
+    return body, False
+
+
+def hook_summary(
+    root: Path,
+    *,
+    host: str = "",
+    state_extra: str = "",
+    last_state: str = "",
+    plan_mode: bool = False,
+) -> tuple[str, bool]:
+    """Compute single-process phase-guard injection text for `workflow: lite`."""
+    resolved = Path(root).resolve()
+    norm_host = host if host in ("claude", "codex", "agy") else None
+    values, _ = project_config.load(resolved)
+    zh = values.get("artifactLanguage") == "zh-CN"
+
+    map_path = resolved / "spec" / "CAPABILITY-MAP.md"
+    if not map_path.exists() and not map_path.is_symlink():
+        return "", False
+    if not map_path.is_file() or not os.access(map_path, os.R_OK):
+        reason = ("不是普通文件" if zh else "not a regular file") if not map_path.is_file() else (
+            "没有读取权限" if zh else "no read permission"
+        )
+        return module_stage.unreadable_map(reason, zh), False
+
+    spec_dir = resolved / "spec"
+    has_module_specs = any(
+        p.name != "CAPABILITY-MAP.md" and (p.exists() or p.is_symlink())
+        for p in spec_dir.glob("*.md")
+    )
+    if not has_module_specs:
+        return _map_only_summary(
+            resolved,
+            host=norm_host,
+            state_extra=state_extra,
+            last_state=last_state,
+            plan_mode=plan_mode,
+            zh=zh,
+        )
+
+    out = module_stage.describe(
+        resolved,
+        host=norm_host,
+        state_extra=state_extra,
+        last_state=last_state or None,
+        plan_mode=plan_mode,
+    )
+    return out, out.startswith("spec-guard: ")
+
+
 def _print_status(data: dict) -> None:
     print(f"project: {data['project']} (workflow={data['workflow']}, map={data['mapStatus']})")
     if data["activeModule"]:
@@ -286,6 +376,13 @@ def main(argv: list[str] | None = None) -> int:
     dc.add_argument("--base", help="Git ref/commit to diff against (defaults to working tree)")
     dc.add_argument("--json", action="store_true")
 
+    hs = sub.add_parser("hook-summary", help="Render single-process hook summary for workflow=lite")
+    hs.add_argument("--project", default=".", help="Target project root")
+    hs.add_argument("--host", default="", help="Host identifier (claude, codex, agy)")
+    hs.add_argument("--state-extra", default="", help="Extra state checksum lines")
+    hs.add_argument("--last-state", default="", help="Previously injected state checksum")
+    hs.add_argument("--plan-mode", action="store_true", help="Whether host is in read-only Plan Mode")
+
     args = parser.parse_args(argv)
     if args.cmd == "status":
         data = project_status(Path(args.project))
@@ -294,6 +391,18 @@ def main(argv: list[str] | None = None) -> int:
         else:
             _print_status(data)
         return 0 if data["mapStatus"] != "invalid" else 1
+
+    if args.cmd == "hook-summary":
+        text, _ = hook_summary(
+            Path(args.project),
+            host=args.host,
+            state_extra=args.state_extra,
+            last_state=args.last_state,
+            plan_mode=args.plan_mode,
+        )
+        if text:
+            print(text)
+        return 0
 
     data = delivery_check(Path(args.project), module=args.module, base=args.base)
     if args.json:

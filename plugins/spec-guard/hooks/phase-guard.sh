@@ -424,7 +424,8 @@ has_workflow() {  # $1=目录，默认当前目录
   wf="$(config_workflow "$d")"
   case "$wf" in
     off) return 1 ;;
-    strict|lite) return 0 ;;
+    strict) return 0 ;;
+    lite) [ -e "$d/spec/CAPABILITY-MAP.md" ] && return 0 || return 1 ;;
   esac
   has_block "$d" || has_state "$d"
 }
@@ -579,6 +580,20 @@ _hook_is_plan_mode "${HOOK_INPUT:-${RAW:-}}" && PLAN_MODE=1
 STATE_EXTRA="${LOCATION}"
 [ -z "$PLAN_MODE" ] || STATE_EXTRA="${STATE_EXTRA}
 plan_mode=1"
+
+# workflow=lite 且能力图存在可读时，统一收口到单次 lite_cli.py hook-summary 调用。
+WF_MODE="$(config_workflow .)"
+if [ "$WF_MODE" = lite ] && [ -f spec/CAPABILITY-MAP.md ] && [ -r spec/CAPABILITY-MAP.md ]; then
+  if LITE_STAGE="$(python3 -B "$HOOKDIR/lite_cli.py" hook-summary --project . ${HOST:+--host "$HOST"} --state-extra "$STATE_EXTRA" ${LAST:+--last-state "$LAST"} ${PLAN_MODE:+--plan-mode} 2>/dev/null)" && [ -n "$LITE_STAGE" ]; then
+    case "$LITE_STAGE" in
+      'spec-guard: '*) emit "$LITE_STAGE" ;;
+      *) emit "${HEADER}
+
+${LITE_STAGE}" ;;
+    esac
+    exit 0
+  fi
+fi
 
 SPECS=0
 for spec in spec/*.md; do

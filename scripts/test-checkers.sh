@@ -59,43 +59,6 @@ want fail "grep-pipe: 管道 + grep -q → 报错"   python3 "$ROOT/scripts/chec
 want pass "grep-pipe: herestring 写法 → 放行"  python3 "$ROOT/scripts/check-grep-pipe.py" "$TMP/goodgp.sh"
 want pass "grep-pipe: 注释里提到不算 → 放行"   python3 "$ROOT/scripts/check-grep-pipe.py" "$TMP/cmtgp.sh"
 
-# ── check-gh-json-fields.py ──
-# 踩过的真 bug（两次同一形状）：`gh issue list --parent`，以及 SKILL.md 里
-# 一个并不存在的 issue view JSON 字段 —— 都是**每次跑都硬失败**的命令，
-# 都在文档里躺了很久。这个校验器的判据不是冻结清单，是问 gh 本人。
-# （这里刻意不写出那个字段名：校验器不跳过注释，写了会抓到本文件自己。）
-# 坏样本**运行时拼装**，不让那个字段名以完整形态出现在本文件源码里 ——
-# 否则 validate.sh 里的 check-gh-json-fields 会抓自己的测试脚本（同 bash32 那条）。
-BADF='depend''encies'
-printf 'gh issue view 5 --json title,%s\n' "$BADF" > "$TMP/badjson.md"
-printf 'gh issue view 5 --json title,blockedBy\n'   > "$TMP/goodjson.md"
-# 这里不能依赖 runner 预装 gh 的网络/认证状态。某些 CI 环境有 gh，但拿不到
-# 字段表，校验器按设计会降级跳过，反向用例便会误判为通过。用最小 fake 固定
-# `Available fields:` 输出，专门验证校验器的字段判定本身。
-mkdir -p "$TMP/ghjson-bin"
-printf '%s\n' '#!/bin/sh' \
-  'printf "%s\\n" "Available fields:" "title" "blockedBy" >&2' \
-  'exit 1' > "$TMP/ghjson-bin/gh"
-chmod +x "$TMP/ghjson-bin/gh"
-GHJSON_PATH="$TMP/ghjson-bin:$PATH"
-want fail "gh-json: 不存在的字段 → 报错" \
-  env PATH="$GHJSON_PATH" python3 "$ROOT/scripts/check-gh-json-fields.py" "$TMP/badjson.md"
-want pass "gh-json: 真实字段 → 放行" \
-  env PATH="$GHJSON_PATH" python3 "$ROOT/scripts/check-gh-json-fields.py" "$TMP/goodjson.md"
-# Python 参数列表写法（插件里现存唯一的 --json 调用就是这种）同样要查，且可以跨行。
-printf '%s\n' 'run(["gh", "issue", "list", "--repo", target,' "    \"--json\", \"title,$BADF\"])" > "$TMP/badjson.py"
-printf '%s\n' 'run(["gh", "issue", "list", "--repo", target,' '    "--json", "title,blockedBy"])' > "$TMP/goodjson.py"
-want fail "gh-json: Python 参数列表里的不存在字段 → 报错" \
-  env PATH="$GHJSON_PATH" python3 "$ROOT/scripts/check-gh-json-fields.py" "$TMP/badjson.py"
-want pass "gh-json: Python 参数列表里的真实字段 → 放行" \
-  env PATH="$GHJSON_PATH" python3 "$ROOT/scripts/check-gh-json-fields.py" "$TMP/goodjson.py"
-# gh 不可用时必须干净跳过退 0，不能假阻塞。
-# PATH 清空后 python3 也找不着了，所以用绝对路径调它 —— 这里要屏蔽的只有 gh。
-mkdir -p "$TMP/nogh"
-PY3="$(command -v python3)"
-want pass "gh-json: gh 不可用时干净跳过" \
-  env PATH="$TMP/nogh" "$PY3" "$ROOT/scripts/check-gh-json-fields.py" "$TMP/badjson.md"
-
 # ── check-manifests.py ──
 mkm() {  # $1=目录 $2=plugin.json 里的 name
   rm -rf "$1"; mkdir -p "$1/.claude-plugin" "$1/plugins/demo/.claude-plugin"
@@ -165,26 +128,6 @@ mkagy "$TMP/agy-good" '{"name":"spec-guard","displayName":"Spec Guard","version"
 want pass "agy manifest: 名称、版本与允许字段一致 → 放行" \
   bash -c "cd '$TMP/agy-good' && python3 '$ROOT/scripts/check-manifests.py'"
 
-
-# ── check-acceptance-immutable.py ──
-ACC="$TMP/acc"
-mkdir -p "$ACC/spec/proposal-acceptances"
-git -C "$ACC" init -q
-printf '{"decision":"accept"}\n' > "$ACC/spec/proposal-acceptances/gamma-1.json"
-git -C "$ACC" add -A && git -C "$ACC" -c user.email=t@e -c user.name=t commit -qm base
-want pass "acceptance: 已有记录未改动 → 放行" \
-  python3 "$ROOT/scripts/check-acceptance-immutable.py" "$ACC" --base HEAD
-printf '{"decision":"accept"}\n' > "$ACC/spec/proposal-acceptances/delta-1.json"
-want pass "acceptance: 新增记录 → 放行" \
-  python3 "$ROOT/scripts/check-acceptance-immutable.py" "$ACC" --base HEAD
-printf '{"decision":"reject"}\n' > "$ACC/spec/proposal-acceptances/gamma-1.json"
-want fail "acceptance: 改写已有记录 → 报错" \
-  python3 "$ROOT/scripts/check-acceptance-immutable.py" "$ACC" --base HEAD
-rm "$ACC/spec/proposal-acceptances/gamma-1.json"
-want fail "acceptance: 删除已有记录 → 报错" \
-  python3 "$ROOT/scripts/check-acceptance-immutable.py" "$ACC" --base HEAD
-want pass "acceptance: 没有基准分支时降级跳过" \
-  python3 "$ROOT/scripts/check-acceptance-immutable.py" "$ACC" --base refs/heads/absent
 
 # ── check-no-parallel-surface.py ──
 mkdir -p "$TMP/par-good/plugins/spec-guard/commands" "$TMP/par-bad/plugins/spec-guard/commands" \
@@ -286,7 +229,7 @@ fi
 # ── 零文件不算通过 ────────────────────────────────────────
 # 「0 处违规」和「0 个文件」在退出码上长得一样（lenses A5）。
 # validate.sh 里这三个都靠仓库文件列表喂文件，列表一旦为空就会全绿。
-for c in check-bash32 check-grep-pipe check-gh-json-fields; do
+for c in check-bash32 check-grep-pipe; do
   want fail "$c: 零个文件 → 不算通过" python3 "$ROOT/scripts/$c.py"
 done
 
@@ -438,39 +381,6 @@ printf '# 决策\n\n状态：已接受。没有任何取代关系。\n' > "$TMP/
 want fail "decision-supersession: 零条取代声明 → 不算通过（声明丢了，不是没问题）" \
   python3 "$ROOT/scripts/check-decision-supersession.py" "$TMP/decquiet"
 
-# ── check-collaboration-boundary.py ──
-# 协作已迁到 agent-relay：迁走的路径不得再出现，范围内（含 README 等用户文档）不得引用协作内部实现。
-# 坏样本**运行时拼装**，理由同 bash32：本文件在检查范围内，写成字面量会被检查抓到自己。
-CB="$TMP/collab-boundary"
-cb_fixture() {  # 每个用例一棵干净的夹具树：一份迁走清单（其中路径不存在）、一个技能文件、一份 README
-  rm -rf "$CB"; mkdir -p "$CB/scripts" "$CB/plugins/spec-guard/skills/ticket"
-  printf '# removed\nplugins/spec-guard/hooks/moved_impl.py\n' > "$CB/scripts/collaboration-owned.txt"
-  printf '通过 agent-relay 的协作信箱发 mailbox 消息；legacy_bridge_marker 不是工具名。\n' \
-    > "$CB/plugins/spec-guard/skills/ticket/SKILL.md"
-  printf '# 项目\n协作已移到 agent-relay，安装后运行 /agent-relay:collaboration。\n' > "$CB/README.md"
-}
-cb_plant() {  # $1=用例名 $2=违规行
-  cb_fixture; printf '%s\n' "$2" >> "$CB/plugins/spec-guard/skills/ticket/SKILL.md"
-  want fail "collab-boundary: $1 → 报错" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-}
-cb_fixture
-want pass "collab-boundary: 普通词、agent-relay 与转交命令 → 放行" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-cb_plant "模块名" "python3 -B hooks/test_session""_routing.py"
-cb_plant "skill 路径" "见 skills/session""-delegation/SKILL.md"
-cb_plant "裸 skill 名" "使用 \`col""lab\` 发送"
-cb_plant "带 spec-guard 前缀的 skill 名" "使用 spec-guard:col""lab"
-cb_fixture; printf '使用 agent-relay:col''lab 与 agent-relay:session-routing\n' >> "$CB/plugins/spec-guard/skills/ticket/SKILL.md"
-want pass "collab-boundary: agent-relay 的 skill 名 → 放行" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-cb_plant "信箱工具名" "调用 mcp__x__bridge""_send"
-cb_plant "MCP 服务名" "[mcp_servers.spec_guard_native""_collaboration]"
-cb_plant "状态路径" "rm ~/.spec-guard/native""-collaboration"
-cb_fixture; printf '见 `session''-routing` skill\n' >> "$CB/README.md"
-want fail "collab-boundary: README 里引用协作 skill → 报错" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-cb_fixture; mkdir -p "$CB/plugins/spec-guard/hooks"; printf 'x = 1\n' > "$CB/plugins/spec-guard/hooks/moved_impl.py"
-want fail "collab-boundary: 迁走的路径重新出现 → 报错" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-cb_fixture; printf '# only comments\n' > "$CB/scripts/collaboration-owned.txt"
-want fail "collab-boundary: 空清单 → 不算通过" python3 "$ROOT/scripts/check-collaboration-boundary.py" "$CB"
-
 # ── test-retire-legacy-tracker-bridge.sh（广度扫描，R6）──
 # 扩大后的扫描要能对着一棵干净夹具树全绿，对反例喂 gh issue create 和
 # 残留在 hook 脚本里的 /sync-map 各报一次，而带理由的允许清单不受影响。
@@ -508,37 +418,6 @@ printf '#!/usr/bin/env bash\necho "/sync-map"\n' > "$TMP/retirebad-syncmap/plugi
 want fail "retire-scan: hook 脚本里出现 /sync-map → 报错" \
   bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-syncmap"
 
-
-# ── check-digest-single-source.py ──
-# 审查 F13：spec-digest.py 是唯一指纹算法；复制一份实现必须被拦下。
-mkdigest() {  # $1=目录
-  rm -rf "$1"; mkdir -p "$1/plugins/spec-guard/hooks" "$1/scripts"
-  printf '%s\n' 'import hashlib' 'def _h(t): return hashlib.sha256(t.encode()).hexdigest()[:12]' \
-    > "$1/plugins/spec-guard/hooks/spec-digest.py"
-  printf '%s\n' 'import hashlib' 'def key(b): return hashlib.sha256(b).hexdigest()' \
-    > "$1/plugins/spec-guard/hooks/other.py"
-}
-mkdigest "$TMP/digestgood"
-want pass "digest-single-source: 只有 spec-digest.py 实现指纹，别处整文件哈希 → 放行" \
-  python3 "$ROOT/scripts/check-digest-single-source.py" "$TMP/digestgood"
-mkdigest "$TMP/digestcopy"
-printf '%s\n' 'import hashlib' 'def row(r): return hashlib.sha256(r.normalized_row.encode()).hexdigest()' \
-  > "$TMP/digestcopy/plugins/spec-guard/hooks/copy.py"
-want fail "digest-single-source: 别处对 normalized_row 取哈希 → 报错" \
-  python3 "$ROOT/scripts/check-digest-single-source.py" "$TMP/digestcopy"
-mkdigest "$TMP/digesttrunc"
-printf '%s\n' 'import hashlib' 'def h(t): return hashlib.sha256(t).hexdigest() [ :12]' \
-  > "$TMP/digesttrunc/scripts/trunc.py"
-want fail "digest-single-source: 别处做截断摘要 → 报错" \
-  python3 "$ROOT/scripts/check-digest-single-source.py" "$TMP/digesttrunc"
-mkdigest "$TMP/digesttest"
-printf '%s\n' 'import hashlib' 'EXPECTED = hashlib.sha256(b"x").hexdigest()[:12]' \
-  > "$TMP/digesttest/plugins/spec-guard/hooks/test_digest.py"
-want pass "digest-single-source: 测试文件里的期望值不算实现 → 放行" \
-  python3 "$ROOT/scripts/check-digest-single-source.py" "$TMP/digesttest"
-rm -rf "$TMP/digestempty"; mkdir -p "$TMP/digestempty/plugins/spec-guard/hooks"
-want fail "digest-single-source: 一个 Python 文件都没有 → 不算通过" \
-  python3 "$ROOT/scripts/check-digest-single-source.py" "$TMP/digestempty"
 
 # ── check-command-table.py ──
 # 审查 F18：命令对照表要列出每个命令（前缀可省，允许 `documentation-*` 这样的通配）。

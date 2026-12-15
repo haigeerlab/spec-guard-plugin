@@ -2049,9 +2049,13 @@ grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_wf" || fail "workflow=stric
 
 WF_LITE="$WORK/wf-lite"; mkdir -p "$WF_LITE/.agent"
 printf '%s\n' '{"version":1,"workflow":"lite","artifactLanguage":"zh-CN"}' > "$WF_LITE/.agent/config.json"
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$WF_LITE" '{"prompt":"p"}' "$SB_CLAUDE")" ] || fail "workflow=lite 无能力图时应静默退出"
+check_py_cnt "workflow=lite 无能力图静默" 0
+mkdir -p "$WF_LITE/spec"
+map "$WF_LITE"
 out_lite="$(sb_run "$WF_LITE" '{"prompt":"p"}' "$SB_CLAUDE")"
 ctx_lite="$(raw_of <<<"$out_lite")"
-grep -F '当前阶段: **IDLE**' >/dev/null <<<"$ctx_lite" || fail "workflow=lite 应激活 IDLE 阶段注入: $ctx_lite"
+grep -F '当前阶段: **MAP_ONLY**' >/dev/null <<<"$ctx_lite" || fail "workflow=lite 有能力图后应激活 MAP_ONLY 阶段注入: $ctx_lite"
 
 WF_OFF="$WORK/wf-off"; mkdir -p "$WF_OFF/.agent"
 printf '%s\n' '<!-- BEGIN:agent-skills-convention -->' '<!-- END:agent-skills-convention -->' > "$WF_OFF/CLAUDE.md"
