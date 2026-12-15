@@ -26,7 +26,7 @@ SAFE_SYMBOL = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}\Z")
 SKIP_DIRS = frozenset({
     ".git", "node_modules", "dist", "build", "out", "vendor", "venv", ".venv",
     "__pycache__", ".next", "target", "tests", "__tests__", "fixtures",
-    "spec", "tasks", ".agent", ".epiq", ".github", ".gitlab",
+    "spec", "tasks", ".agent", ".github", ".gitlab",
 })
 SKIP_FILE_RE = re.compile(
     r"(?:_test\.[^/]+|\.test\.[^/]+|\.spec\.[^/]+|\.min\.[^/]+|\.d\.ts)\Z",

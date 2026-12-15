@@ -12,10 +12,7 @@ spec-guard 在 agent-skills 外面加了两道互相独立的保障：
 2. **Proposal 生命周期**：只读地读取远端默认分支上已发布的 Proposal 快照和 GitHub/GitLab Issue 的阶段标签，
    把需要留痕的需求按锚点插进能力图。
 
-另外有几项需要显式启用的可选能力：同一台 Mac 上的本地事项账本；明确选定目标后按需处理 GitHub/GitLab 普通
-Issue 的托管流程（不投影任务、不绑定 worktree）；把本地事项归档、并在预览和逐次授权后交接到 GitHub/GitLab 的
-可移植流程；限定审查批次、整理发现并交给现有事项与修复流程的项目审查交接约定。会话协作已拆成独立插件
-agent-relay，spec-guard 只通过 `agent_relay_probe.py` 只读地检测它。
+会话协作与本地备忘录已收敛至独立插件 agent-relay，spec-guard 只通过 `agent_relay_probe.py` 只读地检测它。
 
 ## 部件
 
@@ -24,22 +21,21 @@ plugins/spec-guard/
 ├── .claude-plugin/plugin.json   Claude 清单；命令按 commands/ 目录自动发现
 ├── .codex-plugin/plugin.json    Codex 清单（skill、hook），版本必须与 Claude 清单一致
 ├── commands/                    Claude 的斜杠命令：每条是一份给 agent 的说明，调用 hooks/ 下的脚本
-├── skills/                      Codex 的入口（Codex 只读 skill）：spec-guard-ops、ticket 等
+├── skills/                      Codex 的入口（Codex 只读 skill）：spec-guard-ops
 ├── hooks/                       全部可执行逻辑与回归测试
-├── references/                  各流程的完整契约（Proposal、账本、文档治理、检查点规则）
-├── templates/                   写进使用者 CLAUDE.md／AGENTS.md 的约定块
-└── locks/                       本地事项账本运行时的锁定版本
+├── references/                  各流程的完整契约（Proposal、文档治理、检查点规则）
+└── templates/                   写进使用者 CLAUDE.md／AGENTS.md 的约定块
 ```
 
 `hooks/` 里的主要部件：
 
 | 部件 | 职责 |
 |---|---|
-| `hooks.json` → `phase-guard.sh` | `UserPromptSubmit` hook 与只在上下文压缩后触发的 `SessionStart`（matcher `compact`）hook：判断项目是否激活，读本地文件，输出阶段注入；另一项 `SessionStart`（matcher `startup\|clear`）只在项目启用了本地事项账本时出一句读回提醒 |
+| `hooks.json` → `phase-guard.sh` | `UserPromptSubmit` hook 与只在上下文压缩后触发的 `SessionStart`（matcher `compact`）hook：判断项目是否激活，读本地文件，输出阶段注入；另一项 `SessionStart`（matcher `startup\|clear`）保持静默退出 |
 | `module_stage.py` | 按模块计算阶段、当前模块、计数、Paused／Suspended 与上下文提醒，在 `NEEDS_DESIGN` / `BUILDING`（含 `workflow: lite`、非停点与非协调角色）附带 `node-rules.md` 的极简实现护栏，并在 `describe()` 状态变更或新建分支后按条件延迟挂载 `reuse_map.py` 复用地图 |
 | `capability_map.py` | 能力图的唯一严格解析器；阶段提示、`verify-artifacts`、`add-module`、Proposal 共用 |
 | `spec-digest.py` | 唯一的指纹算法，能力图与 Proposal 校验共用 |
-| `session_context.py` | 从 hook 输入与会话记录读位置行、宿主与最近一次 spec-guard 注入的状态码；另有 `--resolve-root`、`--received` 两种用法 |
+| `session_context.py` | 从 hook 输入与会话记录读位置行、宿主与最近一次 spec-guard 注入的状态码；另有 `--resolve-root`、`--spot-cooldown` 用法 |
 | `setup-convention.sh`、`teardown-convention.sh`、`managed-block.py` | 安装、升级、移除约定块；`managed-block.py` 负责标记校验、本地段与原子写入 |
 | `verify-artifacts.sh` | 按需校验已落地的产物 |
 | `module-insert.py` | 快速插入与 Proposal 晋级的写入（只改能力图） |
@@ -54,7 +50,7 @@ plugins/spec-guard/
 | `learned_tools.py` | 本机学习档案（`~/.spec-guard/learned-tools/tools.json`）的只读加载、新陈代谢体检（`audit`/`prune`）与预览/`--confirm` 原子写管理入口（V2/V3） |
 | `pattern_journal.py` | 本机沉淀轨迹账本（`~/.spec-guard/pattern-journal/journal.json`）与 4+1 级分流（优先转交 `kb:save`）预览/`--confirm` 管理入口（V3） |
 | `proposal_*.py` | Proposal 契约、发布、读 Issue、审查、晋级证明、收尾 |
-| `local_ledger_*.py`、`local_ticket_*.py`、`hosted_ticket*.py` | 本地事项账本、可移植流程、托管事项 |
+| `hosted_ticket_provider.py` | Proposal 只读与收尾复用的 GitHub / GitLab API 客户端 |
 
 ## 数据流
 
@@ -68,14 +64,7 @@ plugins/spec-guard/
    处理，不出上下文行与边界行；其余内容与 `UserPromptSubmit` 相同。由其他会话的消息或唤醒触发的轮次不经过
    `UserPromptSubmit`，压缩后的这一次注入是它们唯一的阶段提示。Codex 按项记录 hook 信任，新增这一项不影响原有一项的信任，
    但新的一项要用户单独信任一次。
-   会话开始与清空后（matcher `startup|clear`）另有一项 `SessionStart`，调用 `phase-guard.sh SessionStart fresh`：项目根（跟随指向时为
-   目标项目根）有 `.epiq/project.json` 时只输出一句读回提醒（先列出带 `waiting-on-me`／`waiting-on-them`／`waiting-on-user` 标签的
-   未关闭事项），不输出阶段摘要（启用了约定的项目，随后的 `UserPromptSubmit` 会给）；只有账本、没有启用约定的项目同样出这一句；
-   没有账本或指向失效时静默。钩子只判断这个文件在不在，不读账本内容、不调 Epiq，提醒的 JSON 手写，不靠 python3 生成。
-   压缩后的核对提醒在有账本时也补上账本里的这类事项，没有账本时不变；只有账本的项目压缩后只出账本版本的核对提醒，不带阶段内容。
-2. `phase-guard.sh` 判断形态 B 激活信号：`.agent/config.json` 中显式声明 `workflow: "strict" | "lite"`，或 `CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的 `.agent/state.json`（`.agent/config.json` 中 `workflow: "off"` 优先级更高，可强制停用形态 B）。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`，以及项目根（或输入 cwd 所在 git 仓库根）有没有本地事项账本 `.epiq/project.json`：都没有时，仅在 `UserPromptSubmit` 且 `skillBridge` 为 `auto`（默认）并命中 `agent-skills`、`learned-tools`、感官/领域感知或 V3 显式高信号反思沉淀之一时通过 `skill_router.py spot` 注入 1–2 行按需引导（未安装 `agent-skills` 时对应 Spot 路由跳过，但独立感官/领域感知与 V3 显式反思仍照常生效）；`SessionStart`、禁用 `skillBridge`、短输入或全部均未命中时静默退出 0（先用 bash 内建快速判定，不启动多余进程）。只有账本时
-   只出账本提醒，不出阶段内容：别的会话转来消息的那一轮（提示词以 `<cross-session-message ` 开头，在 bash 里判）出一行记账提醒，
-   其余 `UserPromptSubmit` 轮次按同样条件按需走 Spot 快路径或退出 0；指向文件有且有效、目标自己带形态 B 激活信号时，改以目标为项目根继续，并在注入里多一行
+2. `phase-guard.sh` 判断形态 B 激活信号：`.agent/config.json` 中显式声明 `workflow: "strict" | "lite"`，或 `CLAUDE.md`／`AGENTS.md` 里独占一行的约定块开始标记，或含 `activeModule` 的 `.agent/state.json`（`.agent/config.json` 中 `workflow: "off"` 优先级更高，可强制停用形态 B）。都没有时，再看会话目录有没有本插件写下的指向文件 `.agent/spec-guard-link.json`：都没有时，静默退出 0（先用 bash 内建快速判定，不启动多余进程）。指向文件有且有效、目标自己带形态 B 激活信号时，改以目标为项目根继续，并在注入里多一行
    `Linked project`；指向文件有但失效（格式无效、目标不存在、目标未启用）时输出一行诊断。会话目录自己已启用时不读指向文件，
    也不连环跟随。hook 不从宿主的工作区设置或会话记录推断项目。指向文件可以按会话登记（版本 2 的 `sessions`）：hook 从输入里取
    会话标识（`session_id`，以及 `transcript_path` 文件名——两个宿主都用会话标识命名会话记录），先用本会话的登记，其次目录级
@@ -176,7 +165,7 @@ spec-guard 不开会话、不建 worktree、不合并；hook 只读。开关不�
 
 ## 不变量
 
-- hook 默认仅在形态 B 激活、本地事项账本（`.epiq/project.json`）触发提醒或有效指向目录时完整介入；无形态 B 激活信号的项目在非 `UserPromptSubmit`、禁用 `skillBridge` 或（`agent-skills` Spot 未命中且独立感官/领域感知/V3 显式高信号反思沉淀也均未命中）时保持静默退出，仅在 `UserPromptSubmit` + `skillBridge=auto` + 高置信 Spot（`agent-skills`、`learned-tools`、感官/领域感知或 V3 反思沉淀）命中时注入 1–2 行单点按需引导（不开启 Spec/Plan 重链路）。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
+- hook 默认仅在形态 B 激活或有效指向目录时完整介入；无形态 B 激活信号且无有效指向目录时静默退出。会话目录的指向文件是第三种激活信号，同样只由本插件的命令写下；
   它失效时报诊断，因为用户已经声明过要用。
 - 探测失败必须降级，不能把环境故障说成链路断裂；“读不到”报 `unknown`，不当作“没有”。
 - hook 只报告事实和建议，不写文件、不改远端状态。
@@ -225,12 +214,12 @@ spec-guard 写在哪里、谁能删什么。`scripts/check-state-paths.py` 确�
 
 | 类别 | 路径 | 入库 | 谁写 | 怎么删 |
 |---|---|---|---|---|
-| 项目产物 | `spec/`、`tasks/<id>/`、`CLAUDE.md`／`AGENTS.md` 里的约定块、`.agent/config.json`、`.agent/tracker.json`、`docs/DOCUMENTATION-BASELINE.md`、`.epiq/project.json` | 是 | 预览并确认后的命令 | 通过命令；teardown 保留 Spec 与 Plan |
+| 项目产物 | `spec/`、`tasks/<id>/`、`CLAUDE.md`／`AGENTS.md` 里的约定块、`.agent/config.json`、`.agent/tracker.json`、`docs/DOCUMENTATION-BASELINE.md` | 是 | 预览并确认后的命令 | 通过命令；teardown 保留 Spec 与 Plan |
 | 历史归档 | `spec/history/`、`tasks/history/`、`.agent/history/`、`spec/CAPABILITY-HISTORY.json` | 是 | 只有一次性的历史迁移 | 永不删除：账本按哈希固定每个文件 |
 | 每个 checkout 的状态 | `.agent/state.json`（当前模块）；新的状态一律放在 `$(git rev-parse --git-path spec-guard)` 下 | 否 | 构建流程；本地锁 | 随意 |
-| 本机状态 | `~/.spec-guard/` 或 `$SPEC_GUARD_STATE_DIR`：`local-ticket-ledger/runtime`、`local-ticket-portability`、`hosted-ticket-intents`、`proposal-closeout`、`learned-tools`、`pattern-journal` | 否 | 账本安装、交接、托管事项写入、Proposal 收尾、`learned_tools.py --confirm`、`pattern_journal.py --confirm` | 运行时可重装；日志与意图只在没有待完成的写入时删，它们用来防重复；学习档案与轨迹账本分别用 `/spec-guard:learned-tools` 与 `/spec-guard:distill` 删 |
+| 本机状态 | `~/.spec-guard/` 或 `$SPEC_GUARD_STATE_DIR`：`proposal-closeout`、`learned-tools`、`pattern-journal` | 否 | Proposal 收尾、`learned_tools.py --confirm`、`pattern_journal.py --confirm` | 意图只在没有待完成的写入时删，它们用来防重复；学习档案与轨迹账本分别用 `/spec-guard:learned-tools` 与 `/spec-guard:distill` 删 |
 
-`~/.local/state/spec-guard/hosted-ticket-intents` 与 `.../proposal-closeout` 在新目录不存在时整目录回退读取，不搬运、
+`~/.local/state/spec-guard/proposal-closeout` 在新目录不存在时整目录回退读取，不搬运、
 不删除。`~/.spec-guard/native-collaboration`、`session-delegation`、`collaboration` 属于 agent-relay，不属于 spec-guard。
 
 ## 已退役的边界

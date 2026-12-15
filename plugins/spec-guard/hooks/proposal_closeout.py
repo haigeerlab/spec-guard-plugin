@@ -567,14 +567,13 @@ def _partial(path, record, diagnostic):
 
 def build_adapter(backend, target, host=None, project=None, runtime_dir=None):
     """Construct the adapter for one backend, or raise with a stable reason."""
-    if backend == "local":
-        from proposal_closeout_local import LocalCloseout
-        return LocalCloseout(target, project=project, runtime_dir=runtime_dir)
     if backend == "github":
         from proposal_closeout_github import GitHubCloseout
         return GitHubCloseout(host or "github.com", target)
-    from proposal_closeout_gitlab import GitLabCloseout
-    return GitLabCloseout(host or "gitlab.com", target)
+    if backend == "gitlab":
+        from proposal_closeout_gitlab import GitLabCloseout
+        return GitLabCloseout(host or "gitlab.com", target)
+    raise ValueError("unsupported backend: %r" % (backend,))
 
 
 def _resolved(args):
@@ -596,8 +595,7 @@ def _resolved(args):
     if args.backend and target is not None:
         explicit = ({"host": args.host or "github.com", "repo": target}
                     if args.backend == "github" else
-                    {"host": args.host or "gitlab.com", "projectId": target}
-                    if args.backend == "gitlab" else {"projectId": target})
+                    {"host": args.host or "gitlab.com", "projectId": target})
     outcome = resolve(args.backend, explicit, read_default(Path(args.project)))
     if outcome.state != "resolved":
         return None, {"state": "target-unselected",
@@ -620,7 +618,7 @@ def main(argv=None):
     preview = commands.add_parser("preview", help="read-only")
     preview.add_argument("--project", default=".")
     preview.add_argument("--proposal-id", required=True)
-    preview.add_argument("--backend", choices=("local", "github", "gitlab"))
+    preview.add_argument("--backend", choices=("github", "gitlab"))
     preview.add_argument("--host")
     preview.add_argument("--target")
     preview.add_argument("--remote", default="origin")
@@ -628,7 +626,7 @@ def main(argv=None):
 
     scanner = commands.add_parser("scan", help="read-only: list promoted items still open")
     scanner.add_argument("--project", default=".")
-    scanner.add_argument("--backend", choices=("local", "github", "gitlab"))
+    scanner.add_argument("--backend", choices=("github", "gitlab"))
     scanner.add_argument("--host")
     scanner.add_argument("--target")
     scanner.add_argument("--remote", default="origin")

@@ -15,7 +15,6 @@ from tracker_default import as_json, normalize_target, read_default, render, res
 
 GITHUB = {"host": "github.com", "repo": "team/repo"}
 GITLAB = {"host": "gitlab.example.com", "projectId": 17}
-LOCAL = {"projectId": "01M38JFCSPPKPQ3CJ2VY0ZP1XM"}
 
 
 class ProjectDir:
@@ -62,10 +61,8 @@ class ReadDefaultTests(unittest.TestCase):
         self.assertEqual(result.target["projectId"], 17)
         self.assertIsInstance(result.target["projectId"], int)
 
-    def test_local_default_needs_only_project_id(self):
-        result = self.read(document("local", LOCAL))
-        self.assertEqual(result.state, "configured")
-        self.assertEqual(result.target, LOCAL)
+    def test_retired_local_backend_is_invalid(self):
+        self.assert_invalid(document("local", {"projectId": "01M38JFCSPPKPQ3CJ2VY0ZP1XM"}))
 
     # ── absent is not an error ─────────────────────────────────────────────
     def test_missing_file_is_absent_not_invalid(self):
@@ -119,19 +116,11 @@ class ReadDefaultTests(unittest.TestCase):
                                                 "projectId": -1}))
         self.assert_invalid(document("gitlab", {"projectId": 17}))
 
-    def test_local_target_must_carry_a_well_formed_project_id(self):
-        self.assert_invalid(document("local", {}))
-        self.assert_invalid(document("local", {"projectId": ""}))
-        self.assert_invalid(document("local", {"projectId": "has space"}))
-        self.assert_invalid(document("local", {"projectId": "x" * 65}))
-
     def test_extra_target_key_is_invalid(self):
         self.assert_invalid(document("github", {**GITHUB, "visibility": "private"}))
-        self.assert_invalid(document("local", {**LOCAL, "host": "github.com"}))
 
     def test_wrong_target_shape_for_backend_is_invalid(self):
         self.assert_invalid(document("github", GITLAB))
-        self.assert_invalid(document("local", GITHUB))
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
                      "root bypasses the permission bit")
@@ -174,11 +163,11 @@ class ResolveTests(unittest.TestCase):
             self.invalid = read_default(root)
 
     def test_explicit_both_is_resolved_from_explicit(self):
-        result = resolve("local", LOCAL, self.configured)
+        result = resolve("gitlab", GITLAB, self.configured)
         self.assertEqual(result.state, "resolved")
         self.assertEqual(result.source, "explicit")
-        self.assertEqual(result.backend, "local")
-        self.assertEqual(result.target, LOCAL)
+        self.assertEqual(result.backend, "gitlab")
+        self.assertEqual(result.target, GITLAB)
 
     def test_explicit_differing_from_default_is_not_a_conflict(self):
         result = resolve("gitlab", GITLAB, self.configured)
@@ -272,8 +261,8 @@ class EntryTests(unittest.TestCase):
         with ProjectDir(document("github", GITHUB)) as root:
             path = root / ".agent" / "tracker.json"
             before, stamp = path.read_text(encoding="utf-8"), path.stat().st_mtime_ns
-            done = self.run_cli(root, "set", "--backend", "local",
-                                "--project-id", LOCAL["projectId"])
+            done = self.run_cli(root, "set", "--backend", "gitlab",
+                                "--host", "gitlab.example.com", "--project-id", "17")
             self.assertEqual(done.returncode, 0)
             self.assertIn("preview only", done.stdout)
             self.assertEqual(path.read_text(encoding="utf-8"), before)
@@ -324,8 +313,7 @@ class EntryTests(unittest.TestCase):
                               ("set", "--backend", "github", "--host", "github.com",
                                "--repo", "repo"),
                               ("set", "--backend", "gitlab", "--host",
-                               "gitlab.example.com", "--project-id", "seventeen"),
-                              ("set", "--backend", "local", "--project-id", "has space")):
+                               "gitlab.example.com", "--project-id", "seventeen")):
                 done = self.run_cli(root, *arguments, "--confirm")
                 self.assertEqual(done.returncode, 2, arguments)
                 self.assertFalse(path.exists(), arguments)
@@ -334,19 +322,19 @@ class EntryTests(unittest.TestCase):
         with ProjectDir(document("github", GITHUB)) as root:
             state = self.state_file(root)
             before, stamp = state.read_text(encoding="utf-8"), state.stat().st_mtime_ns
-            done = self.run_cli(root, "set", "--backend", "local",
-                                "--project-id", LOCAL["projectId"], "--confirm")
+            done = self.run_cli(root, "set", "--backend", "gitlab",
+                                "--host", "gitlab.example.com", "--project-id", "17", "--confirm")
             self.assertEqual(done.returncode, 0)
             # The write must actually have happened, otherwise an unrelated early exit
             # would satisfy the two assertions below vacuously.
-            self.assertEqual(read_default(root).backend, "local")
+            self.assertEqual(read_default(root).backend, "gitlab")
             self.assertEqual(state.read_text(encoding="utf-8"), before)
             self.assertEqual(state.stat().st_mtime_ns, stamp)
 
     def test_set_leaves_no_temporary_file_behind(self):
         with ProjectDir() as root:
-            self.run_cli(root, "set", "--backend", "local",
-                         "--project-id", LOCAL["projectId"], "--confirm")
+            self.run_cli(root, "set", "--backend", "gitlab",
+                         "--host", "gitlab.example.com", "--project-id", "17", "--confirm")
             self.assertEqual(sorted(p.name for p in (root / ".agent").iterdir()),
                              ["tracker.json"])
 
@@ -386,8 +374,8 @@ class HostileDocumentTests(unittest.TestCase):
         tmp, root, _outside, secret = self.scene()
         with tmp:
             (root / ".agent" / "tracker.json").symlink_to(secret)
-            done = self.run_cli(root, "set", "--backend", "local",
-                                "--project-id", LOCAL["projectId"])
+            done = self.run_cli(root, "set", "--backend", "gitlab",
+                                "--host", "gitlab.example.com", "--project-id", "17")
             self.assertNotIn("hunter2", done.stdout + done.stderr)
             self.assertNotIn("second-line", done.stdout + done.stderr)
 
@@ -396,8 +384,8 @@ class HostileDocumentTests(unittest.TestCase):
         with tmp:
             path = root / ".agent" / "tracker.json"
             path.symlink_to(secret)
-            self.run_cli(root, "set", "--backend", "local",
-                         "--project-id", LOCAL["projectId"], "--confirm")
+            self.run_cli(root, "set", "--backend", "gitlab",
+                         "--host", "gitlab.example.com", "--project-id", "17", "--confirm")
             self.assertIn("hunter2", secret.read_text(encoding="utf-8"))
             self.assertFalse(path.is_symlink())
 
@@ -411,10 +399,10 @@ class HostileDocumentTests(unittest.TestCase):
             base = os.getpid()
             for pid in range(base, base + 600):
                 (agent / ("tracker.json.%d.tmp" % pid)).symlink_to(secret)
-            self.run_cli(root, "set", "--backend", "local",
-                         "--project-id", LOCAL["projectId"], "--confirm")
+            self.run_cli(root, "set", "--backend", "gitlab",
+                         "--host", "gitlab.example.com", "--project-id", "17", "--confirm")
             self.assertIn("hunter2", secret.read_text(encoding="utf-8"))
-            self.assertEqual(read_default(root).target, LOCAL)
+            self.assertEqual(read_default(root).target, GITLAB)
 
     # ── the .agent directory is a symlink ──────────────────────────────────
     def test_confirm_refuses_to_write_through_a_symlinked_agent_directory(self):
@@ -441,14 +429,14 @@ class HostileDocumentTests(unittest.TestCase):
             self.assertEqual(json.loads(show.stdout),
                              {"state": "invalid", "diagnostic": "tracker-default-invalid"})
             self.assertNotIn("Traceback", show.stderr)
-            setter = self.run_cli(root, "set", "--backend", "local",
-                                  "--project-id", LOCAL["projectId"])
+            setter = self.run_cli(root, "set", "--backend", "gitlab",
+                                  "--host", "gitlab.example.com", "--project-id", "17")
             self.assertNotIn("Traceback", setter.stderr)
 
     def test_an_oversized_document_is_invalid(self):
         tmp, root, _outside, _secret = self.scene()
         with tmp:
-            payload = dict(document("local", LOCAL), padding="x" * 70000)
+            payload = dict(document("gitlab", GITLAB), padding="x" * 70000)
             (root / ".agent" / "tracker.json").write_text(json.dumps(payload),
                                                           encoding="utf-8")
             self.assertEqual(read_default(root).state, "invalid")

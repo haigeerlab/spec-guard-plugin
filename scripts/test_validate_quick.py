@@ -60,14 +60,14 @@ class ValidateQuickTests(unittest.TestCase):
             self.assertIn('校验失败', p.stdout)
 
     def test_quick_blocks_a_doc_edit_that_breaks_a_doc_regression(self):
-        # quick-tier-doc-regressions: test_hosted_ticket_entry locks this phrase in docs/workflow.md; a docs-only
+        # quick-tier-doc-regressions: test_workflow_checkpoints locks this phrase in docs/workflow.md; a docs-only
         # commit takes the quick tier, so the quick run itself has to catch the edit (2026-10-28 it did not).
         with tempfile.TemporaryDirectory(prefix='sg-validate-quick-') as tmp:
             copy = self.copy_repo(tmp)
             workflow = copy / 'docs/workflow.md'
             text = workflow.read_text(encoding='utf-8')
-            self.assertIn('rootCauseReviewRequired', text)
-            workflow.write_text(text.replace('rootCauseReviewRequired', 'rootCause'), encoding='utf-8')
+            self.assertIn('以所装协作插件的规定为准', text)
+            workflow.write_text(text.replace('以所装协作插件的规定为准', '以固定插件的规定为准'), encoding='utf-8')
             p = self.run_validate(copy, '--quick')
             self.assertNotEqual(p.returncode, 0, p.stdout[-2000:])
             self.assertIn('校验失败', p.stdout)

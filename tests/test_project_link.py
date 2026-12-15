@@ -597,7 +597,7 @@ class Follow(unittest.TestCase):
 
 
 PLUGIN = PLUGIN_ROOT
-SKILLS = ("spec-guard-ops", "ticket", "local-ticket-ledger-ops", "local-ticket-portability")
+SKILLS = ("spec-guard-ops",)
 
 
 class EntryPointsFollow(unittest.TestCase):

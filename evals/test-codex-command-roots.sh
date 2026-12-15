@@ -58,8 +58,6 @@ bad = []
 EXEMPT = {
     "setup-convention.md": "直接调用会被代入的 ${CLAUDE_PLUGIN_ROOT}/hooks/setup-convention.sh",
     "teardown-convention.md": "直接调用会被代入的 ${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh",
-    "ticket.md": "只转交 ticket skill，不调用 hooks/ 脚本",
-    "local-ticket-portability.md": "只转交 local-ticket-portability skill，不调用 hooks/ 脚本",
 }
 commands = sorted((plugin / "commands").glob("*.md"))
 names = {path.name for path in commands}
@@ -101,10 +99,6 @@ for path in sorted((plugin / "skills").glob("*/SKILL.md")):
     if "spec-guard-ops" not in text or 'ROOT="${CLAUDE_PLUGIN_ROOT}"' not in text:
         bad.append(f"{path.relative_to(plugin)}: 用了 $ROOT 却没写明 Codex 用 spec-guard-ops 的解析环境、"
                    f"Claude 用代入的 ROOT=\"${{CLAUDE_PLUGIN_ROOT}}\"")
-for name in ("ticket", "hosted-ticket-workflow"):
-    text = (plugin / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-    if 'ROOT="${CLAUDE_PLUGIN_ROOT}"' not in text:
-        bad.append(f"skills/{name}/SKILL.md: 缺少 Claude 可代入的 ROOT=\"${{CLAUDE_PLUGIN_ROOT}}\"")
 if not commands:
     bad.append("0 个命令文件：这是没找到，不是没问题")
 for line in bad:

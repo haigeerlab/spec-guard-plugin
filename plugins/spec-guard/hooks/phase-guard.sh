@@ -4,11 +4,9 @@ set -u
 export PYTHONDONTWRITEBYTECODE=1
 
 # 触发事件由 hooks.json 的注册处用参数告诉本脚本（compact-phase-injection）：SessionStart 一项只在上下文压缩后触发；
-# 不带参数或其他值一律按 UserPromptSubmit，输出与改前逐字相同。
-# open-commitments：另一项 SessionStart（会话开始与清空后）带第二个参数 fresh，只出账本读回提醒，见下面的 fresh_out。
-FRESH=""
+# 不带参数或其他值一律按 UserPromptSubmit，输出与改前逐字相同；带 fresh 参数的会话初始启动直接静默退出。
 case "${1:-}" in
-  SessionStart) EVENT=SessionStart; [ "${2:-}" != fresh ] || FRESH=1 ;;
+  SessionStart) [ "${2:-}" != fresh ] || exit 0; EVENT=SessionStart ;;
   *) EVENT=UserPromptSubmit ;;
 esac
 
@@ -443,30 +441,18 @@ has_link() {  # $1=目录，默认当前目录
   [ -e "${1:-.}/.agent/spec-guard-link.json" ] || [ -L "${1:-.}/.agent/spec-guard-link.json" ]
 }
 
-# ledger-standalone-reminder（D11）：本地事项账本不是激活信号，但有它时即使没启用约定也出三处账本提醒（见 LEDGER_ONLY）。
-has_ledger() {  # $1=目录，默认当前目录
-  [ -f "${1:-.}/.epiq/project.json" ]
-}
-
-# fact-fixes：启动 python3 之前先在 bash 里判断 hook 输入可能指向的两个根目录（宿主给的 ROOT、输入 cwd 所在 git 仓库）
-# 是否都没有激活信号与指向文件；拿得准都没有时返回 0，调用方直接静默退出。bash 的 read 从管道逐字节读，大输入很慢，
-# 所以只读前 64KB（RAW_MORE=1 表示后面还有，包括 1 秒内没读完）：没读完、cwd 不是不含转义的普通字符串、或出现不止一次，都算拿不准
-# （返回 1），交给 python3 照旧解析。拿得准只有账本时也返回 1，并设 PRE_LEDGER=1，留给调用方再判一次。
 inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活则返回 0
   local rest cwd top re='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
   if has_workflow "$ROOT" || has_link "$ROOT"; then return 1; fi
   [ -z "$RAW_MORE" ] || return 1
-  ! has_ledger "$ROOT" || PRE_LEDGER=1
-  case "$RAW" in *'"cwd"'*) ;; *) [ -z "$PRE_LEDGER" ]; return ;; esac
+  case "$RAW" in *'"cwd"'*) ;; *) return 0 ;; esac
   rest="${RAW#*\"cwd\"}"
   case "$rest" in *'"cwd"'*) return 1 ;; esac
   [[ $RAW =~ $re ]] || return 1
   cwd="${BASH_REMATCH[1]}"
-  { [ -n "$cwd" ] && [ -d "$cwd" ] && top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; } ||
-    { [ -z "$PRE_LEDGER" ]; return; }
-  if has_workflow "$top" || has_link "$top"; then PRE_LEDGER=""; return 1; fi
-  ! has_ledger "$top" || PRE_LEDGER=1
-  [ -z "$PRE_LEDGER" ]
+  { [ -n "$cwd" ] && [ -d "$cwd" ] && top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; } || return 0
+  if has_workflow "$top" || has_link "$top"; then return 1; fi
+  return 0
 }
 
 # 桌面版 worktree 会话里，宿主给的项目目录可能是主检出目录，而会话在 linked worktree 里：hook 输入的 cwd
@@ -480,13 +466,7 @@ if [ ! -t 0 ] && command -v python3 >/dev/null 2>&1; then
   # bash 3.2 超时也返回 1 并丢掉已读部分，分不出来，与 0.83.2 只等 1 秒的结果相同。
   IFS= read -r -n 65536 -d '' -t 1 RAW; rc=$?
   if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then RAW_MORE=1; fi
-  PRE_LEDGER=""
   if inactive_before_python; then
-    exit 0
-  fi
-  # 只有账本时 UserPromptSubmit 只在别的会话转来消息那一轮给账本提醒。
-  re='"prompt"[[:space:]]*:[[:space:]]*"<cross-session-message '
-  if [ -n "$PRE_LEDGER" ] && [ "$EVENT" = UserPromptSubmit ] && ! [[ $RAW =~ $re ]]; then
     exit 0
   fi
   RESOLVED="$({ printf '%s' "$RAW"
@@ -507,28 +487,15 @@ while True:
 fi
 cd "$ROOT" 2>/dev/null || exit 0
 
-# linked-project-root：会话目录自己没有形态 B 激活信号时，指向文件算数；否则仅在账本生效时继续。
-LINKED="" LEDGER_ONLY=""
+# linked-project-root：会话目录自己没有激活信号时，指向文件算数；否则静默退出。
+LINKED=""
 if ! has_workflow; then
   if has_link; then LINKED=1
-  elif has_ledger; then LEDGER_ONLY=1
   else
     exit 0
   fi
 fi
 
-# open-commitments：会话开始与清空后只出一句读回提醒，不出阶段摘要（随后的 UserPromptSubmit 会给）。只看项目根有没有
-# .epiq/project.json，不读账本内容、不调 Epiq；没有就静默。提醒是固定文字，JSON 手写，不依赖 python3 生成。
-# record-on-receipt：两处读回提醒末尾都给出调用账本工具要传的 repoRoot。路径来自当前目录（跟随指向时已在目标项目里）；
-# 含引号、反斜杠或控制字符时不写路径，免得手写的 JSON 出错。$1 为 zh 时用中文。
-ledger_root_note() {
-  local root="$PWD"
-  if [[ $root == *'"'* || $root == *'\'* || $root =~ [[:cntrl:]] ]]; then
-    if [ "${1:-}" = zh ]; then printf '%s' '调用账本工具时都传 `repoRoot` 为项目根目录。'
-    else printf '%s' ' Pass `repoRoot` = the project root to every ledger tool call.'; fi
-  elif [ "${1:-}" = zh ]; then printf '%s' "调用账本工具时都传 \`repoRoot\` 为 \`${root}\`。"
-  else printf '%s' " Pass \`repoRoot\` = \`${root}\` to every ledger tool call."; fi
-}
 _fallback_hook_json() {  # $1=EVENT $2=message
   if [ "${SPEC_GUARD_AGY_OUTPUT:-}" = 1 ]; then
     printf '%s\n' '{"injectSteps":[{"systemMessage":{"systemMessage":"'"$2"'"}}]}'
@@ -551,68 +518,6 @@ else:
 ' "$1" "${SPEC_GUARD_AGY_OUTPUT:-}" 2>/dev/null
 }
 
-fresh_out() {
-  [ -f .epiq/project.json ] || exit 0
-  local text='This project has the local ticket ledger enabled: first list the open issues tagged `waiting-on-me`, `waiting-on-them` or `waiting-on-user`; carry on with the `waiting-on-me` ones, follow up once on the `waiting-on-them` ones if needed, and hand the `waiting-on-user` ones to the user, then continue with what the user asked. If there are none, just continue.'
-  if command -v python3 >/dev/null 2>&1 &&
-    [ "$(python3 "$HOOKDIR/module_stage.py" . --hint-language 2>/dev/null)" = zh-CN ]; then
-    text='本项目启用了本地事项账本：先列出带 `waiting-on-me`／`waiting-on-them`／`waiting-on-user` 标签的未关闭事项，`waiting-on-me` 的接着处理，`waiting-on-them` 的按需追问一次，`waiting-on-user` 的交给用户，再继续用户的请求；没有就直接继续。'
-    text="${text}$(ledger_root_note zh)"
-  else
-    text="${text}$(ledger_root_note)"
-  fi
-  _fallback_hook_json SessionStart "${text}"
-  exit 0
-}
-# receipt-hint-on-message：有账本、且这一轮是别的会话转来的消息时，建议下一步之前多一行当场记账的提醒。
-# 判定与清理在 session_context.py --received（只读提示词开头的包装与它的两个属性）；其他情形不出这一行。
-receipt_hint() {
-  [ "$EVENT" = UserPromptSubmit ] && [ -f .epiq/project.json ] || return 0
-  local got name session who
-  got="$(printf '%s' "$HOOK_INPUT" | python3 -B "$HOOKDIR/session_context.py" --received 2>/dev/null)" || return 0
-  case "$got" in received$'\t'*) ;; *) return 0 ;; esac
-  got="${got#received$'\t'}"; name="${got%%$'\t'*}"; session="${got#*$'\t'}"
-  if [ -n "$ZH" ]; then
-    who=""
-    [ -z "$name" ] || who="对方 \`${name}\`"
-    [ -z "$session" ] || who="${who:+${who}，}会话 \`${session}\`"
-    printf '%s' "- 这一轮是别的会话发来的消息${who:+（${who}）}：先把它记进本地事项账本——对方、来路与回路、内容、球在谁手里（\`waiting-on-me\`／\`waiting-on-user\`）——再决定要不要问用户；记账不是受理，要不要做仍由用户定。$(ledger_root_note zh)"
-  else
-    who=""
-    [ -z "$name" ] || who="sender \`${name}\`"
-    [ -z "$session" ] || who="${who:+${who}, }session \`${session}\`"
-    printf '%s' "- Message from another session${who:+ (${who})}: record it in the local ticket ledger first -- who sent it, the way it came and the way back, what it asks, whose move it is (\`waiting-on-me\` / \`waiting-on-user\`) -- then decide whether to ask the user; recording is not accepting it, and whether to do it is still the user's call.$(ledger_root_note)"
-  fi
-}
-# ledger-standalone-reminder（D11）：只有账本、没启用约定时只出账本提醒，不出阶段内容：会话开始与清空后是上面的读回提醒，
-# 压缩后是只讲账本的一句核对提醒，UserPromptSubmit 只在别的会话转来消息那一轮出记账提醒；其余静默。这里本来没有阶段注入，
-# 缺 python3 或生成 JSON 失败时也静默（fresh 除外，它不依赖 python3）。不带状态码，所以不会被当成上一次阶段注入。
-if [ -n "$LEDGER_ONLY" ]; then
-  [ -z "$FRESH" ] || fresh_out
-  command -v python3 >/dev/null 2>&1 || exit 0
-  ZH=""
-  [ "$(python3 "$HOOKDIR/module_stage.py" . --hint-language 2>/dev/null)" != zh-CN ] || ZH=1
-  if [ "$EVENT" = SessionStart ]; then
-    if [ -n "$ZH" ]; then
-      LEDGER_TEXT='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对账本里未关闭的 `waiting-on-*` 事项。'"$(ledger_root_note zh)"
-    else
-      LEDGER_TEXT='Context was just compacted: earlier requests in the summary may already be done; check the open `waiting-on-*` issues in the ledger before redoing anything.'"$(ledger_root_note)"
-    fi
-  else
-    LEDGER_TEXT="$(receipt_hint)"
-  fi
-  if [ -z "$LEDGER_TEXT" ]; then
-    exit 0
-  fi
-  _format_hook_json "$EVENT" "$LEDGER_TEXT" || true
-  exit 0
-fi
-if [ -n "$FRESH" ]; then
-  [ -n "$LINKED" ] || fresh_out
-  # 跟随指向要用 python3；缺 python3 或指向失效时静默，诊断留给随后的 UserPromptSubmit。
-  command -v python3 >/dev/null 2>&1 || exit 0
-fi
-
 # 已启用却缺 python3 时不能静默：静默会被当成“未启用”。这段 JSON 手写转义，不依赖 python3。
 if ! command -v python3 >/dev/null 2>&1; then
   _fallback_hook_json "$EVENT" "spec-guard: 本项目已启用约定，但 python3 不可用，本轮没有阶段注入。这不是「未启用」；安装 python3 后恢复。"
@@ -623,17 +528,7 @@ fi
 # 压缩后（SessionStart）多一句核对提醒：摘要里较早的请求可能已做完；不说“旧指令不是新任务”，压缩前刚下的指令也可能还没进 todo。
 COMPACT_NOTE='Context was just compacted: earlier requests in the summary may already be done; check the todo and the state record before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
 emit() {
-  local out text="$1" mark
-  # receipt-hint-on-message：提醒行放在建议下一步之前（没有建议下一步时放在末尾）。
-  if [ -n "${RECEIPT:-}" ]; then
-    case "$text" in
-      *$'\n\n建议下一步'*) mark=$'\n\n建议下一步' ;;
-      *$'\n\nSuggested next step'*) mark=$'\n\nSuggested next step' ;;
-      *) mark="" ;;
-    esac
-    if [ -n "$mark" ]; then text="${text%%"$mark"*}"$'\n'"${RECEIPT}${mark}${text#*"$mark"}"
-    else text="${text}"$'\n\n'"${RECEIPT}"; fi
-  fi
+  local out text="$1"
   [ "$EVENT" != SessionStart ] || text="${text}
 
 ${COMPACT_NOTE}"
@@ -677,32 +572,17 @@ if [ -n "$LINKED" ]; then
     *) LINK_BAD="没能读取它（检查没有正常运行）" ;;
   esac
   if [ -n "$LINK_BAD" ]; then
-    [ -z "$FRESH" ] || exit 0
     emit "## spec-guard local workflow
 
 spec-guard: 本目录有指向文件 \`.agent/spec-guard-link.json\`，但${LINK_BAD}，本轮没有阶段注入。${LINK_FIX}"
     exit 0
   fi
 fi
-[ -z "$FRESH" ] || fresh_out
-
 # hint-language-follow：说明文字的语言只由 module_stage.py --hint-language 判定（artifactLanguage 恰好是 zh-CN 才是中文）；
 # 取不到时按英文，输出与改前逐字相同。跟随指向时这里已在目标项目里，用的是目标项目的配置。
 ZH=""
 [ "$(python3 "$HOOKDIR/module_stage.py" . --hint-language 2>/dev/null)" != zh-CN ] || ZH=1
 [ -z "$ZH" ] || COMPACT_NOTE='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对 todo 和状态记录，核对后接着做上面的建议下一步（有的话），不要就此结束这一轮。'
-# open-commitments：项目启用了本地事项账本时，压缩后的核对也包括账本里未关闭的 waiting-on-* 事项；没有账本时上面两句不变。
-if [ -f .epiq/project.json ]; then
-  if [ -n "$ZH" ]; then
-    COMPACT_NOTE='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对 todo、状态记录和账本里未关闭的 `waiting-on-*` 事项，核对后接着做上面的建议下一步（有的话），不要就此结束这一轮。'
-    COMPACT_NOTE="${COMPACT_NOTE}$(ledger_root_note zh)"
-  else
-    COMPACT_NOTE='Context was just compacted: earlier requests in the summary may already be done; check the todo, the state record and the open `waiting-on-*` issues in the ledger before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
-    COMPACT_NOTE="${COMPACT_NOTE}$(ledger_root_note)"
-  fi
-fi
-
-RECEIPT="$(receipt_hint)"
 
 # 会话事实（session_context.py，只读）：三行——位置行、宿主（codex 或空）、会话记录里最近一次 spec-guard 注入的状态码
 # （quiet-injection；压缩之后、读不到或没有时为空）。读不到的为空。hook 输入已在上面读过，这里转交那一行原文。

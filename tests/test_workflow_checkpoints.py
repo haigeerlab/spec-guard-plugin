@@ -46,19 +46,6 @@ class CheckpointContractTests(unittest.TestCase):
         for rule in ("不重复", "最近一次", "失效", "无需确认"):
             self.assertIn(rule, text)
 
-    def test_local_ticket_is_reconciled_after_pr_merge(self):
-        template = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
-        checkpoint = self.target.read_text(encoding="utf-8")
-        ticket = (self.plugin / "skills" / "ticket" / "SKILL.md").read_text(encoding="utf-8")
-        workflow = (REPO_ROOT / "docs" / "workflow.md").read_text(encoding="utf-8")
-        for phrase in ("Local 事项", "本 PR 覆盖范围", "私有 Local 事项不在公开 PR"):
-            self.assertIn(phrase, template)
-        for phrase in ("PR 创建后", "PR 合并后", "合并提交", "保持开放", "读回关闭状态"):
-            self.assertIn(phrase, checkpoint)
-        for phrase in ("PR 地址", "合并提交", "全部范围", "保持开放"):
-            self.assertIn(phrase, ticket)
-        self.assertIn("PR 合并后", workflow)
-
     def test_a_merged_promotion_is_closed_out_not_just_relabelled(self):
         # 2026-10-07: #221 stayed open a day after its promotion merged because the docs
         # told people to change the label by hand, which closes nothing.
@@ -105,18 +92,6 @@ class CheckpointContractTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("`- [ ] 延期：<事项>；恢复条件：<条件>`", template)
                 self.assertIn("共享检查点规则「延期项」", template)
-
-    def test_audit_handoff_reuses_ticket_without_reviving_remote_bridge(self):
-        checkpoint = self.target.read_text(encoding="utf-8")
-        ticket = (self.plugin / "skills" / "ticket" / "SKILL.md").read_text(encoding="utf-8")
-        workflow = (REPO_ROOT / "docs" / "workflow.md").read_text(encoding="utf-8")
-        for phrase in ("审查完成", "事项已入账", "Local", "GitHub/GitLab", "待入账"):
-            self.assertIn(phrase, checkpoint)
-        for phrase in ("审查批次", "查重", "待调查"):
-            self.assertIn(phrase, ticket)
-        for phrase in ("审查完成", "debugging-and-error-recovery", "todo.md"):
-            self.assertIn(phrase, workflow)
-
 
     # checkpoint-tiers: discoverability of the rules only -- whether a host follows them is checked in real sessions.
 
@@ -664,25 +639,6 @@ class CheckpointContractTests(unittest.TestCase):
         for phrase in ("拟回告", "来源是他人", "提醒用户转告"):
             self.assertIn(phrase, self.node_rules("## 最终验收"))
 
-    def test_open_commitments_are_recorded_when_the_ball_moves(self):
-        # open-commitments: anything someone waits on is a ledger issue, written when the ball changes hands.
-        section = self.section("## 未了的承诺")
-        for phrase in ("收到那一刻", "`waiting-on-me`", "`waiting-on-them`", "`waiting-on-user`", "稳定身份",
-                       "会话 ID", "只作", "来路与回路", "关闭条件", "球每换一次手", "不先判断",
-                       "追问一次", "`未确认`", "不设固定天数", "不挡工作", "做出承诺", "对外通道", "草稿",
-                       "内部通道", "直接发", "没启用账本", "`/spec-guard:local-ticket-ledger`", "隐私",
-                       "公开远端", "不写私有项目名", "证据", "todo 末项"):
-            self.assertIn(phrase, section)
-        surfaces = list((self.plugin / "templates").glob("*-block-local.md"))
-        surfaces.append(REPO_ROOT / "docs" / "convention-block.md")
-        for path in surfaces:
-            with self.subTest(path=path):
-                text = path.read_text(encoding="utf-8")
-                for phrase in ("在球换手时记进本地事项账本", "`waiting-on-me`／`waiting-on-them`／`waiting-on-user`",
-                               "稳定身份与回复通道", "会替用户做出承诺的先问用户", "对外通道一律先在正文给草稿",
-                               "内部会话间的告知直接发"):
-                    self.assertIn(phrase, text)
-
     def test_one_module_per_review_and_grouped_by_module(self):
         # review-one-module: hand in one module at a time; when several are reviewed together, group them by module.
         markers = self.section("## 批准标记")
@@ -700,20 +656,6 @@ class CheckpointContractTests(unittest.TestCase):
         for path in self.block_surfaces():
             with self.subTest(path=path):
                 self.assertNotIn("交审一次只放一个模块", path.read_text(encoding="utf-8"))
-
-    def test_recording_on_receipt_is_not_accepting(self):
-        # record-on-receipt: recording that someone waits needs no approval and is not taking the work on.
-        section = self.section("## 未了的承诺")
-        for phrase in ("记账不是受理", "不需要用户批准", "照样先记", "传 `repoRoot`"):
-            self.assertIn(phrase, section)
-        surfaces = list((self.plugin / "templates").glob("*-block-local.md"))
-        surfaces.append(REPO_ROOT / "docs" / "convention-block.md")
-        for path in surfaces:
-            with self.subTest(path=path):
-                text = path.read_text(encoding="utf-8")
-                for phrase in ("当场记账，不用先问用户", "不是受理需求", "不受上面「确认要实现的需求先用",
-                               "调用账本工具时传 `repoRoot` 为项目根目录"):
-                    self.assertIn(phrase, text)
 
     def test_review_cadence(self):
         # project-config: separate stays the default; combined merges one module's Spec and Plan review.
@@ -1108,7 +1050,7 @@ class NodeRulesTests(unittest.TestCase):
 
     def test_the_planned_answer_is_the_full_text(self):
         # D19 2: the final gate lists the exact words to send; approving the gate agrees to send them.
-        section = self.contract[self.contract.index("## 需求来源与回告"):self.contract.index("## 未了的承诺")]
+        section = self.contract[self.contract.index("## 需求来源与回告"):self.contract.index("## UI 自验")]
         for phrase in ("可以原样发送的完整文字", "不写概述", "同意按这段文字发送", "对外渠道（邮件、公开评论等）同样",
                        "重新给用户看"):
             self.assertIn(phrase, section)

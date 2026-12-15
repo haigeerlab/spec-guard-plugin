@@ -22,7 +22,7 @@ def legacy_root() -> Path:
     return Path.home() / ".local" / "state" / "spec-guard"
 
 
-LEGACY_NAMES = ("hosted-ticket-intents", "proposal-closeout")
+LEGACY_NAMES = ("proposal-closeout",)
 
 
 def state_root() -> Path:

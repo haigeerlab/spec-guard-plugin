@@ -116,21 +116,10 @@ run_agy "$PRE_CMD" "{\"conversationId\":\"c3\",\"cwd\":\"$WORK/missing\",\"works
 assert_injects_agy "无效 cwd 回退 workspacePaths[0]" "DONE" ""
 ok "无效 cwd 时正确回退到 workspacePaths[0]"
 
-# 6. SessionStart without .epiq/project.json -> {}, with .epiq/project.json -> open-commitments reminder
+# 6. SessionStart outputs {} cleanly when no compaction occurred
 run_agy "$START_CMD" "{\"conversationId\":\"c4\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"SessionStart\"}"
-assert_empty_agy "无账本时 SessionStart 输出 {}"
-ok "无 .epiq/project.json 时 SessionStart 输出 {}"
-
-mkdir -p "$ACTIVE/.epiq"
-printf '%s\n' '{"projectId":"demo","stateBranch":"__epiq_state__","createdAt":"2026-01-01T00:00:00Z"}' > "$ACTIVE/.epiq/project.json"
-run_agy "$START_CMD" "{\"conversationId\":\"c4\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"SessionStart\"}"
-assert_injects_agy "有账本时 SessionStart 注入读回提醒" "waiting-on-me" ""
-ok "有 .epiq/project.json 时 SessionStart 注入本地事项账本读回提醒"
-
-# 7. lastUserInput with <cross-session-message> triggers receipt hint in PreInvocation
-run_agy "$PRE_CMD" "{\"conversationId\":\"c4\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"lastUserInput\":\"<cross-session-message from-session=\\\"local_1\\\" from-name=\\\"peer\\\">hi</cross-session-message>\",\"hookEventName\":\"PreInvocation\"}"
-assert_injects_agy "lastUserInput 跨会话消息触发记账提醒" "peer" ""
-ok "lastUserInput 跨会话消息触发记账提醒"
+assert_empty_agy "SessionStart 输出 {}"
+ok "SessionStart 输出 {}"
 
 # 8. Per-session project link using AGY conversationId
 SESSION_DIR="$WORK/session-dir"
@@ -145,7 +134,6 @@ CLAUDE_PROJECT_DIR="$ACTIVE" /bin/bash "$HOOKDIR/teardown-convention.sh" --host=
 python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="off", d' "$ACTIVE/.agent/config.json" \
   || fail "teardown --host=agy 后 .agent/config.json workflow 应为 off"
 [ -f "$ACTIVE/.agent/state.json" ] || fail "纯配置 teardown 应保留 .agent/state.json"
-rm -rf "$ACTIVE/.epiq"
 run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"PreInvocation\"}"
 assert_empty_agy "teardown --host=agy 后 PreInvocation 恢复 {}"
 ok "teardown --host=agy 后 PreInvocation 输出 {}"
@@ -155,8 +143,6 @@ ACTIVE_GATE="$WORK/active-gate"
 mkdir -p "$ACTIVE_GATE"
 git -C "$ACTIVE_GATE" init -q
 CLAUDE_PROJECT_DIR="$ACTIVE_GATE" /bin/bash "$HOOKDIR/setup-convention.sh" local --host=agy >/dev/null
-mkdir -p "$ACTIVE_GATE/.epiq"
-printf '%s\n' '{"projectId":"demo","stateBranch":"__epiq_state__","createdAt":"2026-01-01T00:00:00Z"}' > "$ACTIVE_GATE/.epiq/project.json"
 for ok_inv in "0" "null"; do
   run_agy "$PRE_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":${ok_inv},\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"PreInvocation\"}"
   assert_injects_agy "invocationNum=${ok_inv} 放行" "IDLE" ""
@@ -166,8 +152,8 @@ for bad_inv in "1" "2" "\"1\"" "true"; do
   assert_empty_agy "invocationNum=${bad_inv} 在 PreInvocation 输出 {}"
 done
 run_agy "$START_CMD" "{\"conversationId\":\"g1\",\"invocationNum\":2,\"cwd\":\"$ACTIVE_GATE\",\"hookEventName\":\"SessionStart\"}"
-assert_injects_agy "SessionStart 带非零 invocationNum 不受门控" "waiting-on-me" ""
-ok "AGY PreInvocation invocationNum==0 门控及 SessionStart 例外"
+assert_empty_agy "SessionStart fresh 带非零 invocationNum 保持静默 {}"
+ok "AGY PreInvocation invocationNum==0 门控及 SessionStart fresh 静默"
 
 # 11. No-Python fallback also enforces invocationNum==0
 NOPY_BIN="$WORK/no-py-bin"

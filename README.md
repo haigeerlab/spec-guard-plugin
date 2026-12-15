@@ -31,10 +31,10 @@ agent-skills 的 `/spec` 已能把需求拆成能力图和每个模块的 Spec�
 
 spec-guard 只做一件事，分三层：
 - 逐模块开发：一个需求按能力图拆成模块，每个模块有自己的需求、方案、Plan 和 todo，每轮告诉 agent 做到了哪、该在哪停下等你；
-- 随时可压缩不丢事实：阶段、批准和答应过的事都落在文件或本地账本里，压缩、换会话后照样接得上；
-- 从本地到 GitHub/GitLab 的最后一公里：需要在远端留痕的需求和事项，经你确认写进 Issue，读回核对、按证据关闭。
+- 随时可压缩不丢事实：阶段与批准记录落在本地文件里，压缩、换会话后照样接得上；
+- 从本地到 GitHub/GitLab 的最后一公里：需要在远端留痕的 Proposal，经你确认写进 Issue，读回核对、按证据关闭。
 
-它负责：多模块约定、阶段提示与停点、插入新模块、批准记录、新流程的需求确认与技术方案审查、合并前验证判据（含多模块联调）、里程碑与挂起、项目配置与接管档位、并行开发的边界与越界检查、进度表、文档核验、产物校验；压缩后恢复、本地事项账本；Proposal、GitHub/GitLab 日常事项及其交接。
+它负责：多模块约定、阶段提示与停点、插入新模块、批准记录、新流程的需求确认与技术方案审查、合并前验证判据（含多模块联调）、里程碑与挂起、项目配置与接管档位、并行开发的边界与越界检查、进度表、文档核验、产物校验；压缩后恢复；Proposal 生命周期。
 
 ## 核心概念
 
@@ -56,8 +56,7 @@ spec-guard 只做一件事，分三层：
   - Antigravity（AGY）：同样没有斜杠命令，可直接安装或启用 `agent-skills` 对应 skill（或按等效 AGY 工作流使用）；
 - `bash`、`git`、`python3`（3.9 及以上，macOS 自带的即可）；
 - 宿主：Claude Code、Codex（CLI 或桌面 App）或 Antigravity（AGY）；
-- 可选：用 Proposal 或托管日常事项时需要登录 `gh`（GitHub）或 `glab`（GitLab）；用本地事项账本时需要 macOS 和
-  Node.js（AGY 通过 `local-ticket-ledger-ops` 接入 `epiq` MCP）。
+- 可选：用 Proposal 流程时需要登录 `gh`（GitHub）或 `glab`（GitLab）。
 
 ## 快速开始
 
@@ -67,7 +66,7 @@ spec-guard 只做一件事，分三层：
 |---|---|---|
 | `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.109.0` | `agy plugin install <本地克隆>/plugins/spec-guard`（或将 `plugins/spec-guard` 链接／复制到 `~/.gemini/config/plugins/spec-guard`） |
 | `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | 原生加载 `plugins/spec-guard/.antigravity-plugin/plugin.json`、`skills/` 与根级 `hooks.json` |
-| 开新会话，在 `/hooks` 里查看并信任 spec-guard 的 `UserPromptSubmit` 与两项 `SessionStart` hook | Codex 0.164 起：在命令行版 `codex` 的 `/hooks` 里批准 spec-guard 的 3 个 hook，再开新会话（见[更新与卸载](#更新与卸载)）；更早的版本开新会话即可 | 开新会话即可；`PreInvocation` 与 `SessionStart` 经 `./hooks/agy-phase-guard.sh` 自动注入阶段提示。若用本地事项账本，用 `local-ticket-ledger-ops`（`install-agy`）接入 `epiq` MCP |
+| 开新会话，在 `/hooks` 里查看并信任 spec-guard 的 `UserPromptSubmit` 与两项 `SessionStart` hook | Codex 0.164 起：在命令行版 `codex` 的 `/hooks` 里批准 spec-guard 的 3 个 hook，再开新会话（见[更新与卸载](#更新与卸载)）；更早的版本开新会话即可 | 开新会话即可；`PreInvocation` 与 `SessionStart` 经 `./hooks/agy-phase-guard.sh` 自动注入阶段提示 |
 
 Codex 的 `--ref` 填[最新发布版](https://github.com/haigeerlab/spec-guard-plugin/releases)的版本号。
 
@@ -104,10 +103,7 @@ setup 会建 `spec/`、`tasks/`，并在 `CLAUDE.md`（Codex 与 AGY 是 `AGENTS
 | | `/spec-guard:link-project` | 会话目录不是项目目录时，指向实际的项目 |
 | 加需求 | `/spec-guard:add-module` | 在检查点把新需求作为模块插进能力图（预览后确认） |
 | | `/spec-guard:proposal-submit`、`proposal-review`、`proposal-promotion-preflight`、`proposal-promotion-proof`、`proposal-closeout` | 需要在 Issue 上留痕时走 Proposal 流程：提交、审查、预检、证明、收尾 |
-| 事项 | `/spec-guard:ticket` | 用自然语言记 bug、需求；明确选 GitHub/GitLab 时走托管流程。没启用本地事项账本时只做诊断、给出启用步骤，见[可选能力](docs/optional-features.md#本地事项账本) |
-| | `/spec-guard:local-ticket-ledger` | 查看或启用本地事项账本 |
-| | `/spec-guard:local-ticket-portability` | 核验、归档、恢复或交接本地事项 |
-| | `/spec-guard:tracker-default` | 设置项目默认的事项后端，只用于预填预览 |
+| | `/spec-guard:tracker-default` | 设置项目默认的 Proposal 后端，只用于预填预览 |
 | 文档治理与历史 | `/spec-guard:documentation-baseline`、`documentation-impact`、`documentation-verification` | 文档基线、模块的文档影响与交付核验 |
 | | `/spec-guard:history-integrity` | 核对旧版本留下的能力历史 |
 | 报告 | `/spec-guard:map` | 模块进度表：状态、审查、关键卡点（只算挂起造成的阻塞） |
@@ -173,17 +169,7 @@ Codex 0.164 之前，只有新增的 `SessionStart` hook 要信任一次并重�
 
 1. 先在每个用过的项目里运行 `/spec-guard:teardown-convention`（先 `--dry-run` 预览），移除约定块并停用阶段提示；
    你的 `spec/`、`tasks/` 会保留。
-2. 用过本地事项账本、并把它接入过宿主的，卸插件之前先移除账本写进宿主的配置（没接入过就跳过）：
-   - Claude Code：运行 `claude mcp remove --scope user spec-guard-local-ledger`，再从 `~/.claude/settings.json` 的
-     `permissions.ask` 里删掉以 `mcp__spec-guard-local-ledger__` 开头的 10 条规则；
-   - Codex：运行 `codex mcp remove spec_guard_local_ledger`（或手动删掉 `~/.codex/config.toml` 里
-     `[mcp_servers.spec_guard_local_ledger]` 那一整张表）；
-   - Antigravity（AGY）：从 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 下删掉 `spec-guard-local-ledger` 条目；
-   - 不再用账本时，可以删掉受管运行时 `~/.spec-guard/local-ticket-ledger/runtime`（设了 `SPEC_GUARD_STATE_DIR` 时在那下面）。
-
-   账本数据（项目里的 `.epiq/`、`__epiq_state__` 状态 worktree、`~/.epiq-global`）是你的记录，卸载不需要删；要带走先用
-   `local-ticket-portability` 归档。
-3. 再卸载插件：Claude Code 用 `claude plugin uninstall spec-guard@spec-guard-marketplace`；Codex 用
+2. 再卸载插件：Claude Code 用 `claude plugin uninstall spec-guard@spec-guard-marketplace`；Codex 用
    `codex plugin remove spec-guard@spec-guard-marketplace`，不再需要这个来源时再
    `codex plugin marketplace remove spec-guard-marketplace`；Antigravity（AGY）用 `agy plugin uninstall spec-guard`。
 
@@ -260,14 +246,9 @@ Plan 写完即自动批准，越界、碰 T4 路径、不可逆操作照旧停�
   - 在交审检查点或压缩后的完整提示轮次，仅读取当前项目记录（不再每轮扫描本机宿主插件清单与外部档案）。
   - 宿主给的会话记录只读尾部：最近的用量数字（在模块边界提示释放上下文）、钩子自己上一次注入的状态码（状态没变就只给一行）
     和压缩标记；Codex 另读第一条记录，判断是不是无人值守运行。不读你和 agent 的对话内容。
-  - 启用了本地事项账本的项目，钩子只看 `.epiq/project.json` 在不在，不读账本内容。
-  - 没有启用约定、只有账本的项目，也会在会话开始、清空、压缩后和别的会话转来消息时出账本提醒。
 - **写什么**：钩子不写任何文件。命令在你看过预览、明确确认（或加 `--confirm`）后才写：项目里的 `spec/`、`tasks/`、`.agent/` 和
-  `CLAUDE.md`／`AGENTS.md` 的约定块；本机运行时与交接状态写在 `~/.spec-guard/`（可用 `SPEC_GUARD_STATE_DIR` 改位置，禁止落入业务仓库）。
-- **什么时候联网**：只在你明确调用下面这些功能时。Proposal 相关命令、选了 GitHub/GitLab 的 `ticket`、本地事项的
-  归档、恢复与交接，通过本机的 `gh`／`glab` 和 `git ls-remote`／`git fetch` 访问 GitHub／GitLab，用的是它们已有的登录；
-  启用本地事项账本时，用 `npm ci` 按随包的锁文件安装运行时。钩子和 `map`、`phase`、`verify-artifacts`、`review-mark`、
-  `cost-report` 等其余命令不联网。
+  `CLAUDE.md`／`AGENTS.md` 的约定块；本机状态写在 `~/.spec-guard/`（可用 `SPEC_GUARD_STATE_DIR` 改位置，禁止落入业务仓库）。
+- **什么时候联网**：只在你明确调用 Proposal 相关命令时，通过本机的 `gh`／`glab` 和 `git ls-remote`／`git fetch` 访问 GitHub／GitLab（用它们已有的登录）。钩子和 `map`、`phase`、`verify-artifacts`、`review-mark`、`cost-report` 等其余命令不联网。
 - **统计与上传**：`cost-report` 离线读本机 Claude Code（`~/.claude/projects/`）和 Codex（`~/.codex/sessions/`）的会话
   记录，用到其中的 token 计数、用户提问时间（切出模块收尾）、工具调用是否报错与子代理派生关系（把子代理用量归到发起它的 task）；
   这些只在本次运行的内存里用来归到各个 task，输出只有计数，不打印会话内容，结果只显示在终端。插件没有遥测，不向任何
@@ -295,7 +276,7 @@ Plan 写完即自动批准，越界、碰 T4 路径、不可逆操作照旧停�
 - [命令参考](docs/commands.md)：全部命令的参数、输出与 Codex 对照
 - [故障排查](docs/troubleshooting.md)
 - [设计理念与术语](docs/concepts.md)
-- [可选能力](docs/optional-features.md)：本地事项账本、文档治理、能力历史；会话协作已移到独立插件 agent-relay
+- [可选能力](docs/optional-features.md)：文档治理、能力历史；本地备忘录与会话协作已收敛至独立插件 agent-relay
 - [约定块](docs/convention-block.md)：setup 写进 `CLAUDE.md`／`AGENTS.md` 的内容
 - [迁移说明](docs/migrations/)、[更新日志](CHANGELOG.md)
 
