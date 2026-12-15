@@ -864,6 +864,11 @@ class DesignApprovalTest(unittest.TestCase):
         self.design(rounds=[self.round(1, 2)])
         self.assertEqual(self.approval()["status"], "in-review")
         self.assertIn("--previous-report <上一轮报告>", hint(self.project))
+        self.assertIn("--decisions-file", hint(self.project))
+        en_in_review = module_stage.design_hint(self.project.root, "a", "NEEDS_REGRESSION",
+                                                module_stage.commands("claude", False), False)[1]
+        self.assertIn("--previous-report <the previous report>", en_in_review)
+        self.assertIn("--decisions-file", en_in_review)
         self.assertIsNone(self.stop())
         self.design(marker="reviewer-approved", rounds=[self.round(1, 2), self.round(2, 0, same="true", report="c" * 64)])
         approval = self.approval()

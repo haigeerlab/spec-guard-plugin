@@ -36,6 +36,7 @@
 - 全新项目或模块（恰好一行合规的 `overall-design`）的四节要点写在「实现方案」一项里；重要需求写出比较了哪几种做法；跨模块的写出与同批模块的接口要点。
 - 小项之后写“注意：”与“批了会怎样：”（批准后写回归测试文档）。
 - 用户明确批准后先用 review-mark `--target design --state approved` 记下，再写回归测试文档；`design` 为 `human` 时第二审查者的放行不能代替用户批准。
+- 审查与复审：复审可带 `--previous-report <上一轮报告>`；delegate ≥ 1.12（v0.20.0+）可选加传 `--decisions-file <仓库外 JSON>` 透传已拍板取舍/驳回记录（不豁免代码实证 `blocking` 缺陷或未修复 `recheck`）。
 - 一次一个模块、怎么批准同「Spec 交审」。
 
 ## Plan 交审
