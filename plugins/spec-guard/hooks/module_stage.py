@@ -1541,7 +1541,7 @@ def design_hint(root: Path, module: str, stage: str, cmd: dict, zh: bool) -> tup
                     "两轮仍有阻断就交用户批。放行前%s。" % (run, clean, hold))
         if status == "in-review":
             return ("- 批准: 技术方案 `%s` 第 %d 轮审查有 %d 条阻断（%s）。" % (path, last["round"], last["blocking"], why),
-                    "改完后用 `%s --previous-report <上一轮报告>` 复审，第二轮只核对上一轮；%s，仍有阻断就用 `--state reviewer-reviewed` "
+                    "改完后用 `%s --previous-report <上一轮报告>` 复审（有已拍板取舍或合理驳回建议时，若 delegate ≥ 1.12 可加 `--decisions-file <仓库外 JSON>`），第二轮只核对上一轮；%s，仍有阻断就用 `--state reviewer-reviewed` "
                     "记下并交用户批。放行前%s。" % (review, clean, hold))
         if status == "unreviewed":
             return ("- 批准: 技术方案 `%s` 没有可用的第二审查者（未审），交用户批。" % path,
@@ -1579,7 +1579,7 @@ def design_hint(root: Path, module: str, stage: str, cmd: dict, zh: bool) -> tup
     if status == "in-review":
         return ("- Review: round %d of the design `%s` has %d blocking item(s) (%s)." % (last["round"], path,
                                                                                      last["blocking"], why),
-                "fix them and review again with `%s --previous-report <the previous report>`; the second round only "
+                "fix them and review again with `%s --previous-report <the previous report>` (when author-settled trade-offs or rejected suggestions apply and delegate >= 1.12, optionally pass `--decisions-file <outside-repo JSON>`); the second round only "
                 "checks the first. %s; record a blocking one with `--state reviewer-reviewed`, and then hand it to the "
                 "user. Until it passes, %s." % (review, clean, hold))
     if status == "unreviewed":
