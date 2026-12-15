@@ -8,7 +8,7 @@
 - 块内 `<!-- BEGIN:spec-guard-local -->` 与 `<!-- END:spec-guard-local -->` 之间的本地段在 `--replace` 和 `teardown` 后原样保留（teardown 仅去掉本地段标记）；本地段以外不在模板里的行标 `[needs --accept-removals]`，需用户确认后追加 `--accept-removals`。
 - 仅空白或折行差异汇总为 `will adjust whitespace or line wrapping: N paragraph(s)`，不需要 `--accept-removals`。
 - 已退役的 `build-task-dispatch` 规则段：`--dispatch`／`--no-dispatch` 退出 2；旧块带它时 `--replace` 预览单列 `retired build-task-dispatch rule section will be removed` 并移除整段，不需要 `--accept-removals`。
-- 遗留 `.agent/state.json` 是历史记录，不得用 setup 覆盖。teardown 默认将 `.agent/state.json` 改名为 `.agent/state.json.disabled` 以真正停用 hook，不碰 `spec/`、`tasks/`、远端 Issue 与本地事项账本；仅在用户明确要求零足迹模式时加 `--keep-state`。
+- 遗留 `.agent/state.json` 是历史记录，不得用 setup 覆盖。teardown 默认将 `.agent/state.json` 改名为 `.agent/state.json.disabled` 以真正停用 hook，不碰 `spec/`、`tasks/` 与远端 Issue；仅在用户明确要求零足迹模式时加 `--keep-state`。
 
 ## map 表格与 JSON 字段
 

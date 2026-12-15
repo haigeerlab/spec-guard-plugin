@@ -225,10 +225,7 @@ spec-guard 在 Claude Code 里以斜杠命令提供下列功能。Codex 不加�
 
 | 命令 | 做什么 |
 |---|---|
-| `/spec-guard:ticket` | 用自然语言记 bug、需求、排查记录；不带内容时列出未关闭事项。明确选 GitHub/GitLab 时走托管流程，逐项查重、逐次授权 |
-| `/spec-guard:local-ticket-ledger` | 只读查看本地事项账本状态；明确要求时安装运行时、初始化仓库、接入 Claude／Codex（需要 macOS 与 Node.js） |
-| `/spec-guard:local-ticket-portability` | 只读核验或离线归档 Local 事项；明确指定目标后恢复，或逐项交接到 GitHub/GitLab |
-| `/spec-guard:tracker-default` | 查看或设置项目默认的事项后端与精确目标（`.agent/tracker.json`），只用于预填预览，不代替逐次授权 |
+| `/spec-guard:tracker-default` | 查看或设置项目默认的 Proposal 后端与精确目标（`.agent/tracker.json`），只用于预填预览，不代替逐次授权 |
 
 ## 文档治理与历史
 
@@ -308,7 +305,5 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 文档治理 | `/spec-guard:documentation-*` 三条命令 | 「用 spec-guard-ops 预览文档基线」／「预览模块 <id> 的文档影响」／「核验模块 <id> 的文档交付」 |
 | 能力历史（verify 核对与迁移预览） | `/spec-guard:history-integrity` | 「用 spec-guard-ops 核对能力历史」 |
 | 会话协作（已移到 agent-relay） | 安装 agent-relay 后用 `/agent-relay:collaboration` | 安装 agent-relay 后说「加入本机联调」 |
-| 本地事项 | `/spec-guard:local-ticket-ledger`、`/spec-guard:ticket` | 「查看本地事项账本状态」／「看看本地事项」／「记一个 bug：……」 |
-| 本地事项核验、归档、恢复与交接 | `/spec-guard:local-ticket-portability` | 「核验本地事项账本」／「把本地事项归档到 <目录>」 |
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
 | 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |

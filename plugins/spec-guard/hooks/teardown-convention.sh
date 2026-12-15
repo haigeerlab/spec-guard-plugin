@@ -530,6 +530,6 @@ cat <<'EOF'
   tasks/                    你的计划文档
   .agent/state.json         模块状态与 activeModule（纯配置模式保留原名；历史块模式停用为 state.json.disabled）
 
-远端 Issue 与本地事项账本不受影响。
+远端 Issue 不受影响。
 插件本身仍然装着。要完全卸载：/plugin uninstall spec-guard
 EOF

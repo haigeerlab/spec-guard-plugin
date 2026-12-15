@@ -47,14 +47,13 @@ python3 -B "$ROOT/hooks/tracker_default.py" show --project "$PROJECT" --format j
 
 ## 这个默认值是什么
 
-它回答一个问题：**这个项目的新事项默认写去哪。** 取值是 `local`、`github` 或 `gitlab`，
+它回答一个问题：**这个项目的新事项默认写去哪。** 取值是 `github` 或 `gitlab`，
 连同一个精确目标，存在 `.agent/tracker.json`。
 
 | 后端 | 精确目标 |
 |---|---|
 | `github` | `{"host": "<主机>", "repo": "<owner>/<name>"}` |
 | `gitlab` | `{"host": "<主机>", "projectId": <正整数>}` |
-| `local` | `{"projectId": "<Epiq projectId>"}` |
 
 GitLab 用正整数 project id，与 Proposal 命令的 `--target` 形态一致，全仓库只有这一种写法。
 
@@ -63,8 +62,7 @@ GitLab 用正整数 project id，与 Proposal 命令的 `--target` 形态一致�
 - **不是权威。** 它只在调用方没有显式给出后端与目标时**预填预览**。预览始终完整显示后端和
   精确目标，并注明来源是 `explicit` 还是 `project-default`；每一次外部写入仍然逐次授权。
 - **不改变已有事项。** 已经创建的事项绑定在它创建时的后端与目标上。改默认值只影响**此后新建**
-  的事项，不移动、不复制、不关闭任何既有事项。要把一条事项换到另一个平台，走
-  `/spec-guard:local-ticket-portability` 的显式交接。
+  的事项，不移动、不复制、不关闭任何既有事项。
 - **不是激活信号。** 这个文件在不在，与阶段提示是否注入完全无关。激活信号是 `CLAUDE.md`／
   `AGENTS.md` 里的声明块，或 `.agent/state.json` 中的 `activeModule`。
 - **不决定共享事实。** 能力图结构、Proposal 正文与 baseline、晋级提交、Spec/Plan/todo 的位置
@@ -93,14 +91,6 @@ python3 -B "$ROOT/hooks/tracker_default.py" set --project "$PROJECT" \
   --backend gitlab --host gitlab.example.com --project-id 17
 ```
 
-```bash
-python3 -B "$ROOT/hooks/tracker_default.py" set --project "$PROJECT" \
-  --backend local --project-id 01XXXXXXXXXXXXXXXXXXXXXXXX
-```
-
 不带 `--confirm` 只打印改前/改后的差异，**什么都不写**；`--confirm` 只原子写回
 `.agent/tracker.json` 这一个文件（保留既有权限），不碰 `.agent/state.json`、`spec/`、
 `tasks/` 或 Git。目标形状不合法时退出码 2 且不写文件。
-
-典型场景是平台不可用时的紧急切换：把默认改成 `local`，此后**新建**的事项走本地账本；
-已经开在 GitHub 上的事项仍绑定在 GitHub，命令会如实报告它们当前读不到，不会在本地重建一条。

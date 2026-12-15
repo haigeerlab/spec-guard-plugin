@@ -393,62 +393,6 @@ printf -- '---\nname: ops\n---\n什么都没有。\n' > "$TMP/parityempty/plugin
 want fail "command-parity: 零个命令文件 → 不算通过" \
   python3 "$ROOT/scripts/check-command-parity.py" "$TMP/parityempty"
 
-# ── check-acceptance-wired.py ──
-# 2026-10-05 审计 P1-1：验收测试需要固定外部运行时，不该进 CI —— 但也不能没有任何
-# 地方告诉维护者跑它。最关键的是第二条反例：只被 docs/reports/ 提到**不算**运行指引，
-# 否则这条判据会被历史证据喂饱而永远绿（docs/lenses.md A3「太宽」）。
-mkacc() {  # $1=目录 $2=验收测试文件名
-  rm -rf "$1"
-  mkdir -p "$1/tests" "$1/docs" "$1/scripts"
-  printf '# acceptance\n' > "$1/tests/$2"
-  printf '# 维护者工作流\n' > "$1/docs/maintainer-workflow.md"
-  printf '#!/usr/bin/env bash\necho validate\n' > "$1/scripts/validate.sh"
-}
-
-mkacc "$TMP/accgood" test_demo_acceptance.py
-printf '跑 `tests/test_demo_acceptance.py`，需 SPEC_GUARD_EPIQ_RUNTIME。\n' \
-  >> "$TMP/accgood/docs/maintainer-workflow.md"
-want pass "acceptance-wired: 维护者文档里有运行指引 → 放行" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accgood"
-
-mkacc "$TMP/accrunner" test_demo_acceptance.py
-printf 'python3 -B tests/test_demo_acceptance.py\n' \
-  >> "$TMP/accrunner/scripts/validate.sh"
-want pass "acceptance-wired: 接进运行器 → 放行" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accrunner"
-
-mkacc "$TMP/accreport" test_demo_acceptance.py
-mkdir -p "$TMP/accreport/docs/reports"
-printf '本轮已实测 `tests/test_demo_acceptance.py`，退出 0。\n' \
-  > "$TMP/accreport/docs/reports/2026-10-03-audit.md"
-want fail "acceptance-wired: 只被 docs/reports/ 当历史证据提到 → 报错" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accreport"
-
-mkacc "$TMP/accorphan" test_demo_acceptance.py
-want fail "acceptance-wired: 全仓库零引用 → 报错" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accorphan"
-
-rm -rf "$TMP/accnone"; mkdir -p "$TMP/accnone/tests" "$TMP/accnone/docs"
-printf '# 维护者工作流\n' > "$TMP/accnone/docs/maintainer-workflow.md"
-printf '# 普通测试\n' > "$TMP/accnone/tests/test_demo.py"
-want fail "acceptance-wired: 零个验收测试文件 → 不算通过" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accnone"
-
-rm -rf "$TMP/accnosrc"; mkdir -p "$TMP/accnosrc/tests"
-printf '# acceptance\n' > "$TMP/accnosrc/tests/test_demo_acceptance.py"
-want fail "acceptance-wired: 读不到任何运行器或维护者文档 → 不算通过" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accnosrc"
-
-mkacc "$TMP/accsubdir" test_demo_acceptance.py
-printf 'python3 -B tests/test_demo_acceptance.py\n' >> "$TMP/accsubdir/scripts/validate.sh"
-mkdir -p "$TMP/accsubdir/tests/nested"
-printf '# hidden nested acceptance\n' > "$TMP/accsubdir/tests/nested/test_demo_acceptance.py"
-want fail "acceptance-wired: 子目录下同名未接入的验收测试即使根层已接入也必须阻断 → 报错" \
-  python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accsubdir"
-ACC_OUT="$(python3 "$ROOT/scripts/check-acceptance-wired.py" "$TMP/accsubdir" 2>&1)"
-want pass "acceptance-wired: 报错输出子目录完整相对路径而非拼接根目录" \
-  grep -qF -- "tests/nested/test_demo_acceptance.py" <<<"$ACC_OUT"
-
 # ── check-decision-supersession.py ──
 # 2026-10-05：native-only 决策取代了 xats-sunset 与 a10 两份门槛，但两份旧文件的状态行
 # 仍写着「XATS 仍是默认传输」「其余条款继续有效」，也都不指回取代者 —— 搜 XATS 的人第一眼

@@ -88,7 +88,7 @@ CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/setup-convention.sh" local 
 
 ## teardown
 
-移除约定前先确认用户真的要移除，说明会停用纯配置接入（把 `.agent/config.json` 的 `workflow` 设为 `"off"`，保留 `spec/`、`tasks/` 与 `.agent/state.json`）或移除 `AGENTS.md` 里瘦指针/旧声明块（标记外不动；本地段内容保留且去掉标记；非模板手写行需 `--accept-removals`），并在纯旧式项目中将 `.agent/state.json` 改名为 `.agent/state.json.disabled`，随后实际跑 `phase-guard.sh` 验证。不碰 `spec/`、`tasks/`、远端 Issue 与本地事项账本。先 `--dry-run` 预览，原样转述输出：
+移除约定前先确认用户真的要移除，说明会停用纯配置接入（把 `.agent/config.json` 的 `workflow` 设为 `"off"`，保留 `spec/`、`tasks/` 与 `.agent/state.json`）或移除 `AGENTS.md` 里瘦指针/旧声明块（标记外不动；本地段内容保留且去掉标记；非模板手写行需 `--accept-removals`），并在纯旧式项目中将 `.agent/state.json` 改名为 `.agent/state.json.disabled`，随后实际跑 `phase-guard.sh` 验证。不碰 `spec/`、`tasks/` 与远端 Issue。先 `--dry-run` 预览，原样转述输出：
 
 ```bash
 CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run
@@ -158,7 +158,6 @@ python3 -B "$ROOT/hooks/tracker_default.py" show --project "$PROJECT" --format j
 ```bash
 python3 -B "$ROOT/hooks/tracker_default.py" set --project "$PROJECT" --backend github --host github.com --repo owner/name
 python3 -B "$ROOT/hooks/tracker_default.py" set --project "$PROJECT" --backend gitlab --host gitlab.example.com --project-id 17
-python3 -B "$ROOT/hooks/tracker_default.py" set --project "$PROJECT" --backend local --project-id 01XXXXXXXXXXXXXXXXXXXXXXXX
 ```
 
 ## config
@@ -299,9 +298,9 @@ python3 -B "$ROOT/hooks/proposal_submit.py" --project "$PROJECT" \
 
 ```bash
 python3 -B "$ROOT/hooks/proposal_closeout.py" preview --project "$PROJECT" \
-  --proposal-id <id> --backend <local|github|gitlab> --target <target> --output <preview.json>
+  --proposal-id <id> --backend <github|gitlab> --target <target> --output <preview.json>
 python3 -B "$ROOT/hooks/proposal_closeout.py" close --project "$PROJECT" --preview <preview.json> --confirm
-python3 -B "$ROOT/hooks/proposal_closeout.py" scan --project "$PROJECT" --backend <local|github|gitlab> --target <target>
+python3 -B "$ROOT/hooks/proposal_closeout.py" scan --project "$PROJECT" --backend <github|gitlab> --target <target>
 ```
 
 ## history

@@ -23,9 +23,8 @@ from pathlib import Path
 from typing import Any
 
 RELATIVE_PATH = Path(".agent") / "tracker.json"
-BACKENDS = ("github", "gitlab", "local")
-TARGET_KEYS = {"github": ("host", "repo"), "gitlab": ("host", "projectId"),
-               "local": ("projectId",)}
+BACKENDS = ("github", "gitlab")
+TARGET_KEYS = {"github": ("host", "repo"), "gitlab": ("host", "projectId")}
 DOCUMENT_KEYS = ("version", "defaultBackend", "defaultTarget")
 VERSION = 1
 
@@ -34,7 +33,6 @@ VERSION = 1
 # an option by a future consumer that passes it as its own argument.
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}\Z")
 REPO_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
-LOCAL_PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 MAX_BYTES = 65536
 
 INVALID = "tracker-default-invalid"
@@ -83,16 +81,11 @@ def normalize_target(backend: str, value: Any) -> dict[str, Any] | None:
                     for part in parts)):
             return None
         return {"host": value["host"], "repo": repo}
-    if backend == "gitlab":
-        project_id = value["projectId"]
-        if (not _host(value["host"]) or isinstance(project_id, bool) or
-                not isinstance(project_id, int) or project_id <= 0):
-            return None
-        return {"host": value["host"], "projectId": project_id}
     project_id = value["projectId"]
-    if not isinstance(project_id, str) or not LOCAL_PROJECT_ID.fullmatch(project_id):
+    if (not _host(value["host"]) or isinstance(project_id, bool) or
+            not isinstance(project_id, int) or project_id <= 0):
         return None
-    return {"projectId": project_id}
+    return {"host": value["host"], "projectId": project_id}
 
 
 def read_text(path: Path) -> tuple[str | None, str]:
@@ -199,12 +192,10 @@ def render(backend: str, target: dict[str, Any]) -> str:
 def _target_from_arguments(args: argparse.Namespace) -> dict[str, Any] | None:
     if args.backend == "github":
         return {"host": args.host, "repo": args.repo}
-    if args.backend == "gitlab":
-        project_id = args.project_id
-        if not isinstance(project_id, str) or not project_id.isdigit():
-            return None
-        return {"host": args.host, "projectId": int(project_id)}
-    return {"projectId": args.project_id}
+    project_id = args.project_id
+    if not isinstance(project_id, str) or not project_id.isdigit():
+        return None
+    return {"host": args.host, "projectId": int(project_id)}
 
 
 def _write_atomic(path: Path, text: str) -> None:

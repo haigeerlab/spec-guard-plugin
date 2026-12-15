@@ -45,7 +45,7 @@ def classify_asset_layer(path: str) -> str:
         name in ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
                  "pyproject.toml", "requirements.txt", "go.mod", "cargo.toml", "tsconfig.json")
         or name.endswith((".yml", ".yaml", ".toml", ".ini", ".env", ".config.js", ".config.ts", ".config.mjs"))
-        or parts[0] in (".github", ".agent", ".epiq")
+        or parts[0] in (".github", ".agent")
         or name == "validate.sh"
     ):
         return "依赖与配置"

@@ -101,10 +101,6 @@ class Callers(unittest.TestCase):
     """Defaults for users with no override are byte-for-byte today's paths."""
 
     _WATCHED_MODULES = (
-        "local_ledger_runtime",
-        "proposal_closeout_local",
-        "local_ticket_journal",
-        "hosted_ticket",
         "proposal_closeout",
     )
 
@@ -115,24 +111,12 @@ class Callers(unittest.TestCase):
         sys.modules.pop(name, None)
         return importlib.import_module(name)
 
-    def test_unchanged_defaults(self):
-        with Home() as home:
-            self.assertEqual(self.fresh("local_ledger_runtime").default_runtime_dir(),
-                             home / ".spec-guard" / "local-ticket-ledger" / "runtime")
-            self.assertEqual(self.fresh("proposal_closeout_local").DEFAULT_RUNTIME,
-                             home / ".spec-guard" / "local-ticket-ledger" / "runtime")
-            self.assertEqual(self.fresh("local_ticket_journal").default_journal_root(),
-                             home / ".spec-guard" / "local-ticket-portability")
-
     def test_moved_items_use_the_root_or_their_legacy_directory(self):
         with Home() as home:
-            self.assertEqual(self.fresh("hosted_ticket").INTENT_ROOT, home / ".spec-guard" / "hosted-ticket-intents")
             self.assertEqual(self.fresh("proposal_closeout").JOURNAL_ROOT, home / ".spec-guard" / "proposal-closeout")
         with Home() as home:
             old = home / ".local" / "state" / "spec-guard"
-            (old / "hosted-ticket-intents").mkdir(parents=True)
             (old / "proposal-closeout").mkdir(parents=True)
-            self.assertEqual(self.fresh("hosted_ticket").INTENT_ROOT, old / "hosted-ticket-intents")
             self.assertEqual(self.fresh("proposal_closeout").JOURNAL_ROOT, old / "proposal-closeout")
 
     def tearDown(self):

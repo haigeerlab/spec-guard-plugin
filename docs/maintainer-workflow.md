@@ -43,37 +43,12 @@ initiative 状态，且来自已安装版插件，不是产品回归。用临时
 | Proposal preflight 或 proof | `test_proposal_promotion_proof.py`、`test_proposal_publication.py` 与完整 Proposal focused suites |
 | `check-*.py` | `scripts/test-checkers.sh`，每条新判据都有一正一反用例 |
 | `spec-digest.py` | 其 self-test、phase 与 verify 两侧回归 |
-| Local 账本、归档恢复或 Proposal 收尾的 Local 适配器 | 下节的三个可选验收测试 |
 
 macOS 上必须用 `/bin/bash`，以覆盖系统自带 bash 3.2；不要让 Homebrew bash 掩盖兼容问题。
 
 已退役 initiative 的 `history-migration.py import --confirm` 只供维护者处理旧证据，
 不作为 Claude 命令或 Codex skill 的日常用户入口。先运行只读 `preview` 并核对目标与冲突；
 实际导入须取得针对本次写入的明确确认。现行用户入口只提供迁移预览。
-
-## 可选验收测试（需固定外部运行时）
-
-下面三个**刻意不在** `scripts/validate.sh` 与 CI 里：它们要调用已装好的固定 Epiq 运行时，
-CI 没有、也不该有。但它们是唯一能证明适配器发出的参数名**被真实运行时接受**的东西 ——
-其余测试用的是假传输，只锁住「我们发了什么」。运行时改名时假传输测试会全绿，而写入路径
-静默失效（v0.41.0 的 GitHub `state` 大小写事故就是同一形状的另一个后端）。
-
-```bash
-SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  tests/test_local_ledger_acceptance.py
-SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  tests/test_local_ticket_restore_acceptance.py
-SPEC_GUARD_EPIQ_RUNTIME=/path/to/verified/epiq python3 -B \
-  tests/test_proposal_closeout_local_acceptance.py
-```
-
-改 `local_ledger_*`、`local_ticket_*`、`proposal_closeout_local.py` 或升级固定的 Epiq 版本时
-跑它们，并把运行主机、运行时版本与结果记进发布证据；没跑就标未验证，不要留空。
-未设 `SPEC_GUARD_EPIQ_RUNTIME` 时三者都报跳过并**退出 2**（2026-10-05 实测），
-与通过的 `0`、失败的 `1` 分开 —— 把它们接进任何运行器时按 `2` 判「没跑起来」，不要当成通过。
-
-`scripts/check-acceptance-wired.py` 只保证本节或某个运行器真的提到了每个验收测试；
-它不证明这些测试跑过。
 
 ## 可选但高价值的检查
 
@@ -202,9 +177,7 @@ python3 -B scripts/self_report.py --reveal      # 额外输出项目哈希到本
 - **怎么读**：S1「重复未变」是同一项目里阶段与建议行原文连续 ≥20 次不变、首末间隔 ≥24 小时，
   说明提示要么没人照做（噪声），要么照做不了（没用）；S2「诊断态」是 `UNKNOWN`、`MAP_INVALID`、
   无阶段行或 python3 故障，每次都报。hook 进程崩溃且无输出时两个宿主都不记录，报告看不到。
-- **怎么跟进**：挑出值得跟进的条目后，先用指纹（如 `F-1203`）在本地事项账本里查是否已记过；
-  没有才预览新事项，事项标题带上指纹。不想跟进的也记成事项并以「不修」关闭，之后以账本为准判断已处理，
-  脚本本身不读账本。
+- **怎么跟进**：挑出值得跟进的条目后，用指纹（如 `F-1203`）查是否已记录；需要处理时按现有流程跟进，不想跟进的标注原因即可，脚本本身不写入外部账本。
 - **脱敏**：报告只用 `project#<哈希>`；`--reveal` 的对照只在本机终端查看。真实项目名、路径与会话内容
   不写进转出到 GitHub 的 Issue、本仓库文件、提交或 PR。
 - **之后**：事项按现有流程处理（插模块或修复、Spec、TDD、发版），报告不会自动改插件。

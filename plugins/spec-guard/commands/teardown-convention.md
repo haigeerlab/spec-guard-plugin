@@ -37,5 +37,5 @@ CLAUDE_PROJECT_DIR="$PREVIEWED_PROJECT" bash "${CLAUDE_PLUGIN_ROOT}/hooks/teardo
 
 块内本地段（独占一行的 `<!-- BEGIN:spec-guard-local -->` 与 `<!-- END:spec-guard-local -->` 之间）的行留在块原来的位置，只去掉这两行标记，不需要任何参数。块里本地段以外、又不属于现行模板、瘦指针或派活规则段的行，预览会逐行列出 `will remove:` 并标 `[needs --accept-removals]`，真正拆除会拒绝（退出 1），原样转述这些行并等待用户移进本地段或明确确认加 `--accept-removals`。
 
-**不碰**：`spec/`、`tasks/` 里的内容（那是用户的规格和计划），以及远端 Issue 与本地事项账本。
+**不碰**：`spec/`、`tasks/` 里的内容（那是用户的规格和计划），以及远端 Issue。
 `--keep-state` 保留 `workflow` / `state.json` 不停用（仅移除约定块时用）。退出码 2 表示本项目未启用约定。

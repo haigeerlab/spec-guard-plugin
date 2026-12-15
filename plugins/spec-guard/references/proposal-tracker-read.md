@@ -12,17 +12,6 @@ result = read_tracker(published.proposal, "github", "owner/repository")
 safe_result = as_json(result, "github", "owner/repository")
 ```
 
-Local 账本是第三个平台：目标容器是已提交的 Epiq `projectId` 字符串，事项 id 也是字符串。
-身份规则共用同一个纯函数，但传输不在本模块内——`read_tracker` 只实现 GitHub 与 GitLab 的
-CLI，传 `local` 会得到 `unknown`。Local 的候选集由 `proposal_closeout_local` 适配器提供，
-再交给纯函数核验（`epiq_issue_list` 必须带 `includeClosed`，否则已关闭的 Proposal 会被
-读成 `absent`）：
-
-```python
-page = LocalCloseout(project_id, project=root).list_issues()
-result = recover_tracker_issue(published.proposal, "local", project_id, page)
-```
-
 GitLab 的目标容器是正整数 project id：
 
 ```python
@@ -30,7 +19,7 @@ result = read_tracker(published.proposal, "gitlab", 17)
 result = read_tracker(published.proposal, "gitlab", 17, host="git.example.com")  # 自建实例
 ```
 
-读取器经 `hooks/hosted_ticket_provider.py` 的共享客户端只读列出 Issue（托管事项、本地交接、Proposal 收尾用的是同一份）：
+读取器经 `hooks/hosted_ticket_provider.py` 的共享客户端只读列出 Issue（Proposal 收尾共用同一份）：
 每个请求都带 `--hostname <host>`，`host` 缺省为 `github.com`／`gitlab.com`；先读目标本身，再读
 GitHub `gh api repos/<owner>/<repo>/issues?state=all&per_page=100&page=<n>`（排除 PR）或
 GitLab `glab api projects/<id>/issues?state=all&scope=all&issue_type=issue&per_page=100&page=<n>`，逐页读取至短页，最多 50 页。

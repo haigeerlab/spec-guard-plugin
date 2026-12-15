@@ -1,6 +1,6 @@
-"""One contract for every GitHub/GitLab reader: hosted tickets, Local handoff, Proposal closeout and read.
+"""One contract for every GitHub/GitLab reader: shared provider, Proposal closeout and read.
 
-The same fake platform answers all four entry points, so a rule that one of them stops
+The same fake platform answers every entry point, so a rule that one of them stops
 following (ordinary Issues only, host pinned, the same page limit, the same URL checks,
 the same write verdict) turns this file red. No network, no CLI.
 """
@@ -14,9 +14,6 @@ from _paths import HOOKS_DIR, ensure_hooks_on_path
 ensure_hooks_on_path()
 
 from hosted_ticket_provider import GitHubIssues, GitLabIssues, HostedTicketError, MAX_PAGES, PAGE_SIZE
-from local_ticket_github import GitHubHandoff
-from local_ticket_gitlab import GitLabHandoff
-from local_ticket_inventory import InventoryError
 from proposal_closeout_github import GitHubCloseout
 from proposal_closeout_gitlab import GitLabCloseout
 from proposal_contract import Baseline, Change, Proposal
@@ -90,7 +87,7 @@ def _listing(client, key):
     try:
         client.target_facts()
         return sorted(item[key] for item in client.list_issues()["issues"])
-    except (HostedTicketError, InventoryError):
+    except HostedTicketError:
         return UNTRUSTED
 
 
@@ -104,7 +101,6 @@ def _proposal(platform, target, host, server):
 def github_entries():
     return {
         "hosted": lambda s: _listing(GitHubIssues(GITHUB_HOST, REPO, s), "id"),
-        "handoff": lambda s: _listing(GitHubHandoff(GITHUB_HOST, REPO, s), "id"),
         "closeout": lambda s: _listing(GitHubCloseout(GITHUB_HOST, REPO, s), "number"),
         "proposal": lambda s: _proposal("github", REPO, GITHUB_HOST, s),
     }
@@ -113,7 +109,6 @@ def github_entries():
 def gitlab_entries():
     return {
         "hosted": lambda s: _listing(GitLabIssues(GITLAB_HOST, REPO, s), "id"),
-        "handoff": lambda s: _listing(GitLabHandoff(GITLAB_HOST, REPO, s), "id"),
         "closeout": lambda s: _listing(GitLabCloseout(GITLAB_HOST, PROJECT_ID, s), "iid"),
         "proposal": lambda s: _proposal("gitlab", PROJECT_ID, GITLAB_HOST, s),
     }
@@ -215,11 +210,10 @@ class Pagination(ContractCase):
 
 
 class WriteVerdicts(unittest.TestCase):
-    """Hosted tickets and Local handoff create Issues; both must read the HTTP status the same way."""
+    """Shared GitHub provider creates Issues and checks HTTP status accurately."""
 
     WRITERS = {
         "hosted": lambda: GitHubIssues(GITHUB_HOST, REPO).create_issue("t", "b"),
-        "handoff": lambda: GitHubHandoff(GITHUB_HOST, REPO).create_issue("t", "b"),
     }
 
     def verdict(self, writer, returncode, stdout):
@@ -227,7 +221,7 @@ class WriteVerdicts(unittest.TestCase):
         with patch("subprocess.run", return_value=response):
             try:
                 return ("created", writer()["id"])
-            except (HostedTicketError, InventoryError) as error:
+            except HostedTicketError as error:
                 status = getattr(error, "status_code", None)
                 return ("rejected", status) if status else ("unknown", None)
 

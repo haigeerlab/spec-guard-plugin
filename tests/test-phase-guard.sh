@@ -2086,172 +2086,25 @@ SG_INPUT="$WORK/zh-session" zh_check "zh-CN：本会话登记的关联项目" "$
 }
 
 part_19() {
-# open-commitments：项目根有 .epiq/project.json 时，会话开始与清空后（SessionStart fresh）只出一句账本读回提醒，压缩后的
-# 核对提醒补账本一句；没有账本时 fresh 静默、压缩后与 0.68.0 相同；每轮 UserPromptSubmit 有无账本都相同。
+# SessionStart fresh 已随 Epiq 剥离保持静默；即使存在遗留 .epiq/project.json 也不再输出账本提醒。
 build_fixture local
-oc_run() {  # $1=项目目录，其余参数原样传给 phase-guard.sh
-  local dir="$1"; shift
-  env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="${RUN_PATH:-$PATH}" \
-    CLAUDE_CONFIG_DIR="$WORK/no-claude-home" CODEX_HOME="$WORK/no-codex-home" CLAUDE_PROJECT_DIR="$dir" \
-    /bin/bash "$HOOKDIR/phase-guard.sh" "$@" </dev/null
-}
-context_is() {  # $1=用例名 $2=期望事件名 $3=期望的完整注入文字；标准输入是 hook 输出
-  python3 -c '
-import json, sys
-output = json.loads(sys.stdin.read())["hookSpecificOutput"]
-assert output["hookEventName"] == sys.argv[1], output
-assert output["additionalContext"] == sys.argv[2], output["additionalContext"]
-' "$2" "$3" || fail "$1"
-  echo "  ✅ $1"; PASS=$((PASS + 1))
-}
-EN_FRESH='This project has the local ticket ledger enabled: first list the open issues tagged `waiting-on-me`, `waiting-on-them` or `waiting-on-user`; carry on with the `waiting-on-me` ones, follow up once on the `waiting-on-them` ones if needed, and hand the `waiting-on-user` ones to the user, then continue with what the user asked. If there are none, just continue.'
-ZH_FRESH='本项目启用了本地事项账本：先列出带 `waiting-on-me`／`waiting-on-them`／`waiting-on-user` 标签的未关闭事项，`waiting-on-me` 的接着处理，`waiting-on-them` 的按需追问一次，`waiting-on-user` 的交给用户，再继续用户的请求；没有就直接继续。'
-EN_REMIND='Context was just compacted: earlier requests in the summary may already be done; check the todo and the state record before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
-EN_REMIND_LEDGER='Context was just compacted: earlier requests in the summary may already be done; check the todo, the state record and the open `waiting-on-*` issues in the ledger before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
-ZH_REMIND_LEDGER='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对 todo、状态记录和账本里未关闭的 `waiting-on-*` 事项，核对后接着做上面的建议下一步（有的话），不要就此结束这一轮。'
-# record-on-receipt：有账本时两处提醒都以「调用账本工具传 repoRoot」一句结尾，路径是项目根（跟随指向时为目标项目根）。
-EN_ROOT=" Pass \`repoRoot\` = \`$local_project\` to every ledger tool call."
-ZH_ROOT="调用账本工具时都传 \`repoRoot\` 为 \`$local_project\`。"
-EN_FRESH="$EN_FRESH$EN_ROOT"; ZH_FRESH="$ZH_FRESH$ZH_ROOT"
-EN_REMIND_LEDGER="$EN_REMIND_LEDGER$EN_ROOT"; ZH_REMIND_LEDGER="$ZH_REMIND_LEDGER$ZH_ROOT"
-
-# 没有账本：fresh 静默且退出 0；无关目录有账本文件也静默。
-out="$(oc_run "$local_project" SessionStart fresh)" || fail "没有账本时 fresh 应退出 0"
-[ -z "$out" ] || fail "没有账本时 fresh 应静默：$out"
-echo "  ✅ 没有账本时 SessionStart fresh 静默且退出 0"; PASS=$((PASS + 1))
-# ledger-standalone-reminder（D11）：未启用约定、只有账本文件的目录，fresh 照样出读回提醒（其余情形见第 23 段）。
-mkdir -p "$WORK/stray/.epiq"; printf '{}\n' > "$WORK/stray/.epiq/project.json"
-oc_run "$WORK/stray" SessionStart fresh | context_is "未启用约定、只有账本文件的目录 fresh 也出读回提醒" SessionStart \
-  "${EN_FRESH%"$EN_ROOT"} Pass \`repoRoot\` = \`$WORK/stray\` to every ledger tool call."
-plain_before="$(oc_run "$local_project")"
-compact_before="$(oc_run "$local_project" SessionStart)"
-
-# 有账本：fresh 只出读回提醒；压缩后核对提醒换成带账本的一句，其余与 UserPromptSubmit 相同；UserPromptSubmit 不变。
 mkdir -p "$local_project/.epiq"; printf '{"projectId":"x"}\n' > "$local_project/.epiq/project.json"
-oc_run "$local_project" SessionStart fresh | context_is "有账本时 fresh 只出英文读回提醒" SessionStart "$EN_FRESH"
-[ "$(oc_run "$local_project")" = "$plain_before" ] || fail "有无账本时 UserPromptSubmit 应逐字相同"
-echo "  ✅ 有无账本时 UserPromptSubmit 逐字相同"; PASS=$((PASS + 1))
-python3 -c '
-import json, sys
-plain = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
-before = json.loads(sys.argv[2])["hookSpecificOutput"]["additionalContext"]
-after = json.loads(sys.argv[3])["hookSpecificOutput"]["additionalContext"]
-assert before == plain + "\n\n" + sys.argv[4], before
-assert after == plain + "\n\n" + sys.argv[5], after
-' "$plain_before" "$compact_before" "$(oc_run "$local_project" SessionStart)" "$EN_REMIND" "$EN_REMIND_LEDGER" \
-  || fail "压缩后的核对提醒：没有账本时应是原句，有账本时应是带账本的一句"
-echo "  ✅ 压缩后的核对提醒：没有账本是原句，有账本换成带账本的一句"; PASS=$((PASS + 1))
-
-# 缺 python3 时 fresh 仍给英文提醒（不靠 python3 生成 JSON）；没有账本时在启动 python3 之前就静默。
-mkdir -p "$WORK/nopy"
-RUN_PATH="$WORK/nopy" oc_run "$local_project" SessionStart fresh | context_is "缺 python3 时 fresh 仍给英文提醒" SessionStart "$EN_FRESH"
-
-# zh-CN：fresh 与压缩后的一句都用中文。
-mkdir -p "$local_project/.agent"
-printf '{"version": 1, "artifactLanguage": "zh-CN"}\n' > "$local_project/.agent/config.json"
-oc_run "$local_project" SessionStart fresh | context_is "zh-CN：fresh 只出中文读回提醒" SessionStart "$ZH_FRESH"
-python3 -c '
-import json, sys
-text = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
-assert text.endswith("\n\n" + sys.argv[2]), text
-' "$(oc_run "$local_project" SessionStart)" "$ZH_REMIND_LEDGER" || fail "zh-CN 压缩后应以带账本的中文一句结尾"
-echo "  ✅ zh-CN：压缩后以带账本的中文一句结尾"; PASS=$((PASS + 1))
-
-# 跟随指向：按被指向的项目判断账本；指向失效时 fresh 静默（诊断留给 UserPromptSubmit）。
-mkdir -p "$WORK/session-dir/.agent"
-printf '{"version": 1, "project": "%s"}\n' "$local_project" > "$WORK/session-dir/.agent/spec-guard-link.json"
-# 指向文件解析出的是目标的真实路径（/var 是 /private/var 的软链接），提醒里写的就是它。
-real_local="$(cd "$local_project" && pwd -P)"
-oc_run "$WORK/session-dir" SessionStart fresh | context_is "跟随指向：目标项目有账本时给提醒，路径是目标项目根" SessionStart \
-  "${ZH_FRESH%"$ZH_ROOT"}调用账本工具时都传 \`repoRoot\` 为 \`$real_local\`。"
-build_fixture stages
-mkdir -p "$WORK/session-dir2/.agent"
-printf '{"version": 1, "project": "%s"}\n' "$stages" > "$WORK/session-dir2/.agent/spec-guard-link.json"
-[ -z "$(oc_run "$WORK/session-dir2" SessionStart fresh)" ] || fail "跟随指向：目标项目没有账本时应静默"
-echo "  ✅ 跟随指向：目标项目没有账本时静默"; PASS=$((PASS + 1))
-printf '%s\n' '{broken' > "$WORK/session-dir2/.agent/spec-guard-link.json"
-[ -z "$(oc_run "$WORK/session-dir2" SessionStart fresh)" ] || fail "指向失效时 fresh 应静默"
-echo "  ✅ 指向失效时 fresh 静默"; PASS=$((PASS + 1))
-# 路径含引号时不写路径（手写的 JSON 不能被它弄坏），改说项目根目录。
-quoted="$WORK/q\"uote"
-mkdir -p "$quoted/.epiq"
-printf '%s\n' '<!-- BEGIN:spec-guard-codex-convention -->' > "$quoted/AGENTS.md"
-printf '{"projectId":"x"}\n' > "$quoted/.epiq/project.json"
-oc_run "$quoted" SessionStart fresh | context_is "路径含引号时 fresh 不写路径" SessionStart \
-  "${EN_FRESH%"$EN_ROOT"} Pass \`repoRoot\` = the project root to every ledger tool call."
-python3 -c '
-import json, sys
-text = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
-assert text.endswith(" Pass `repoRoot` = the project root to every ledger tool call."), text
-' "$(oc_run "$quoted" SessionStart)" || fail "路径含引号时压缩后的一句也不写路径"
-echo "  ✅ 路径含引号时压缩后的一句也不写路径"; PASS=$((PASS + 1))
+out="$(env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST \
+  CLAUDE_CONFIG_DIR="$WORK/no-claude-home" CODEX_HOME="$WORK/no-codex-home" CLAUDE_PROJECT_DIR="$local_project" \
+  /bin/bash "$HOOKDIR/phase-guard.sh" SessionStart fresh </dev/null)" || fail "SessionStart fresh 应退出 0"
+[ -z "$out" ] || fail "SessionStart fresh 应静默：$out"
+echo "  ✅ SessionStart fresh 在无账本提醒后保持静默且退出 0"; PASS=$((PASS + 1))
 }
 
 part_20() {
-# receipt-hint-on-message：有账本且这一轮是别的会话转来的消息（提示词以 <cross-session-message 开头）时，建议下一步之前多一行
-# 当场记账的提醒；只读 from-name 与 from-session；其他情形逐字不变。
+# <cross-session-message> 已随 Epiq 剥离不再触发额外记账提醒，常规 UserPromptSubmit 保持一致。
 build_fixture local
-envelope() {  # $1=from-name $2=from-session：Claude Code 转来消息时 hook 收到的输入
-  python3 -c 'import json, sys; print(json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt":
-    "<cross-session-message from=\"uds:/tmp/x.sock\" from-session=\"%s\" from-name=\"%s\" from-mode=\"prompting\">\n请改一下 README\n</cross-session-message>" % (sys.argv[2], sys.argv[1])}))' "$1" "$2"
-}
-PLAIN_INPUT='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"请改一下 README"}'
-MENTION_INPUT='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"看到 <cross-session-message from=\"x\"> 这种包装怎么办"}'
-no_ledger_plain="$(run_input "$local_project" "$PLAIN_INPUT" | context_of)"
-[ "$(run_input "$local_project" "$(envelope 'A 会话' local_0a689563-f87b-4726-95d1-c3fd178be058)" | context_of)" = "$no_ledger_plain" ] \
-  || fail "没有账本时转来的消息不应出提醒"
-echo "  ✅ 没有账本时转来的消息输出逐字不变"; PASS=$((PASS + 1))
-
 mkdir -p "$local_project/.epiq"; printf '{"projectId":"x"}\n' > "$local_project/.epiq/project.json"
-plain="$(run_input "$local_project" "$PLAIN_INPUT" | context_of)"
-[ "$plain" = "$no_ledger_plain" ] || fail "有账本时普通提示的输出应与没有账本时相同"
-[ "$(run_input "$local_project" "$MENTION_INPUT" | context_of)" = "$plain" ] || fail "正文中段提到包装不应出提醒"
-echo "  ✅ 有账本时普通提示与正文中段提及都逐字不变"; PASS=$((PASS + 1))
-
-EN_HINT="- Message from another session (sender \`A 会话\`, session \`local_0a689563-f87b-4726-95d1-c3fd178be058\`): record it in the local ticket ledger first -- who sent it, the way it came and the way back, what it asks, whose move it is (\`waiting-on-me\` / \`waiting-on-user\`) -- then decide whether to ask the user; recording is not accepting it, and whether to do it is still the user's call. Pass \`repoRoot\` = \`$local_project\` to every ledger tool call."
-hinted="$(run_input "$local_project" "$(envelope 'A 会话' local_0a689563-f87b-4726-95d1-c3fd178be058)" | context_of)"
-python3 -c '
-import sys
-plain, hinted, hint = sys.argv[1:4]
-assert hint in hinted.splitlines(), hinted
-assert hinted.index(hint) < hinted.index("Suggested next step"), hinted
-assert hinted.replace("\n" + hint, "", 1) == plain, hinted
-' "$plain" "$hinted" "$EN_HINT" || fail "有账本时转来的消息应在建议下一步之前多一行英文提醒，其余不变"
-echo "  ✅ 有账本时转来的消息：建议下一步之前多一行提醒，其余逐字不变"; PASS=$((PASS + 1))
-
-# 属性不合格：会话不写；名字去掉反引号与换行并限长；两者都没有时不带括号。
-odd="$(run_input "$local_project" "$(envelope "$(printf 'x`y\nz%.0s' {1..30})" 'local_x; rm -rf /')" | context_of)"
-python3 -c '
-import sys
-text = sys.argv[1]
-line = next(l for l in text.splitlines() if l.startswith("- Message from another session"))
-assert "rm -rf" not in line and "session `" not in line, line
-name = line.split("sender `", 1)[1].split("`", 1)[0]
-assert "`" not in name and len(name) <= 80, name
-' "$odd" || fail "属性不合格时会话不写、名字清理并限长"
-bare="$(run_input "$local_project" "$(envelope '' '')" | context_of)"
-grep -F -- "- Message from another session: record it" >/dev/null <<<"$bare" || fail "没有名字与会话时提醒不带括号
-$bare"
-echo "  ✅ 属性不合格时会话不写、名字清理限长，都没有时不带括号"; PASS=$((PASS + 1))
-
-# SessionStart 带同样的输入也不出提醒。
-compact="$(env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST CLAUDE_PROJECT_DIR="$local_project" \
-  /bin/bash "$HOOKDIR/phase-guard.sh" SessionStart <<<"$(envelope 'A' local_1)" | context_of)"
-! grep -F 'Message from another session' >/dev/null <<<"$compact" || fail "SessionStart 不应出提醒"
-echo "  ✅ SessionStart 不出提醒"; PASS=$((PASS + 1))
-
-# zh-CN。
-mkdir -p "$local_project/.agent"
-printf '{"version": 1, "artifactLanguage": "zh-CN"}\n' > "$local_project/.agent/config.json"
-ZH_HINT="- 这一轮是别的会话发来的消息（对方 \`A 会话\`，会话 \`local_1\`）：先把它记进本地事项账本——对方、来路与回路、内容、球在谁手里（\`waiting-on-me\`／\`waiting-on-user\`）——再决定要不要问用户；记账不是受理，要不要做仍由用户定。调用账本工具时都传 \`repoRoot\` 为 \`$local_project\`。"
-zh="$(run_input "$local_project" "$(envelope 'A 会话' local_1)" | context_of)"
-python3 -c '
-import sys
-text, hint = sys.argv[1:3]
-assert hint in text.splitlines(), text
-assert text.index(hint) < text.index("建议下一步"), text
-' "$zh" "$ZH_HINT" || fail "zh-CN 时应出中文提醒并在建议下一步之前"
-echo "  ✅ zh-CN：中文提醒在建议下一步之前"; PASS=$((PASS + 1))
+PLAIN_INPUT='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"请改一下 README"}'
+ENV_INPUT='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"<cross-session-message from-session=\"local_1\" from-name=\"A\">\nhi\n</cross-session-message>"}'
+[ "$(run_input "$local_project" "$ENV_INPUT" | context_of)" = "$(run_input "$local_project" "$PLAIN_INPUT" | context_of)" ] \
+  || fail "跨会话消息不应再注入额外账本提醒"
+echo "  ✅ <cross-session-message> 不再触发账本提醒"; PASS=$((PASS + 1))
 }
 
 part_21() {
@@ -2457,18 +2310,6 @@ rm -r "$q/docs"
 printf '%s\n' '- [x] one' '- [x] two' '- [ ] three' '- [ ] Checkpoint 1（gate）：final' > "$q/tasks/alpha/todo.md"
 claude_injected "$TR" "$full"
 
-# 附带的事件：转来消息的记账提醒、模块边界行。
-mkdir -p "$q/.epiq"; printf '{"projectId":"x"}\n' > "$q/.epiq/project.json"
-ENV_INPUT="$(python3 -c 'import json, sys; print(json.dumps({"session_id": "s", "transcript_path": sys.argv[1], "prompt":
-  "<cross-session-message from-session=\"local_1\" from-name=\"A\">\nhi\n</cross-session-message>"}))' "$TR")"
-full_ledger="$(run "$q" | raw_of)"; claude_injected "$TR" "$full_ledger"
-out="$(run_input "$q" "$ENV_INPUT" | raw_of)"
-is_line "一行形式附记账提醒：第一行仍是一行形式" "$out" \
-  'spec-guard: BUILDING · `alpha` · 2 unchecked · branch `main` (unchanged; see the earlier phase hint for details)'
-grep -F -- "- Message from another session (sender \`A\`, session \`local_1\`)" >/dev/null <<<"$out" || fail "一行形式后应附记账提醒
-$out"
-echo "  ✅ 一行形式后附记账提醒"; PASS=$((PASS + 1))
-rm -rf "$q/.epiq"
 printf '%s\n' '- [x] one' '- [x] two' '- [x] three' '- [x] Checkpoint 1（gate）：final' > "$q/tasks/alpha/todo.md"
 printf '{"activeModule":"alpha"}\n' > "$q/.agent/state.json"
 full_done="$(run "$q" | raw_of)"; claude_injected "$TR" "$full_done"
@@ -2517,75 +2358,24 @@ is_full "MAP_INVALID 是诊断，每轮完整" "$(run_input "$idle" "$INPUT" | r
 }
 
 part_23() {
-# ledger-standalone-reminder（D11）：没有约定块、state、指向文件，只有 .epiq/project.json 的项目只出三处账本提醒——会话开始与清空后的
-# 读回提醒、压缩后的账本核对提醒、别的会话转来消息那一轮的记账提醒；其余轮次静默，输出不带阶段标题与状态码。
-lo_run() {  # $1=CLAUDE_PROJECT_DIR $2=标准输入文本，其余参数原样传给 phase-guard.sh
+# 未启用约定的目录即便存在历史 .epiq/project.json，任何事件也必须保持静默退出 0。
+lo_run() {
   local dir="$1" input="$2"; shift 2
   env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST PATH="${RUN_PATH:-$PATH}" \
     CLAUDE_CONFIG_DIR="$WORK/no-claude-home" CODEX_HOME="$WORK/no-codex-home" CLAUDE_PROJECT_DIR="$dir" \
     /bin/bash "$HOOKDIR/phase-guard.sh" "$@" <<<"$input"
 }
-lo_is() {  # $1=用例名 $2=期望事件名 $3=期望的完整注入文字；标准输入是 hook 输出
-  python3 -c '
-import json, sys
-output = json.loads(sys.stdin.read())["hookSpecificOutput"]
-assert output["hookEventName"] == sys.argv[1], output
-assert output["additionalContext"] == sys.argv[2], output["additionalContext"]
-assert "spec-guard-state" not in output["additionalContext"], output
-' "$2" "$3" || fail "$1"
-  echo "  ✅ $1"; PASS=$((PASS + 1))
-}
-lo_silent() {  # $1=用例名；标准输入是 hook 输出
+lo_silent() {
   [ -z "$(cat)" ] || fail "$1: 应当静默"
   echo "  ✅ $1"; PASS=$((PASS + 1))
 }
-envelope() {  # Claude Code 转来消息时 hook 收到的输入
-  python3 -c 'import json; print(json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt":
-    "<cross-session-message from=\"uds:/tmp/x.sock\" from-session=\"local_ab\" from-name=\"peer\" from-mode=\"prompting\">\nhi\n</cross-session-message>"}))'
-}
-PLAIN='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"hello"}'
 lo="$WORK/ledger-only"; mkdir -p "$lo/.epiq"; printf '{"projectId":"x"}\n' > "$lo/.epiq/project.json"
-EN_ROOT=" Pass \`repoRoot\` = \`$lo\` to every ledger tool call."
-ZH_ROOT="调用账本工具时都传 \`repoRoot\` 为 \`$lo\`。"
-EN_FRESH='This project has the local ticket ledger enabled: first list the open issues tagged `waiting-on-me`, `waiting-on-them` or `waiting-on-user`; carry on with the `waiting-on-me` ones, follow up once on the `waiting-on-them` ones if needed, and hand the `waiting-on-user` ones to the user, then continue with what the user asked. If there are none, just continue.'
-ZH_FRESH='本项目启用了本地事项账本：先列出带 `waiting-on-me`／`waiting-on-them`／`waiting-on-user` 标签的未关闭事项，`waiting-on-me` 的接着处理，`waiting-on-them` 的按需追问一次，`waiting-on-user` 的交给用户，再继续用户的请求；没有就直接继续。'
-EN_COMPACT='Context was just compacted: earlier requests in the summary may already be done; check the open `waiting-on-*` issues in the ledger before redoing anything.'
-ZH_COMPACT='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对账本里未关闭的 `waiting-on-*` 事项。'
-EN_HINT="- Message from another session (sender \`peer\`, session \`local_ab\`): record it in the local ticket ledger first -- who sent it, the way it came and the way back, what it asks, whose move it is (\`waiting-on-me\` / \`waiting-on-user\`) -- then decide whether to ask the user; recording is not accepting it, and whether to do it is still the user's call."
-ZH_HINT="- 这一轮是别的会话发来的消息（对方 \`peer\`，会话 \`local_ab\`）：先把它记进本地事项账本——对方、来路与回路、内容、球在谁手里（\`waiting-on-me\`／\`waiting-on-user\`）——再决定要不要问用户；记账不是受理，要不要做仍由用户定。"
-
-lo_is "只有账本：fresh 出读回提醒" SessionStart "$EN_FRESH$EN_ROOT" <<<"$(lo_run "$lo" "" SessionStart fresh)"
-lo_is "只有账本：压缩后只出账本核对提醒" SessionStart "$EN_COMPACT$EN_ROOT" <<<"$(lo_run "$lo" "" SessionStart)"
-lo_silent "只有账本：普通 UserPromptSubmit 静默" <<<"$(lo_run "$lo" "$PLAIN")"
-lo_run "$lo" "$PLAIN" >/dev/null || fail "只有账本：普通 UserPromptSubmit 应退出 0"
-lo_is "只有账本：转来的消息只出记账提醒一行" UserPromptSubmit "$EN_HINT$EN_ROOT" <<<"$(lo_run "$lo" "$(envelope)")"
-lo_silent "只有账本：正文中段提到包装仍静默" <<<"$(lo_run "$lo" '{"prompt":"看到 <cross-session-message from=\"x\"> 怎么办"}')"
-
-# 缺 python3：fresh 照旧给英文提醒，压缩后与转来的消息静默（这里本来没有阶段注入，不报缺 python3）。
-mkdir -p "$WORK/nopy"
-lo_is "只有账本、缺 python3：fresh 仍给英文提醒" SessionStart "$EN_FRESH$EN_ROOT" <<<"$(RUN_PATH="$WORK/nopy" lo_run "$lo" "" SessionStart fresh)"
-lo_silent "只有账本、缺 python3：压缩后静默" <<<"$(RUN_PATH="$WORK/nopy" lo_run "$lo" "" SessionStart)"
-lo_silent "只有账本、缺 python3：转来的消息静默" <<<"$(RUN_PATH="$WORK/nopy" lo_run "$lo" "$(envelope)")"
-
-# zh-CN（只有产物语言配置，不含 activeModule，不算启用约定）。
-mkdir -p "$lo/.agent"; printf '{"version": 1, "artifactLanguage": "zh-CN"}\n' > "$lo/.agent/config.json"
-lo_is "只有账本、zh-CN：fresh 出中文读回提醒" SessionStart "$ZH_FRESH$ZH_ROOT" <<<"$(lo_run "$lo" "" SessionStart fresh)"
-lo_is "只有账本、zh-CN：压缩后出中文账本核对提醒" SessionStart "$ZH_COMPACT$ZH_ROOT" <<<"$(lo_run "$lo" "" SessionStart)"
-lo_is "只有账本、zh-CN：转来的消息出中文记账提醒" UserPromptSubmit "$ZH_HINT$ZH_ROOT" <<<"$(lo_run "$lo" "$(envelope)")"
-
-# 宿主给的项目目录是别处，hook 输入的 cwd 在只有账本的 git 仓库子目录里：按 cwd 所在仓库认账本。
-repo="$WORK/ledger-repo"; mkdir -p "$repo/sub/dir" "$repo/.epiq" "$WORK/elsewhere"
-git -C "$repo" init -q; printf '{"projectId":"x"}\n' > "$repo/.epiq/project.json"
-real_repo="$(cd "$repo" && pwd -P)"
-cwd_input="$(python3 -c 'import json, sys; print(json.dumps({"session_id": "s", "cwd": sys.argv[1]}))' "$repo/sub/dir")"
-lo_is "cwd 在只有账本的仓库子目录里：fresh 认得" SessionStart \
-  "$EN_FRESH Pass \`repoRoot\` = \`$real_repo\` to every ledger tool call." <<<"$(lo_run "$WORK/elsewhere" "$cwd_input" SessionStart fresh)"
-
-# 既无账本也无其他信号：三种事件都静默。
-mkdir -p "$WORK/nothing"
-lo_silent "无账本无信号：fresh 静默" <<<"$(lo_run "$WORK/nothing" "" SessionStart fresh)"
-lo_silent "无账本无信号：压缩后静默" <<<"$(lo_run "$WORK/nothing" "" SessionStart)"
-lo_silent "无账本无信号：转来的消息也静默" <<<"$(lo_run "$WORK/nothing" "$(envelope)")"
+PLAIN='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"hello"}'
+ENVELOPE='{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"<cross-session-message from-session=\"local_ab\" from-name=\"peer\">\nhi\n</cross-session-message>"}'
+lo_silent "仅有历史 .epiq/project.json：fresh 静默" <<<"$(lo_run "$lo" "" SessionStart fresh)"
+lo_silent "仅有历史 .epiq/project.json：compact 静默" <<<"$(lo_run "$lo" "" SessionStart)"
+lo_silent "仅有历史 .epiq/project.json：普通 UserPromptSubmit 静默" <<<"$(lo_run "$lo" "$PLAIN")"
+lo_silent "仅有历史 .epiq/project.json：跨会话消息亦静默" <<<"$(lo_run "$lo" "$ENVELOPE")"
 }
 
 part_24() {

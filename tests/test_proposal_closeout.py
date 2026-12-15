@@ -1064,6 +1064,12 @@ class DefectTests(unittest.TestCase):
             with self.assertRaises(AttributeError):
                 proposal_closeout.main(["close", "--preview", str(view), "--confirm"])
 
+    def test_build_adapter_rejects_retired_and_unknown_backends(self):
+        for bad in ("local", "bitbucket", None):
+            with self.subTest(backend=bad):
+                with self.assertRaises(ValueError):
+                    proposal_closeout.build_adapter(bad, "x")
+
     # ── controls: real failures still degrade, they do not raise ──────────
     # Without these, a change that simply let everything raise would look identical.
     def test_a_transport_failure_reading_the_target_still_degrades(self):

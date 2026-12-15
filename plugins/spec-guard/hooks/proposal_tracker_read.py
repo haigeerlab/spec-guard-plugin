@@ -6,9 +6,6 @@ from capability_map import _visible_lines
 from proposal_contract import ContractError, validate_tracker
 
 
-# The Local container is a committed Epiq project id; the same expression validates it
-# in local_ledger_runtime, so the two cannot drift apart.
-LOCAL_PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 # Open/closed is read per platform.  GitLab says "opened", not "open".
 # Keyed on the REST spelling; `_closed` lowercases GitHub's `gh` answer first.
 CLOSED_STATES = {"github": {"open": False, "closed": True},
@@ -66,9 +63,6 @@ def _closed(platform, issue):
     make a closed item look writable, so a missing or unexpected value is a failure to
     read rather than a default.
     """
-    if platform == "local":
-        value = issue.get("isClosed")
-        return value if isinstance(value, bool) else None
     state = issue.get("state")
     if platform == "github" and isinstance(state, str):
         # `gh issue list --json state` answers OPEN/CLOSED (measured against github.com
@@ -111,23 +105,16 @@ def _issue_fields(platform, issue):
                              len(parts) == 3 and parts[0] == "repos" and
                              all(parts)) else None)
         body = issue.get("body")
-    elif platform == "gitlab":
+    else:
         issue_id = issue.get("iid")
         container = issue.get("project_id")
         body = issue.get("description")
-    else:
-        issue_id = issue.get("id")
-        container = issue.get("projectId")
-        body = issue.get("description")
     labels = _labels(platform, issue)
     closed = _closed(platform, issue)
-    identified = (
-        (platform == "local" and isinstance(issue_id, str) and issue_id) or
-        (platform != "local" and isinstance(issue_id, int) and issue_id > 0))
+    identified = isinstance(issue_id, int) and issue_id > 0
     if (not identified or
             not ((platform == "github" and isinstance(container, str) and container) or
-                 (platform == "gitlab" and isinstance(container, int) and container > 0) or
-                 (platform == "local" and isinstance(container, str) and container)) or
+                 (platform == "gitlab" and isinstance(container, int) and container > 0)) or
             not isinstance(body, str) or labels is None or closed is None):
         return None
     return issue_id, container, body, labels, closed
@@ -173,14 +160,12 @@ def recover_tracker_issue(proposal, platform, target, page):
     `complete` and an `issues` list. Transport is deliberately outside this pure
     function, so fixtures and future CLI readers share the same identity rules.
     """
-    if platform not in ("github", "gitlab", "local"):
+    if platform not in ("github", "gitlab"):
         return _unknown("unsupported tracker platform")
     if ((platform == "github" and
          (not isinstance(target, str) or not target or "/" not in target)) or
             (platform == "gitlab" and
-             (not isinstance(target, int) or target <= 0)) or
-            (platform == "local" and
-             (not isinstance(target, str) or not LOCAL_PROJECT_ID.fullmatch(target)))):
+             (not isinstance(target, int) or target <= 0))):
         return _unknown("target container is not verifiable")
     if not isinstance(page, dict) or page.get("complete") is not True:
         return _unknown("tracker candidate set is incomplete")

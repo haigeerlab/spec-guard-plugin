@@ -29,7 +29,7 @@ Limits:
 
 - Installing it **does not switch anything on**. It works only in projects where setup has been run; it is silent everywhere else.
 - The stage hint only reports facts and suggests a next step. It never writes files or changes anything remote.
-- Writing the capability map, creating tickets, or changing GitHub/GitLab always shows a preview first and runs only after you explicitly confirm.
+- Writing the capability map, or changing GitHub/GitLab always shows a preview first and runs only after you explicitly confirm.
 
 ## Core concepts
 
@@ -55,8 +55,7 @@ Terms and design reasons: [concepts](docs/concepts.md) (Chinese).
   - Antigravity (AGY): likewise has no slash commands; install or enable the matching `agent-skills` skills (or use the equivalent AGY workflow);
 - `bash`, `git`, `python3` (3.9 or later; the one that ships with macOS is fine);
 - A host: Claude Code, Codex (CLI or desktop app), or Antigravity (AGY);
-- Optional: `gh` (GitHub) or `glab` (GitLab) logged in for the Proposal flow or hosted tickets; macOS and Node.js for
-  the local ticket ledger (in AGY, connect the `epiq` MCP via `local-ticket-ledger-ops`).
+- Optional: `gh` (GitHub) or `glab` (GitLab) logged in for the Proposal flow.
 
 ## Quick start
 
@@ -66,7 +65,7 @@ Terms and design reasons: [concepts](docs/concepts.md) (Chinese).
 |---|---|---|
 | `/plugin marketplace add haigeerlab/spec-guard-plugin` | `codex plugin marketplace add haigeerlab/spec-guard-plugin --ref v0.109.0` | `agy plugin install <local-clone>/plugins/spec-guard` (or link/copy `plugins/spec-guard` to `~/.gemini/config/plugins/spec-guard`) |
 | `/plugin install spec-guard@spec-guard-marketplace` | `codex plugin add spec-guard@spec-guard-marketplace` | Natively loads `plugins/spec-guard/.antigravity-plugin/plugin.json`, `skills/`, and root `hooks.json` |
-| Open a new session and review and trust spec-guard's `UserPromptSubmit` hook and its two `SessionStart` hooks under `/hooks` | From Codex 0.164: approve spec-guard's 3 hooks under `/hooks` in the command-line `codex`, then open a new session (see [Update and uninstall](#update-and-uninstall)); on earlier versions, just open a new session | Open a new session; `PreInvocation` and `SessionStart` automatically inject stage hints via `./hooks/agy-phase-guard.sh`. For the local ticket ledger, connect the `epiq` MCP via `local-ticket-ledger-ops` (`install-agy`) |
+| Open a new session and review and trust spec-guard's `UserPromptSubmit` hook and its two `SessionStart` hooks under `/hooks` | From Codex 0.164: approve spec-guard's 3 hooks under `/hooks` in the command-line `codex`, then open a new session (see [Update and uninstall](#update-and-uninstall)); on earlier versions, just open a new session | Open a new session; `PreInvocation` and `SessionStart` automatically inject stage hints via `./hooks/agy-phase-guard.sh` |
 
 For Codex, use the version of the [latest release](https://github.com/haigeerlab/spec-guard-plugin/releases) as `--ref`.
 
@@ -106,10 +105,7 @@ acceptance, with the stage hint the agent sees at every step, a table of what yo
 | | `/spec-guard:link-project` | Point a session whose folder is not the project at the actual project |
 | Adding requirements | `/spec-guard:add-module` | Insert a new requirement into the capability map as a module at a checkpoint (preview, then confirm) |
 | | `/spec-guard:proposal-submit`, `proposal-review`, `proposal-promotion-preflight`, `proposal-promotion-proof`, `proposal-closeout` | The Proposal flow when the decision must be on record in an Issue: submit, review, preflight, proof, closeout |
-| Tickets | `/spec-guard:ticket` | Record a bug or a request in plain language; the hosted flow when you choose GitHub/GitLab. Without the local ticket ledger enabled it only diagnoses and gives the step to enable it; see [optional features](docs/optional-features.md#本地事项账本) |
-| | `/spec-guard:local-ticket-ledger` | Inspect or enable the local ticket ledger |
-| | `/spec-guard:local-ticket-portability` | Verify, archive, restore or hand off local tickets |
-| | `/spec-guard:tracker-default` | Set the project's default ticket backend, used only to prefill previews |
+| | `/spec-guard:tracker-default` | Set the project's default Proposal backend, used only to prefill previews |
 | Documentation and history | `/spec-guard:documentation-baseline`, `documentation-impact`, `documentation-verification` | The documentation baseline, a module's documentation impact, and the delivery check |
 | | `/spec-guard:history-integrity` | Verify the capability history left by older versions |
 | Reports | `/spec-guard:map` | Module progress table: status, review, what is blocking (suspended modules only) |
@@ -179,19 +175,7 @@ and names the side to use instead of creating one. Keep your own rules inside th
 
 1. In every project that used it, run `/spec-guard:teardown-convention` (preview with `--dry-run` first). It removes
    the convention block and stops the stage hint; your `spec/` and `tasks/` stay.
-2. If you used the local ticket ledger and connected it to a host, remove what it wrote into the host configuration
-   before removing the plugin (skip this if you never connected it):
-   - Claude Code: run `claude mcp remove --scope user spec-guard-local-ledger`, then delete the 10 rules starting with
-     `mcp__spec-guard-local-ledger__` from `permissions.ask` in `~/.claude/settings.json`;
-   - Codex: run `codex mcp remove spec_guard_local_ledger` (or delete the whole `[mcp_servers.spec_guard_local_ledger]`
-     table from `~/.codex/config.toml` by hand);
-   - Antigravity (AGY): delete the `spec-guard-local-ledger` entry under `mcpServers` in `~/.gemini/config/mcp_config.json`;
-   - if you no longer use the ledger, you can delete the managed runtime `~/.spec-guard/local-ticket-ledger/runtime`
-     (under `SPEC_GUARD_STATE_DIR` when that is set).
-
-   The ledger data (`.epiq/` in the project, the `__epiq_state__` state worktree, `~/.epiq-global`) is your record and
-   does not need to be deleted; to take it elsewhere, archive it with `local-ticket-portability` first.
-3. Then remove the plugin: `claude plugin uninstall spec-guard@spec-guard-marketplace` for Claude Code;
+2. Then remove the plugin: `claude plugin uninstall spec-guard@spec-guard-marketplace` for Claude Code;
    `codex plugin remove spec-guard@spec-guard-marketplace` for Codex, and
    `codex plugin marketplace remove spec-guard-marketplace` once you no longer need the source;
    `agy plugin uninstall spec-guard` for Antigravity (AGY).
@@ -294,17 +278,11 @@ version, the exit codes and what each value means, so a reader can check the int
     freeing context at a module boundary), the state code of its own last injection (one line when nothing changed)
     and compaction markers; on Codex it also reads the first record to tell an unattended run. It does not read the
     conversation between you and the agent.
-  - In a project with the local ticket ledger enabled, the hook only checks whether `.epiq/project.json` exists; it
-    does not read the ledger.
-  - A project with only the ledger and no convention still gets the ledger reminders at session start, after a clear
-    or a compaction, and when another session's message arrives.
 - **What it writes**: the hook writes no files. Commands write only after you have seen a preview and confirmed (`--confirm`):
-  `spec/`, `tasks/`, `.agent/` and the convention block in `CLAUDE.md`／`AGENTS.md` inside the project; machine runtime state
+  `spec/`, `tasks/`, `.agent/` and the convention block in `CLAUDE.md`／`AGENTS.md` inside the project; machine state
   goes to `~/.spec-guard/` (move it with `SPEC_GUARD_STATE_DIR`; never inside a git repository).
-- **When it goes online**: only when you explicitly use one of these. Proposal commands, `ticket` with GitHub/GitLab,
-  and archiving, restoring or handing over local tickets reach GitHub／GitLab through your local `gh`／`glab` and
-  `git ls-remote`／`git fetch`, using the logins those tools already have; enabling the local ticket ledger installs
-  its runtime with `npm ci` from the lock files shipped in the package. The hook and every other command, such as
+- **When it goes online**: only when you explicitly use Proposal commands, which reach GitHub／GitLab through your local `gh`／`glab` and
+  `git ls-remote`／`git fetch` using the logins those tools already have. The hook and every other command, such as
   `map`, `phase`, `verify-artifacts`, `review-mark` and `cost-report`, stay offline.
 - **Usage statistics and uploads**: `cost-report` reads the local Claude Code (`~/.claude/projects/`) and Codex
   (`~/.codex/sessions/`) session transcripts offline. It uses their token counts, user prompt times (to cut the module

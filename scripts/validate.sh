@@ -80,7 +80,6 @@ python3 scripts/check-no-parallel-surface.py || F=1
 python3 scripts/check-acceptance-immutable.py || F=1
 python3 scripts/check-command-parity.py || F=1
 python3 scripts/check-command-table.py || F=1
-python3 scripts/check-acceptance-wired.py || F=1
 python3 scripts/check-tests-registered.py || F=1
 python3 scripts/check-decision-supersession.py || F=1
 python3 scripts/check-collaboration-boundary.py || F=1
@@ -103,7 +102,6 @@ echo ""
 # 不放在这一层的话，改坏这些文档的提交要到 CI 才红。都在两秒内跑完。新增读仓库文档的测试要列进这里，
 # 漏列由 check-doc-regressions-listed.py 拦下。
 DOC_REGRESSIONS=(
-  'python3 -B tests/test_hosted_ticket_entry.py'
   'python3 -B tests/test_workflow_checkpoints.py'
   'python3 -B tests/test_sg_design_outline.py'
   'python3 -B tests/test_sg_skill_map.py'
@@ -156,18 +154,7 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B scripts/test_self_report.py' \
   "${SR_STEP}" \
   'python3 -B tests/test_session_context.py' \
-  'python3 -B tests/test_ticket_entry.py' \
-  'python3 -B tests/test_local_ledger_adapters.py' \
-  'python3 -B tests/test_local_ledger_runtime.py' \
-  'python3 -B scripts/run_tests_parallel.py tests/test_local_ticket_portability.py' \
-  'python3 -B tests/test_local_ticket_publish.py' \
-  'python3 -B tests/test_local_ticket_providers.py' \
-  'python3 -B tests/test_local_ticket_imports.py' \
-  'python3 -B tests/test_hosted_ticket_read.py' \
-  'python3 -B tests/test_hosted_ticket_write.py' \
-  'python3 -B tests/test_hosted_ticket_actions.py' \
   'python3 -B tests/test_tracker_provider_contract.py' \
-  'python3 -B tests/test_host_config_removal.py' \
   'python3 -B tests/test_agent_relay_probe.py' \
   'python3 -B tests/test_proposal_publication.py' \
   'python3 -B tests/test_proposal_submit.py' \
@@ -202,7 +189,6 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B tests/test_state_paths.py' \
   'python3 -B tests/test_proposal_closeout.py' \
   'python3 -B tests/test_proposal_closeout_providers.py' \
-  'python3 -B tests/test_proposal_closeout_local.py' \
   --section '═══ Capability history ledger regression ═══' \
   '/bin/bash tests/test-capability-history.sh' \
   --section '═══ Python 3.9 兼容（macOS 自带 python3）═══' \
