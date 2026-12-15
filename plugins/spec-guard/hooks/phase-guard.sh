@@ -431,264 +431,12 @@ has_workflow() {  # $1=目录，默认当前目录
   has_block "$d" || has_state "$d"
 }
 
-_norm_bridge_env() {
-  local v="${SPEC_GUARD_SKILL_BRIDGE:-}"
-  while :; do
-    case "$v" in
-      ' '*|$'\t'*|$'\n'*|$'\r'*) v="${v#?}" ;;
-      *) break ;;
-    esac
-  done
-  while :; do
-    case "$v" in
-      *' '|*$'\t'|*$'\n'|*$'\r') v="${v%?}" ;;
-      *) break ;;
-    esac
-  done
-  case "$v" in
-    [aA][uU][tT][oO]) printf '%s' "auto" ;;
-    [oO][fF][fF]) printf '%s' "off" ;;
-    [pP][iI][pP][eE][lL][iI][nN][eE]-[oO][nN][lL][yY]) printf '%s' "pipeline-only" ;;
-  esac
-}
-
-spot_env_disabled() {
-  case "$(_norm_bridge_env)" in
-    off|pipeline-only) return 0 ;;
-  esac
-  return 1
-}
-
-config_skill_bridge_disabled() {  # $1=目录；在 .agent/config.json 为 valid v1 且 skillBridge=off|pipeline-only 时返回 0
-  case "$(_read_config_v1_str "${1:-.}" "skillBridge" "off|pipeline-only|auto")" in
-    off|pipeline-only) return 0 ;;
-  esac
-  return 1
-}
-
-_dir_has_skill_md() {
-  local d="$1" _e
-  [ -d "$d" ] || return 1
-  for _e in "$d"/*; do
-    [ -f "$_e/SKILL.md" ] && return 0
-  done
-  return 1
-}
-
-_agy_has_agent_skills_plugin() {
-  local plugins_dir="$1" _p
-  [ -d "$plugins_dir" ] || return 1
-  for _p in "$plugins_dir"/*; do
-    [ -d "$_p" ] || continue
-    if [ -f "$_p/plugin.json" ] && [ ! -L "$_p/plugin.json" ] && file_has_line "$_p/plugin.json" '"agent-skills"'; then
-      return 0
-    fi
-    if [ -f "$_p/.antigravity-plugin/plugin.json" ] && [ ! -L "$_p/.antigravity-plugin/plugin.json" ] && \
-       file_has_line "$_p/.antigravity-plugin/plugin.json" '"agent-skills"'; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-host_has_agent_skills_candidate() {  # $1=proj $2=host_hint
-  local proj="${1:-.}" h="${2:-auto}"
-  local shared="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
-  _dir_has_skill_md "$shared" && return 0
-  _dir_has_skill_md "$proj/.agents/skills" && return 0
-  if [ "$h" = claude ] || [ "$h" = auto ]; then
-    local chome="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-    if [ -f "$chome/plugins/installed_plugins.json" ] && [ ! -L "$chome/plugins/installed_plugins.json" ] && \
-       file_has_line "$chome/plugins/installed_plugins.json" 'agent-skills'; then
-      return 0
-    fi
-    _dir_has_skill_md "$chome/skills" && return 0
-    _dir_has_skill_md "$proj/.claude/skills" && return 0
-  fi
-  if [ "$h" = codex ] || [ "$h" = auto ]; then
-    local xhome="${CODEX_HOME:-$HOME/.codex}"
-    if [ -f "$xhome/config.toml" ] && [ ! -L "$xhome/config.toml" ] && \
-       file_has_line "$xhome/config.toml" 'agent-skills'; then
-      return 0
-    fi
-    _dir_has_skill_md "$xhome/skills" && return 0
-    _dir_has_skill_md "$proj/.codex/skills" && return 0
-  fi
-  if [ "$h" = agy ] || [ "$h" = auto ]; then
-    local ahome="${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/config}"
-    _agy_has_agent_skills_plugin "$ahome/plugins" && return 0
-  fi
-  return 1
-}
-
-raw_may_match_spot() {
-  [ "$EVENT" = UserPromptSubmit ] || return 1
-  spot_env_disabled && return 1
-  [ -z "${RAW_MORE:-}" ] || return 0
-  local payload="${RAW:-${HOOK_INPUT:-}}"
-  case "$payload" in *'\'*) return 0 ;; esac
-  local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  case "$payload" in
-    *'"prompt"'*|*'"lastUserInput"'*) ;;
-    *) return 1 ;;
-  esac
-  local val="" matched="" rest=""
-  if [[ $payload =~ $p_re ]]; then
-    val="${BASH_REMATCH[1]}"; matched=1
-    rest="${payload#*\"prompt\"}"
-    case "$rest" in *'"prompt"'*) return 0 ;; esac
-  elif [[ $payload =~ $l_re ]]; then
-    val="${BASH_REMATCH[1]}"; matched=1
-    rest="${payload#*\"lastUserInput\"}"
-    case "$rest" in *'"lastUserInput"'*) return 0 ;; esac
-  fi
-  if [ -n "$matched" ]; then
-    [ "${#val}" -gt 3 ] || return 1
-  fi
-  return 0
-}
-
-spot_host_hint() {
-  local payload="${RAW:-${HOOK_INPUT:-}}"
-  case "${SPEC_GUARD_HOST:-}" in
-    claude|codex|agy) printf '%s' "$SPEC_GUARD_HOST"; return 0 ;;
-  esac
-  case "$payload" in
-    *'"turn_id"'*) printf '%s' "codex"; return 0 ;;
-    *'"invocationNum"'*|*'"lastUserInput"'*|*'"workspacePaths"'*) printf '%s' "agy"; return 0 ;;
-  esac
-  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then printf '%s' "claude"
-  elif [ -n "${PLUGIN_ROOT:-}" ]; then printf '%s' "codex"
-  else printf '%s' "auto"; fi
-}
-
-_extract_prompt_for_prefilter() {  # $1=raw hook json; sets _PF_TEXT, returns 1 only when concept-question or routine excluded
-  local payload="${1:-}"
-  _PF_TEXT="${1:-}"
-  local p_re='"prompt"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  local l_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  local pu_re='"prompt"[[:space:]]*:[[:space:]]*"([^"]*)"'
-  local lu_re='"lastUserInput"[[:space:]]*:[[:space:]]*"([^"]*)"'
-  if [[ $payload =~ $p_re ]]; then
-    _PF_TEXT="${BASH_REMATCH[1]}"
-  elif [[ $payload =~ $l_re ]]; then
-    _PF_TEXT="${BASH_REMATCH[1]}"
-  elif [[ $payload =~ $pu_re ]]; then
-    _PF_TEXT="${BASH_REMATCH[1]}"
-    case "$_PF_TEXT" in *'\') _PF_TEXT=""; return 0 ;; esac
-  elif [[ $payload =~ $lu_re ]]; then
-    _PF_TEXT="${BASH_REMATCH[1]}"
-    case "$_PF_TEXT" in *'\') _PF_TEXT=""; return 0 ;; esac
-  fi
-  case "$_PF_TEXT" in
-    *'\u'*)
-      local ut_pfx='^(请|\\[uU]8[bB][fF]7|帮我|\\[uU]5[eE]2[eE]\\[uU]6211|帮忙|\\[uU]5[eE]2[eE]\\[uU]5[fF][dD]9|先|\\[uU]5148|[[:space:]])*'
-      local ut_core='(跑一下单测|\\[uU]8[dD][dD]1\\[uU]4[eE]00\\[uU]4[eE]0[bB]\\[uU]5355\\[uU]6[dD]4[bB]|跑单测|\\[uU]8[dD][dD]1\\[uU]5355\\[uU]6[dD]4[bB]|单元测试|\\[uU]5355\\[uU]5143\\[uU]6[dD]4[bB]\\[uU]8[bB][dD]5|代码格式化|\\[uU]4[eE][eE]3\\[uU]7801\\[uU]683[cC]\\[uU]5[fF]0[fF]\\[uU]5316|[uU][nN][iI][tT][[:space:]]*[tT][eE][sS][tT][sS]?|git[[:space:]]+(commit|push|rebase|merge|status|diff)|lint[[:space:]]+fix)'
-      local ut_sfx='(。|\\[uU]3002|[[:space:].!?])*$'
-      local ut_re="${ut_pfx}${ut_core}${ut_sfx}"
-      if [[ $_PF_TEXT =~ $ut_re ]]; then
-        return 1
-      fi
-      _PF_TEXT=""
-      return 0
-      ;;
-  esac
-  case "$_PF_TEXT" in
-    *什么是*|*什么叫*|*解释一下*|*解释下*|*介绍一下*|*介绍下*|*说明一下*|*说明下*|*讲讲*|*科普一下*|*[wW][hH][aA][tT]' '[iI][sS]*|*[wW][hH][aA][tT]' '[aA][rR][eE]*|*[eE][xX][pP][lL][aA][iI][nN]*|*[tT][eE][lL][lL]' '[mM][eE]' '[aA][bB][oO][uU][tT]*)
-      case "$_PF_TEXT" in
-        *排查*|*检查*|*修*|*改*|*配置*|*打开*|*调试*|*定位*|*怎么*|*[dD][eE][bB][uU][gG]*|*[cC][hH][eE][cC][kK]*|*[fF][iI][xX]*|*[oO][pP][eE][nN]*) ;;
-        *) return 1 ;;
-      esac ;;
-  esac
-  return 0
-}
-
-raw_may_match_capability() {  # $1=raw hook json; pure bash 3.2 prefilter for sensory tools
-  local _PF_TEXT=""
-  _extract_prompt_for_prefilter "${1:-}" || return 1
-  [ -n "$_PF_TEXT" ] || return 0
-  case "$_PF_TEXT" in
-    *[cC][hH][rR][oO][mM][eE]*|*浏览器*|*[sS][sS][oO]*|*[pP][lL][aA][yY][wW][rR][iI][gG][hH][tT]*|*标签页*|*控制台*|*[cC][oO][nN][sS][oO][lL][eE]*|*[nN][eE][tT][wW][oO][rR][kK]*|*网络请求*|*白屏*|*黑屏*|*[dD][eE][vV][tT][oO][oO][lL][sS]*|*[dD][oO][mM]*|*计算样式*|*样式错乱*|*页面报错*|*渲染异常*|*堆快照*|*[lL][cC][pP]*|*电脑*|*桌面*|*[mM][aA][cC]*|*系统设置*|*[fF][iI][nN][dD][eE][rR]*|*原生*|*弹窗*|*对话框*|*[pP][eE][eE][kK][aA][bB][oO][oO]*|*[gG][uU][iI]*|*[dD][eE][sS][kK][tT][oO][pP]*|*[lL][oO][cC][aA][lL][hH][oO][sS][tT]*|*127.0.0.1*|*本地页面*|*本地前端*|*本地预览*|*本地站点*|*本地服务*|*静态页*|*公开页*|*公开网站*|*网页效果*|*页面样式*|*官方文档*|*[oO][fF][fF][iI][cC][iI][aA][lL]*[dD][oO][cC][sS]*|*[cC][oO][nN][tT][eE][xX][tT]7*|*[lL][iI][bB][rR][aA][rR][yY]*[dD][oO][cC][sS]*|*最新版本*|*升级用法*|*签名*)
-      return 0 ;;
-  esac
-  return 1
-}
-
-raw_may_match_sensing() {  # $1=raw hook json; pure bash 3.2 prefilter for V2 domain/tool sensing
-  local _PF_TEXT=""
-  _extract_prompt_for_prefilter "${1:-}" || return 1
-  [ -n "$_PF_TEXT" ] || return 0
-  case "$_PF_TEXT" in
-    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
-      return 1 ;;
-  esac
-  case "$_PF_TEXT" in
-    *有没有*|*推荐*|*用什么*|*找个*|*找一下*|*安装*|*装个*|*装一个*|*接入*|*集成*|*连接*|*[rR][eE][cC][oO][mM][mM][eE][nN][dD]*|*[iI][nN][sS][tT][aA][lL][lL]*|*[iI][nN][tT][eE][gG][rR][aA][tT][eE]*|*[cC][oO][nN][nN][eE][cC][tT]*|*[wW][hH][iI][cC][hH]*|*[aA][nN][yY]*) ;;
-    *) return 1 ;;
-  esac
-  if [[ $_PF_TEXT =~ (^|[^A-Za-z0-9_])([gG][hH])($|[^A-Za-z0-9_]) ]]; then
-    return 0
-  fi
-  case "$_PF_TEXT" in
-    *[mM][cC][pP]*|*插件*|*[pP][lL][uU][gG][iI][nN]*|*[sS][kK][iI][lL][lL]*|*[cC][lL][iI]*|*开源*|*轮子*|*工具*|*[tT][oO][oO][lL]*|*[oO][pP][eE][nN]*[sS][oO][uU][rR][cC][eE]*|*[cC][lL][oO][uU][dD][fF][lL][aA][rR][eE]*|*[wW][rR][aA][nN][gG][lL][eE][rR]*|*[wW][oO][rR][kK][eE][rR][sS]*|*[fF][iI][gG][mM][aA]*|*设计稿*|*[lL][iI][nN][eE][aA][rR]*|*[sS][uU][pP][aA][bB][aA][sS][eE]*|*[vV][eE][rR][cC][eE][lL]*|*[nN][eE][tT][lL][iI][fF][yY]*|*[sS][tT][rR][iI][pP][eE]*|*[dD][oO][cC][kK][eE][rR]*|*容器镜像*|*[kK][uU][bB][eE][cC][tT][lL]*|*[kK][uU][bB][eE][rR][nN][eE][tT][eE][sS]*|*[kK]8[sS]*|*集群*|*[aA][nN][dD][rR][oO][iI][dD]*|*安卓*|*模拟器*|*真机*|*[aA][dD][bB]*|*[nN][oO][tT][iI][oO][nN]*|*[pP][oO][sS][tT][gG][rR][eE][sS]*|*[pP][sS][qQ][lL]*|*[gG][oO][oO][gG][lL][eE]*[dD][oO][cC][sS]*|*[gG][oO][oO][gG][lL][eE]*[dD][rR][iI][vV][eE]*|*[gG][oO][oO][gG][lL][eE]*[sS][hH][eE][eE][tT][sS]*|*[gG][dD][oO][cC][sS]*|*[gG][dD][rR][iI][vV][eE]*|*[gG][sS][hH][eE][eE][tT][sS]*|*[gG][mM][aA][iI][lL]*|*[gG][iI][tT][hH][uU][bB]*|*[gG][iI][tT][lL][aA][bB]*|*[gG][lL][aA][bB]*)
-      return 0 ;;
-  esac
-  return 1
-}
-
-has_adopted_learned_tools() {  # pure bash 3.2 bounded regular-file check for local adopted tools
-  local sroot="${SPEC_GUARD_STATE_DIR:-$HOME/.spec-guard}"
-  [ -n "$sroot" ] && [ -d "$sroot" ] && [ ! -L "$sroot" ] || return 1
-  local ldir="${sroot}/learned-tools"
-  [ -d "$ldir" ] && [ ! -L "$ldir" ] || return 1
-  local f="${ldir}/tools.json"
-  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 1
-  local line count=0
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      *'"adopted"'*) return 0 ;;
-    esac
-    count=$((count + 1))
-    [ "$count" -lt 1500 ] || return 1
-  done < "$f"
-  return 1
-}
-
-raw_may_match_distill() {  # $1=raw hook json; pure bash 3.2 zero-subprocess prefilter for V3 distillation
-  local _PF_TEXT=""
-  _extract_prompt_for_prefilter "${1:-}" || return 1
-  [ -n "$_PF_TEXT" ] || return 0
-  case "$_PF_TEXT" in
-    *跑一下单测*|*跑单测*|*单元测试*|*[uU][nN][iI][tT]' '[tT][eE][sS][tT]*|*[uU][nN][iI][tT][tT][eE][sS][tT]*|*git\ commit*|*git\ push*|*git\ rebase*|*git\ merge*|*git\ status*|*git\ diff*|*代码格式化*|*lint\ fix*)
-      return 1 ;;
-  esac
-  case "$_PF_TEXT" in
-    *踩*坑*|*沉淀*|*复盘*|*总反复*|*老出错*|*老是出错*|*第[二三四五两]次*|*每次都*|*反复*|*重复*|*试错*|*绕弯*|*折腾*|*记住这个坑*|*总结成*|*整理成*|*固化成*|*写成*SOP*|*写成*sop*|*写成*Skill*|*写成*skill*|*写成*脚本*|*[dD][iI][sS][tT][iI][lL][lL]*|*[rR][uU][nN][bB][oO][oO][kK]*|*[pP][oO][sS][tT][mM][oO][rR][tT][eE][mM]*)
-      return 0 ;;
-  esac
-  return 1
-}
-
 _hook_is_plan_mode() {
   case "${SPEC_GUARD_PERMISSION_MODE:-}" in
     plan) return 0 ;;
   esac
   local payload="${1:-}" re='"permission_mode"[[:space:]]*:[[:space:]]*"plan"'
   [[ $payload =~ $re ]]
-}
-
-run_spot_only() {  # $1=目标项目目录 $2=hook输入
-  [ -n "${2:-}" ] || return 0
-  local proj="${1:-.}" shost
-  case "$(_norm_bridge_env)" in
-    auto) ;;
-    *) config_skill_bridge_disabled "$proj" && return 0 ;;
-  esac
-  shost="$(spot_host_hint)"
-  host_has_agent_skills_candidate "$proj" "$shost" || raw_may_match_capability "$2" || raw_may_match_sensing "$2" || has_adopted_learned_tools || raw_may_match_distill "$2" || return 0
-  command -v python3 >/dev/null 2>&1 || return 0
-  printf '%s' "$2" | python3 -B "$HOOKDIR/skill_router.py" spot --project "$proj" --host "$shost" --hook-input --hook-output 2>/dev/null || true
 }
 
 has_link() {  # $1=目录，默认当前目录
@@ -736,13 +484,11 @@ if [ ! -t 0 ] && command -v python3 >/dev/null 2>&1; then
   if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then RAW_MORE=1; fi
   PRE_LEDGER="" PRE_TARGET="$ROOT"
   if inactive_before_python; then
-    raw_may_match_spot && run_spot_only "$PRE_TARGET" "$RAW"
     exit 0
   fi
-  # 只有账本时 UserPromptSubmit 只在别的会话转来消息那一轮给账本提醒；非跨会话消息时仍允许按需走 Spot 快路径。
+  # 只有账本时 UserPromptSubmit 只在别的会话转来消息那一轮给账本提醒。
   re='"prompt"[[:space:]]*:[[:space:]]*"<cross-session-message '
   if [ -n "$PRE_LEDGER" ] && [ "$EVENT" = UserPromptSubmit ] && ! [[ $RAW =~ $re ]]; then
-    raw_may_match_spot && run_spot_only "$PRE_TARGET" "$RAW"
     exit 0
   fi
   RESOLVED="$({ printf '%s' "$RAW"
@@ -763,13 +509,12 @@ while True:
 fi
 cd "$ROOT" 2>/dev/null || exit 0
 
-# linked-project-root：会话目录自己没有形态 B 激活信号时，指向文件算数；否则仅在账本或 Spot 快路径可用时继续。
+# linked-project-root：会话目录自己没有形态 B 激活信号时，指向文件算数；否则仅在账本生效时继续。
 LINKED="" LEDGER_ONLY=""
 if ! has_workflow; then
   if has_link; then LINKED=1
   elif has_ledger; then LEDGER_ONLY=1
   else
-    raw_may_match_spot && [ -n "$HOOK_INPUT" ] && run_spot_only . "$HOOK_INPUT"
     exit 0
   fi
 fi
@@ -859,7 +604,6 @@ if [ -n "$LEDGER_ONLY" ]; then
     LEDGER_TEXT="$(receipt_hint)"
   fi
   if [ -z "$LEDGER_TEXT" ]; then
-    raw_may_match_spot && [ -n "$HOOK_INPUT" ] && run_spot_only . "$HOOK_INPUT"
     exit 0
   fi
   _format_hook_json "$EVENT" "$LEDGER_TEXT" || true
@@ -880,7 +624,6 @@ fi
 # python3 在 PATH 上却跑不起来时 emit 自己也会失败；同样不能静默，退回一段手写转义的 JSON。
 # 压缩后（SessionStart）多一句核对提醒：摘要里较早的请求可能已做完；不说“旧指令不是新任务”，压缩前刚下的指令也可能还没进 todo。
 COMPACT_NOTE='Context was just compacted: earlier requests in the summary may already be done; check the todo and the state record before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
-SPOT_EXTRA=""
 DIAG_MSG=""
 emit() {
   local out text="$1" mark
@@ -897,14 +640,6 @@ emit() {
   [ "$EVENT" != SessionStart ] || text="${text}
 
 ${COMPACT_NOTE}"
-  if [ -z "${DIAG_MSG:-}" ] && [ -n "${HOOK_INPUT:-}" ] && raw_may_match_spot; then
-    local slang="en"
-    [ -z "${ZH:-}" ] || slang="zh-CN"
-    SPOT_EXTRA="$(printf '%s' "$HOOK_INPUT" | SG_STAGE_TEXT="$text" python3 -B "$HOOKDIR/skill_router.py" spot --project . --host "${HOST:-auto}" --lang "$slang" --hook-input 2>/dev/null)" || SPOT_EXTRA=""
-    [ -z "$SPOT_EXTRA" ] || text="${text}
-
-${SPOT_EXTRA}"
-  fi
   out="$(_format_hook_json "$EVENT" "$text")" || out=""
   case "$out" in
     '{'*) printf '%s\n' "$out" ;;
@@ -939,8 +674,8 @@ if [ -n "$LINKED" ]; then
         LINK_BAD="${LINK_WHICH}指向的目录没有启用 spec-guard（${LINK_SHOWN}）：那里没有约定块，也没有带 activeModule 的 \`.agent/state.json\`"
       fi ;;
     missing) LINK_BAD="${LINK_WHICH}指向的目录不存在或不是目录（${LINK_SHOWN}）" ;;
-    # 文件里只有别的会话的登记、没有目录级指向：对本会话等于没有指向，照旧静默（但允许 Spot 快路径）。
-    none) raw_may_match_spot && [ -n "${HOOK_INPUT:-}" ] && run_spot_only "$PWD" "$HOOK_INPUT"; exit 0 ;;
+    # 文件里只有别的会话的登记、没有目录级指向：对本会话等于没有指向，照旧静默。
+    none) exit 0 ;;
     invalid) LINK_BAD="它的格式无效（应为 JSON 对象：版本 1 只含 version 与 project；版本 2 含 version、sessions，可选 project）" ;;
     *) LINK_BAD="没能读取它（检查没有正常运行）" ;;
   esac

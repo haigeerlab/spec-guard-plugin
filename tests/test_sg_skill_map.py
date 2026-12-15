@@ -155,49 +155,38 @@ class Position(Stages):
 
 
 class SkillLine(Stages):
-    """R2: exactly one Skill line where there is a position, naming its skills and when to record them."""
+    """R2 (retired skill-bridge): no `- Skill:` line is injected from external host plugin scans."""
 
     def test_lines(self):
-        for setup, names, record in (
-                ("review-first", ("`delegate:review`",), "写 todo 时补进"),
-                ("confirm", ("interview-me", "idea-refine", "spec-driven-development"), "写 todo 时补进"),
-                ("overall", ("source-driven-development", "api-and-interface-design"), "写 todo 时补进"),
-                ("design-write", ("security-and-hardening", "deprecation-and-migration"), "写 todo 时补进"),
-                ("build", ("incremental-implementation", "test-driven-development", "先按需调对应 skill"), "记进 todo"),
-                ("final", ("browser-testing-with-devtools", "git-workflow-and-versioning"), "记进 todo")):
+        for setup in ("review-first", "confirm", "overall", "design-write", "build", "final"):
             with self.subTest(setup=setup):
                 self.setUp()
                 self.at(setup)
                 text = self.hint()
                 lines = [line for line in text.splitlines() if line.startswith("- Skill：")]
-                self.assertEqual(len(lines), 1, text)
-                self.assertNotIn("artifact-diagramming", lines[0])
-                for name in names:
-                    self.assertIn(name, lines[0])
-                self.assertIn(record, lines[0])
-                if setup == "final":
-                    self.assertNotIn("incremental-implementation", lines[0])
+                self.assertEqual(lines, [], text)
+                self.assertNotIn("artifact-diagramming", text)
 
-    def test_missing_agent_skills_and_missing_mcp_degrade_gracefully(self):
+    def test_missing_agent_skills_and_missing_mcp_keep_quiet(self):
         self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
         self.at("review-first")
         rf_text = self.hint()
-        self.assertIn("开宿主全新子会话审", rf_text)
+        self.assertNotIn("- Skill：", rf_text)
 
         self.at("build")
         build_text = self.hint()
-        self.assertIn("未检测到已安装的 `agent-skills`", build_text)
-        self.assertIn("没有现成的 skill，按常规做法来", build_text)
+        self.assertNotIn("- Skill：", build_text)
+        self.assertNotIn("未检测到已安装的 `agent-skills`", build_text)
 
         self.install_host_plugins(install_skills=True, install_delegate=True, mcp_configured=False)
         self.at("final")
         final_text = self.hint()
-        self.assertIn("chrome-devtools", final_text)
-        self.assertIn("browser-testing-with-devtools", final_text)
+        self.assertNotIn("- Skill：", final_text)
+        self.assertNotIn("chrome-devtools", final_text)
 
     def test_english(self):
         self.at("build")
-        self.assertEqual(sum(1 for line in self.hint(zh=False).splitlines() if line.startswith("- Skill: ")), 1)
+        self.assertEqual(sum(1 for line in self.hint(zh=False).splitlines() if line.startswith("- Skill: ")), 0)
 
     def test_no_line(self):
         self.at("none")
@@ -208,7 +197,7 @@ class SkillLine(Stages):
 
 
 class RoleView(Stages):
-    """R3: a module checkout gets its module's Skill line; review-first -> confirm changes its facts."""
+    """R3: a module checkout still tracks its position while emitting zero `- Skill:` probes."""
 
     def facts(self):
         cmd = module_stage.commands(None, True)
@@ -219,16 +208,16 @@ class RoleView(Stages):
     def test_role(self):
         self.at("review-first")
         lines, first = self.facts()
-        self.assertTrue(any(line.startswith("- Skill：") and "delegate:review" in line for line in lines))
+        self.assertFalse(any(line.startswith("- Skill：") for line in lines))
         self.setUp()
         self.at("confirm")
         lines, second = self.facts()
-        self.assertTrue(any(line.startswith("- Skill：") and "interview-me" in line for line in lines))
+        self.assertFalse(any(line.startswith("- Skill：") for line in lines))
         self.assertNotEqual(first, second)
         self.assertEqual(first[-2], "review-first")
         self.assertEqual(second[-2], "confirm")
 
-    def test_role_done_with_requirement_wait_tracks_skill_line(self):
+    def test_role_done_ignores_external_plugin_install_state(self):
         self.at("review-first")
         self.project.write("tasks/a/design.md", design())
         self.project.write("tasks/a/regression.md", "# r\n")
@@ -240,7 +229,7 @@ class RoleView(Stages):
         facts_with = module_stage._role_facts(self.project.root, "module", "a", by_id, cmd, True, host="claude")
         self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
         facts_without = module_stage._role_facts(self.project.root, "module", "a", by_id, cmd, True, host="claude")
-        self.assertNotEqual(facts_with, facts_without)
+        self.assertEqual(facts_with, facts_without)
 
 
 LOG = """- [ ] Task 1：t
@@ -345,12 +334,12 @@ class Reminder(Stages):
         self.assertEqual(module_stage.module_state(self.project.root, "a")["stage"], "DONE")
         self.assertEqual([level for level, _m in module_stage.skill_log_problems(self.project.root, "a")], ["warn"])
 
-    def test_skill_line_change_refreshes_state_code(self):
+    def test_skill_line_change_keeps_state_code_stable(self):
         self.at("build")
         code_installed = self.code()
         self.install_host_plugins(install_skills=False, install_delegate=False, mcp_configured=False)
         code_missing = self.code()
-        self.assertNotEqual(code_installed, code_missing)
+        self.assertEqual(code_installed, code_missing)
 
 
 class DoneByVerification(unittest.TestCase):
@@ -375,7 +364,8 @@ class Release(unittest.TestCase):
     def test_interface(self):
         data = json.loads((HERE.parent / "interface.json").read_text(encoding="utf-8"))
         self.assertEqual(data["interface"], "1.33")
-        self.assertIn("skillBridge", data)
+        for retired in ("skillBridge", "learnedTools", "workflowDistillation"):
+            self.assertNotIn(retired, data)
         field = data["mapView"]["flow"]["fields"]["skillLog"]
         for phrase in ("since 1.28", "first full- or half-width colon", "none true", "delegate:review", "null for an old-flow"):
             with self.subTest(phrase=phrase):

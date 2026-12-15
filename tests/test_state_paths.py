@@ -106,8 +106,6 @@ class Callers(unittest.TestCase):
         "local_ticket_journal",
         "hosted_ticket",
         "proposal_closeout",
-        "learned_tools",
-        "pattern_journal",
     )
 
     def setUp(self):
@@ -125,15 +123,6 @@ class Callers(unittest.TestCase):
                              home / ".spec-guard" / "local-ticket-ledger" / "runtime")
             self.assertEqual(self.fresh("local_ticket_journal").default_journal_root(),
                              home / ".spec-guard" / "local-ticket-portability")
-            self.assertEqual(self.fresh("learned_tools").store_dir(),
-                             home / ".spec-guard" / "learned-tools")
-            self.assertEqual(self.fresh("pattern_journal").store_dir(),
-                             home / ".spec-guard" / "pattern-journal")
-        with Home(override="/tmp/sg-learned-override") as _:
-            self.assertEqual(self.fresh("learned_tools").store_dir(),
-                             Path("/tmp/sg-learned-override") / "learned-tools")
-            self.assertEqual(self.fresh("pattern_journal").store_dir(),
-                             Path("/tmp/sg-learned-override") / "pattern-journal")
 
     def test_moved_items_use_the_root_or_their_legacy_directory(self):
         with Home() as home:

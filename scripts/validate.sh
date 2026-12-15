@@ -169,8 +169,6 @@ python3 -B scripts/run_steps_parallel.py \
   'python3 -B tests/test_tracker_provider_contract.py' \
   'python3 -B tests/test_host_config_removal.py' \
   'python3 -B tests/test_agent_relay_probe.py' \
-  'python3 -B tests/test_sibling_plugins.py' \
-  'python3 -B tests/test_skill_bridge.py' \
   'python3 -B tests/test_proposal_publication.py' \
   'python3 -B tests/test_proposal_submit.py' \
   'python3 -B tests/test_proposal_tracker_read.py' \

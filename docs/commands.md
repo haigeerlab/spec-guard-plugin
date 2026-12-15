@@ -106,10 +106,10 @@ spec-guard 在 Claude Code 里以斜杠命令提供下列功能。Codex 不加�
 | `moduleTakeover` | 模块 id → 同 `takeover` 的值 | 未设置 |
 | `projectSections` | 文档 → 追加章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置 |
 | `workflow` | `off`／`strict`／`lite` | `strict` |
-| `skillBridge` | `auto`／`pipeline-only`／`off` | `auto` |
+| `skillBridge` | `auto`／`pipeline-only`／`off` | `auto`（已退役兼容保留） |
 | `reuseMap` | `on`／`off` | `on` |
 
-`workflow` 设为 `off` 时停用形态 B 注入（覆盖旧块与 `state.json`），设为 `lite` 时启用无阻塞轻量模式（中间阶段不触发门禁阻断，多工作区与交付检查可用 `hooks/lite_cli.py` 的 `status` / `delivery-check` 子命令）；`strict` 保持完整门禁。`skillBridge` 正交控制与 `agent-skills` 的融合模式（`auto` 全双轨、`pipeline-only` 仅形态 B、`off` 停用；环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先）。`reuseMap`（默认 `on`）控制是否在 `NEEDS_DESIGN` 与 `BUILDING` 非停点、非 `coordinator` 且 `quiet-injection` 状态变更后的完整阶段提示末尾自动附带只读代码库复用地图（设 `off` 即停用扫描与注入）。`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
+`workflow` 设为 `off` 时停用形态 B 注入（覆盖旧块与 `state.json`），设为 `lite` 时启用无阻塞轻量模式（中间阶段不触发门禁阻断，多工作区与交付检查可用 `hooks/lite_cli.py` 的 `status` / `delivery-check` 子命令）；`strict` 保持完整门禁。`skillBridge` 现为已退役兼容保留键，旧配置仍可校验但不再触发跨宿主探测与关键词注入。`reuseMap`（默认 `on`）控制是否在 `NEEDS_DESIGN` 与 `BUILDING` 非停点、非 `coordinator` 且 `quiet-injection` 状态变更后的完整阶段提示末尾自动附带只读代码库复用地图（设 `off` 即停用扫描与注入）。`takeover`（接管档位）定技术方案、合并、发布三项各由你做还是交给 AI；需求永远由你确认，新流程 Plan 永远自动批准，两者不可配。
 `none` 全由你做（每份技术方案都由你批，不需要审的也一样），`design` 让第二审查者审过即放行技术方案（重要需求也一样），`merge` 再加审查通过后自动合并；
 `autopilot` 在 `merge` 之上再把发布设为 `auto-confirm`：需求确认时会问你「做完自动发版吗？」，答是就记成提前授权；它不是出厂默认，要写明才生效，
 装了 autopilot 的项目才用得上。其余发布取值用自定义打开（`human`／`prepare`／`auto-confirm`／`auto`）；自定义对象可带 `"preset"` 从某个预设起改，
@@ -287,24 +287,6 @@ python3 -B hooks/verification.py record --project <路径> --module <id> --repor
 的 token 与主会话轮次。只有给了 `--prices` 才折算金额。退出码 2：todo 没有提交历史，时间窗切不出来
 （不是用量为 0）。
 
-### `/spec-guard:skill-bridge`
-
-参数：`[--host <claude|codex|agy|auto>] [--json]`
-
-只读诊断本机 `agent-skills` 实盘安装清单、三宿主 MCP 配置状态（`configured` / `disabled` / `unknown`）、同域搭档插件、基础外设就绪度与本机学习档案状态。
-
-### `/spec-guard:learned-tools`
-
-参数：`<list|adopt|dismiss|remove|reset|touch|audit|prune> [选项] [--confirm] [--json]`
-
-查看或按预览确认管理 `~/.spec-guard/learned-tools/tools.json` 中的本机学习偏好、拒绝冷却记录与新陈代谢体检清理（不写入业务仓库）。`list` 与 `audit` 只读；写操作默认只预览，确认后追加 `--confirm` 才写盘（`prune --confirm` 须绑定预览 `--ids`，且绝不删除用户磁盘资产）。
-
-### `/spec-guard:distill`
-
-参数：`<list|record|plan|mark-distilled|dismiss|remove|reset> [选项] [--confirm] [--json]`
-
-查看或管理 `~/.spec-guard/pattern-journal/journal.json` 中的反思沉淀候选并执行 4+1 级分流预览（优先联动 `kb:save`，不建第二套知识库；`mcp-proposal` 仅输出立项草稿；确认沉淀后可通过 `--register-tool --confirm` 反哺本机学习档案）。
-
 ## 命令对照
 
 Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法里点出 skill 名（多数是 `spec-guard-ops`），agent 会照那个 skill 里对应的一节去做。
@@ -330,6 +312,3 @@ Codex 不加载插件的斜杠命令，对它说下面这些话即可；说法�
 | 本地事项核验、归档、恢复与交接 | `/spec-guard:local-ticket-portability` | 「核验本地事项账本」／「把本地事项归档到 <目录>」 |
 | 模块进度表（含关键卡点） | `/spec-guard:map` | 「用 spec-guard-ops 看模块进度表」 |
 | 模块成本报告 | `/spec-guard:cost-report` | 「用 spec-guard-ops 出模块 `<id>` 的成本报告」 |
-| 跨宿主融合路由体检 | `/spec-guard:skill-bridge` | 「用 skill-bridge 检查本机 agent-skills 与 MCP 就绪情况」 |
-| 管理本机学习档案偏好与新陈代谢清理 | `/spec-guard:learned-tools` | 「用 spec-guard-ops 的 learned-tools 查看本机学习档案」 |
-| 管理反思沉淀与 4+1 级分流 | `/spec-guard:distill` | 「用 spec-guard-ops 的 distill 规划沉淀或转交 kb:save」 |

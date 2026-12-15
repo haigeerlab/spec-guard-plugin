@@ -194,7 +194,7 @@ OUT_NOPY_UNCLOSED="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_
 python3 -B -c 'import json,sys; assert json.loads(sys.argv[1]) == {}' "$OUT_NOPY_UNCLOSED" || fail "无 Python 分支未闭合 JSON 截断输入应输出 {}: $OUT_NOPY_UNCLOSED"
 ok "无 Python 降级分支同样执行 invocationNum 门控（含防嵌套字段绕过与 SessionStart 优先级）"
 
-# 12. Inactive workspace with agent-skills triggers Spot in AGY + cold-start zero __pycache__ check
+# 12. Inactive workspace with agent-skills stays silent ({}) in AGY + cold-start zero __pycache__ check
 PLUGIN_COPY="$WORK/plugin-copy"
 cp -R "$PLUGIN" "$PLUGIN_COPY"
 find "$PLUGIN_COPY" -name "__pycache__" -exec rm -rf {} +
@@ -208,15 +208,13 @@ OUT_SPOT="$(cd "$PLUGIN_COPY" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT
 python3 -B -c '
 import json, sys
 d = json.loads(sys.argv[1])
-msg = d["injectSteps"][0]["systemMessage"]["systemMessage"]
-assert "browser-testing-with-devtools" in msg, msg
-assert "browser" in msg and "chrome-devtools" in msg, msg
-' "$OUT_SPOT" || fail "AGY 未激活项目 Spot 注入/降级不符合预期: $OUT_SPOT"
+assert d == {}, d
+' "$OUT_SPOT" || fail "AGY 未激活项目应静默返回 {}（零 Spot 误触发）: $OUT_SPOT"
 PYC_FOUND="$(find "$PLUGIN_COPY/hooks" -name "__pycache__")"
 if [ -n "$PYC_FOUND" ]; then
   fail "AGY hook 冷启动不得产生 __pycache__: $PYC_FOUND"
 fi
-ok "AGY 未激活项目 Spot 注入、MCP 降级与零 __pycache__ 冷启动"
+ok "AGY 未激活项目零 Spot 误触发与零 __pycache__ 冷启动"
 
 OUT_PAYLOAD_SS_LEDGER="$(cd "$PLUGIN" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT -u SPEC_GUARD_HOST \
   bash -c "$PRE_CMD" <<<"{\"conversationId\":\"ss2\",\"invocationNum\":2,\"cwd\":\"$ACTIVE_GATE\",\"workspacePaths\":[\"$ACTIVE_GATE\"],\"hookEventName\":\"SessionStart\",\"lastUserInput\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
@@ -255,17 +253,12 @@ assert d["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit", d
 assert "IDLE" in d["hookSpecificOutput"]["additionalContext"], d
 ' "$OUT_CLAUDE_ACTIVE" || fail "未设 SPEC_GUARD_AGY_OUTPUT 时应保持 Claude/Codex hookSpecificOutput: $OUT_CLAUDE_ACTIVE"
 
-OUT_DIRECT_SPOT="$(cd "$INACTIVE" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT \
+OUT_DIRECT_INACTIVE="$(cd "$INACTIVE" && env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT \
   ANTIGRAVITY_CONFIG_DIR="$AGY_CFG" AGENTS_SKILLS_DIR="$WORK/empty-shared-skills" \
   SPEC_GUARD_AGY_OUTPUT=1 SPEC_GUARD_HOST=agy CLAUDE_PROJECT_DIR="$INACTIVE" \
   /bin/bash "$HOOKDIR/phase-guard.sh" <<<"{\"cwd\":\"$INACTIVE\",\"prompt\":\"用 chrome-devtools 排查控制台报错\"}" 2>&1)"
-python3 -B -c '
-import json, sys
-d = json.loads(sys.argv[1])
-assert "hookSpecificOutput" not in d, d
-assert "browser-testing-with-devtools" in d["injectSteps"][0]["systemMessage"]["systemMessage"], d
-' "$OUT_DIRECT_SPOT" || fail "SPEC_GUARD_AGY_OUTPUT=1 未激活 Spot 应直出 AGY injectSteps JSON: $OUT_DIRECT_SPOT"
-ok "SPEC_GUARD_AGY_OUTPUT=1 直出 AGY injectSteps 且保持 Claude/Codex 输出完全兼容"
+[ -z "$OUT_DIRECT_INACTIVE" ] || fail "SPEC_GUARD_AGY_OUTPUT=1 未激活项目应保持静默零输出: $OUT_DIRECT_INACTIVE"
+ok "SPEC_GUARD_AGY_OUTPUT=1 直出 AGY injectSteps 且未激活项目保持静默"
 
 # 14. Fast-path short-circuit: invocationNum=1 incurs 0 python3 calls; agy-phase-guard.sh has no post-convert wrapper
 REAL_PY="$(command -v python3)"

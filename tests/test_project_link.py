@@ -604,9 +604,9 @@ class EntryPointsFollow(unittest.TestCase):
     """D18: every entry point except link-project takes its project from `follow`, with its own host's session id."""
 
     def entries(self):
-        # `link-project.md` creates links; `learned-tools.md` & `distill.md` manage machine-global `~/.spec-guard/` without `--project`.
+        # `link-project.md` creates links without `--project`.
         files = [path for path in sorted((PLUGIN / "commands").glob("*.md"))
-                 if path.name not in ("link-project.md", "learned-tools.md", "distill.md")]
+                 if path.name != "link-project.md"]
         files += [PLUGIN / "skills" / name / "SKILL.md" for name in SKILLS]
         return files
 
