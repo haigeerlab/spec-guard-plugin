@@ -488,7 +488,6 @@ with project_config.project_write_lock(root):
             if not hk.is_file():
                 _abort_with_rollback(f"找不到 phase-guard.sh，无法验证 hook 已停用：{hk}")
             env = dict(os.environ)
-            env["SPEC_GUARD_SKILL_BRIDGE"] = "off"
             env["CLAUDE_PROJECT_DIR"] = str(root)
             chk = subprocess.run(["bash", str(hk)], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
             out_chk = (chk.stdout + chk.stderr).strip()

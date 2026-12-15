@@ -61,9 +61,6 @@ def _records(lines):
 # leaves this module.
 _STATE = re.compile(r"<!-- spec-guard-state: ([0-9a-f]{8}) -->")
 _OURS = re.compile(r"(?m)^(## spec-guard local workflow|spec-guard: )")
-_FULL_OURS = re.compile(r"(?m)^## spec-guard local workflow")
-_SPOT_MARKER = re.compile(r"<!-- sg-spot: ([a-z0-9,-]+) -->")
-_SKILL_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def _injected(record) -> list:
@@ -85,120 +82,6 @@ def _injected(record) -> list:
             and isinstance(record.get("content"), str)):
         return [record["content"]]
     return []
-
-
-def _is_user_turn(record) -> bool:
-    """True when `record` marks a human user turn across AGY, Claude Code, or Codex."""
-    if not isinstance(record, dict):
-        return False
-    rtype = record.get("type")
-    if rtype == "USER_INPUT":
-        return True
-    if rtype == "user" and not record.get("isSidechain"):
-        msg = record.get("message")
-        content = msg.get("content") if isinstance(msg, dict) else record.get("content")
-        if isinstance(content, list):
-            return any(isinstance(item, dict) and item.get("type") != "tool_result" for item in content)
-        return True
-    payload = record.get("payload") if rtype == "response_item" else None
-    if isinstance(payload, dict) and payload.get("type") == "message" and payload.get("role") == "user":
-        return True
-    return False
-
-
-def _is_assistant_turn(record) -> bool:
-    """True when `record` marks a model/assistant reply across AGY, Claude Code, or Codex."""
-    if not isinstance(record, dict):
-        return False
-    rtype = record.get("type")
-    if rtype == "assistant" and not record.get("isSidechain"):
-        return True
-    payload = record.get("payload") if rtype == "response_item" else None
-    if isinstance(payload, dict) and payload.get("type") == "message" and payload.get("role") == "assistant":
-        return True
-    if rtype in ("PLANNER_RESPONSE", "ASSISTANT_RESPONSE"):
-        return True
-    if record.get("source") == "MODEL" and rtype != "USER_INPUT":
-        return True
-    return False
-
-
-def spot_cooldown_ids(lines, max_turns: int = 4) -> list[str]:
-    """Extract `<!-- sg-spot: ... -->` skill ids within a `max_turns`-turn window (turns 1..max_turns cooled, turn max_turns+1 released).
-
-    Groups hook injections with their owning user turn regardless of whether the host persists hook context
-    before or after the user record, and treats a trailing unanswered user record as the active invocation turn.
-    """
-    post_compaction: list[dict] = []
-    for record in _records(lines or []):
-        if _is_compaction(record):
-            break
-        post_compaction.append(record)
-    post_compaction.reverse()
-
-    turns: list[dict] = []
-    pending_ids: list[str] = []
-    for record in post_compaction:
-        rec_ids: list[str] = []
-        for text in _injected(record):
-            for match in _SPOT_MARKER.finditer(text):
-                for raw_id in match.group(1).split(","):
-                    sid = raw_id.strip()
-                    if _SKILL_ID.match(sid) and sid not in rec_ids:
-                        rec_ids.append(sid)
-        if rec_ids:
-            if turns and not turns[-1]["has_reply"]:
-                for sid in rec_ids:
-                    if sid not in turns[-1]["ids"]:
-                        turns[-1]["ids"].append(sid)
-            else:
-                for sid in rec_ids:
-                    if sid not in pending_ids:
-                        pending_ids.append(sid)
-
-        if _is_user_turn(record):
-            turns.append({"ids": list(pending_ids), "has_user": True, "has_reply": False})
-            pending_ids.clear()
-        elif _is_assistant_turn(record):
-            if turns:
-                turns[-1]["has_reply"] = True
-
-    if pending_ids:
-        turns.append({"ids": list(pending_ids), "has_user": False, "has_reply": False})
-    if not turns:
-        return []
-
-    last = turns[-1]
-    current_turn_idx = len(turns) - 1 if (last["has_user"] and not last["has_reply"] and not last["ids"]) else len(turns)
-    found: list[str] = []
-    seen: set[str] = set()
-    for idx in range(len(turns) - 1, -1, -1):
-        if current_turn_idx - idx >= max_turns:
-            break
-        for sid in turns[idx]["ids"]:
-            if sid not in seen:
-                seen.add(sid)
-                found.append(sid)
-    return found
-
-
-def last_full_injection(lines, state_code: str | None = None) -> str | None:
-    """Newest post-compaction full `spec-guard` injection (`## spec-guard local workflow`), stopping at first match.
-
-    When `state_code` is provided, requires the injection's state marker to match it so cross-state/cross-project
-    full hints never leak into a quiet-injection deduplication lookup.
-    """
-    for record in _records(lines or []):
-        if _is_compaction(record):
-            return None
-        for text in reversed(_injected(record)):
-            if _FULL_OURS.search(text):
-                if state_code is not None:
-                    codes = _STATE.findall(text)
-                    if not codes or codes[-1] != state_code:
-                        return None
-                return text
-    return None
 
 
 def last_state(lines) -> str | None:
@@ -362,15 +245,6 @@ def resolve_root_main(fallback: str) -> None:
 def main() -> None:
     if len(sys.argv) > 2 and sys.argv[1] == "--resolve-root":
         resolve_root_main(sys.argv[2])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == "--spot-cooldown":
-        try:
-            text = read_hook_input(sys.stdin.fileno())
-            path = transcript_path_from_hook_input(text)
-            ids = spot_cooldown_ids(tail_lines(path)) if path else []
-        except Exception:
-            ids = []
-        print(",".join(ids))
         return
     try:
         text = read_hook_input(sys.stdin.fileno())

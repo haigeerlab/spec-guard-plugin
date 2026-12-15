@@ -82,8 +82,10 @@ spec-guard 在 Claude Code 里以斜杠命令提供 6 条核心命令；Codex �
 | `artifactLanguage` | 语言标签，如 `zh-CN`、`en` | 未设置 |
 | `reviewCadence` | `separate`／`combined` | `separate` |
 | `moduleConcurrency` | `off`／`on` | `off` |
+| `designReview` | `off`／`on` | `off`（兼容保留键） |
 | `takeover` | 预设 `none`／`design`／`merge`／`autopilot`，或自定义三项（可带 `preset`） | `none` |
 | `moduleTakeover` | 模块 id → 同 `takeover` 的值 | 未设置 |
+| `takeoverNarrowed` | 系统托管的收窄记录（仅由 `narrow` 维护，不可直接 `set`/`unset`） | 未设置 |
 | `projectSections` | 文档 → 追加章节名列表（兼容保留键） | 未设置 |
 | `workflow` | `off`／`strict`／`lite` | `strict` |
 | `skillBridge` | `auto`／`pipeline-only`／`off` | `auto`（已退役兼容保留） |
