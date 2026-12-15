@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.110.0] - 2026-12-15
+
+### 架构收敛与瘦身
+
+- **裁撤 18 个休眠命令并收敛 `spec-guard` 至 lite 核心（PR `#571`）。** 接口升至 **2.0**（精简至 `<3 KB`）。
+  - 仅保留 6 个核心命令（`setup-convention`、`teardown-convention`、`config`、`map`、`phase`、`verify-artifacts`）并同步精简 `SKILL.md` 体积，同时保留 `.agent/config.json` `takeover` / `moduleTakeover` 只读兼容字段供 `autopilot-hub` 消费。
+- **剥离 `Epiq` 本地事项账本与 `ticket` 技能（PR `#570`）。**
+  - 移除独立事项账本 MCP 依赖与 `ticket` / `hosted-ticket-workflow` / `local-ticket-ledger-ops` / `local-ticket-portability` 技能及对应 34 个 MCP 入口。
+- **剥离 `skill-bridge` 并移除 `PreInvocation` 关键词扫描与跨宿主探测（PR `#568`）。**
+  - 日常对话不再触发 `sg-spot` 误注入与跨仓插件探测，仅在存在地图或激活配置时零噪音运行。
+
+### 能力与治理同步
+
+- **在技术方案审查与复审引导中联动 `delegate --decisions-file`（PR `#569`）。**
+- **升级 `autopilot-hub` 工作流引用钉至 `6670ce8`（PR `#572`）。**
+
 ## [0.109.0] - 2026-12-15
 
 ### 新增与能力演进
