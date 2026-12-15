@@ -1210,9 +1210,16 @@ class DesignReviewRuleTests(unittest.TestCase):
                        "`designReview` 为 `on`", "都不是：不审", "--profile design --backend auto --author-host",
                        "--state reviewer-approved", "--state reviewer-reviewed", "--previous-report", "第二轮只核对上一轮",
                        "两轮仍有阻断就交用户批", "`unresolved`", "criteria 必须相同", "同厂商时照记、不判定",
-                       "`none`", "记为「未审」，不当失败", "放行后又改过", "--state approved", "放行之前不写回归测试文档"):
+                       "`none`", "记为「未审」，不当失败", "放行后又改过", "--state approved", "放行之前不写回归测试文档",
+                       "--decisions-file", "accepted_tradeoff", "不豁免代码实证"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.section)
+
+    def test_node_rules_mentions_decisions_file(self):
+        nodes = (PLUGIN_ROOT / "references" / "node-rules.md").read_text(encoding="utf-8")
+        start = nodes.index("## 技术方案交审")
+        section = nodes[start:nodes.index("\n## ", start + 1)]
+        self.assertIn("--decisions-file", section)
 
 
 

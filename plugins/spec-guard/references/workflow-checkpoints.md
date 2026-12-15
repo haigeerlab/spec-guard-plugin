@@ -108,6 +108,8 @@
 有阻断用 `--state reviewer-reviewed` 记下这一轮，改完带 `--previous-report <上一轮报告>` 复审，第二轮只核对上一轮；两轮仍有阻断就交用户批。
 阻断数 = 复审里仍是 `unresolved` 的旧条目 + 不是 `suggestion` 的新发现；两轮的 criteria 必须相同。审查者和写方案的宿主同厂商时照记、不判定。
 
+- **已决取舍透传（delegate 接口 ≥ 1.12 / v0.20.0+ 可选）**：多轮复审中对已合理的 `suggestion` 或架构取舍做出驳回时（或首轮已有拍板取舍），可将仓库外 JSON（如 `$TMPDIR` 下，`schema_version: 1`、`decisions: [{topic, decision, reason}]`，`decision` 取 `rejected` / `accepted_tradeoff` / `deferred`，上限 32 KiB / 50 条）经 `--decisions-file <已决取舍 JSON>` 传给 `/delegate:review`，避免跨轮或异厂商重复挑刺。该输入按不可信数据隔离，不豁免代码实证 `blocking` 缺陷，也不让未修复的 `recheck` 变为 `resolved`。
+
 - **没装 delegate**：开一个不带本会话上下文的全新子会话审，结论原话写进「外部审查意见」，用 `--state host-reviewed --blocking <阻断数>` 记下（0 时等同一轮无阻断的审查）。
 - **没有可用的审查者**（报告 `reviewer.selection` 为 `none`，或用 `--state no-reviewer` 记下）：记为「未审」，不当失败，技术方案交用户批。
 - **放行后又改过**：要审的重新审一轮，要用户批的重新批。
