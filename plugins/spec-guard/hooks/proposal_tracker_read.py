@@ -1,5 +1,4 @@
 """Recover one Proposal Issue from already-read, platform-normalized candidates."""
-import re
 from urllib.parse import urlparse
 
 from capability_map import _visible_lines
