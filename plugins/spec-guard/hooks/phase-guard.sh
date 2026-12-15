@@ -452,9 +452,8 @@ has_ledger() {  # $1=目录，默认当前目录
 # 是否都没有激活信号与指向文件；拿得准都没有时返回 0，调用方直接静默退出。bash 的 read 从管道逐字节读，大输入很慢，
 # 所以只读前 64KB（RAW_MORE=1 表示后面还有，包括 1 秒内没读完）：没读完、cwd 不是不含转义的普通字符串、或出现不止一次，都算拿不准
 # （返回 1），交给 python3 照旧解析。拿得准只有账本时也返回 1，并设 PRE_LEDGER=1，留给调用方再判一次。
-inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活则设 PRE_TARGET 并返回 0
+inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活则返回 0
   local rest cwd top re='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  PRE_TARGET="$ROOT"
   if has_workflow "$ROOT" || has_link "$ROOT"; then return 1; fi
   [ -z "$RAW_MORE" ] || return 1
   ! has_ledger "$ROOT" || PRE_LEDGER=1
@@ -466,7 +465,6 @@ inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活�
   { [ -n "$cwd" ] && [ -d "$cwd" ] && top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; } ||
     { [ -z "$PRE_LEDGER" ]; return; }
   if has_workflow "$top" || has_link "$top"; then PRE_LEDGER=""; return 1; fi
-  PRE_TARGET="$top"
   ! has_ledger "$top" || PRE_LEDGER=1
   [ -z "$PRE_LEDGER" ]
 }
@@ -482,7 +480,7 @@ if [ ! -t 0 ] && command -v python3 >/dev/null 2>&1; then
   # bash 3.2 超时也返回 1 并丢掉已读部分，分不出来，与 0.83.2 只等 1 秒的结果相同。
   IFS= read -r -n 65536 -d '' -t 1 RAW; rc=$?
   if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then RAW_MORE=1; fi
-  PRE_LEDGER="" PRE_TARGET="$ROOT"
+  PRE_LEDGER=""
   if inactive_before_python; then
     exit 0
   fi
@@ -624,7 +622,6 @@ fi
 # python3 在 PATH 上却跑不起来时 emit 自己也会失败；同样不能静默，退回一段手写转义的 JSON。
 # 压缩后（SessionStart）多一句核对提醒：摘要里较早的请求可能已做完；不说“旧指令不是新任务”，压缩前刚下的指令也可能还没进 todo。
 COMPACT_NOTE='Context was just compacted: earlier requests in the summary may already be done; check the todo and the state record before redoing anything, and once checked, carry on with the suggested next step above, if there is one, instead of ending the turn.'
-DIAG_MSG=""
 emit() {
   local out text="$1" mark
   # receipt-hint-on-message：提醒行放在建议下一步之前（没有建议下一步时放在末尾）。
@@ -681,7 +678,6 @@ if [ -n "$LINKED" ]; then
   esac
   if [ -n "$LINK_BAD" ]; then
     [ -z "$FRESH" ] || exit 0
-    DIAG_MSG=1
     emit "## spec-guard local workflow
 
 spec-guard: 本目录有指向文件 \`.agent/spec-guard-link.json\`，但${LINK_BAD}，本轮没有阶段注入。${LINK_FIX}"
@@ -778,7 +774,6 @@ done
 
 # 能力图存在却读不了是读取故障，不是能力图的状态：不论有没有模块 spec 都报 UNKNOWN（与 module_stage 同一行）。
 if [ -e spec/CAPABILITY-MAP.md ] && { [ ! -f spec/CAPABILITY-MAP.md ] || [ ! -r spec/CAPABILITY-MAP.md ]; }; then
-  DIAG_MSG=1
   if [ ! -f spec/CAPABILITY-MAP.md ]; then REASON="not a regular file"; else REASON="no read permission"; fi
   if [ -n "$ZH" ]; then
     if [ ! -f spec/CAPABILITY-MAP.md ]; then REASON="不是普通文件"; else REASON="没有读取权限"; fi
@@ -928,7 +923,6 @@ if STAGE="$(python3 "$HOOKDIR/module_stage.py" . ${HOST:+--host "$HOST"} --state
 ${STAGE}" ;;
   esac
 elif [ -n "$ZH" ]; then
-  DIAG_MSG=1
   emit "${HEADER}
 
 当前阶段: **UNKNOWN**
@@ -936,7 +930,6 @@ elif [ -n "$ZH" ]; then
 - 模块 Spec: ${SPECS}
 - 没能算出模块阶段；运行 ${VERIFY_CMD} 查看详情。"
 else
-  DIAG_MSG=1
   emit "${HEADER}
 
 Current stage: **UNKNOWN**
