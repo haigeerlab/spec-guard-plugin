@@ -180,7 +180,7 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 - 接管模块越界检查：`module_scope.py check --module <id> --format json`。
 - `autonomyTier`、`moduleAutonomy`：已退役，只可 `unset`（或用 `hooks/migrate_convention.py` 一键清理）。
 - `workflow`：`off`（停用形态 B 注入，覆盖历史块与 `state.json`）、`strict`（默认）或 `lite`（无阻塞轻量模式）；轻量状态快照与交付检查：`python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json`、`python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json`。
-- `skillBridge`：`auto`（默认，形态 A Spot + 形态 B Pipeline）、`pipeline-only` 或 `off`；环境变量 `SPEC_GUARD_SKILL_BRIDGE` 优先。
+- `skillBridge`：已退役兼容保留键（保留解析不报错，不再触发跨宿主融合或每轮关键词注入）。
 - `reuseMap`：`on`（默认，在 `NEEDS_DESIGN` / `BUILDING` 状态切换后的完整提示末尾延迟附带只读代码库复用地图）或 `off`（停用扫描与注入）。
 
 设置或取消先预览，确认后才加 `--confirm`（详细规则与兼容性见详表）：
@@ -314,32 +314,3 @@ python3 "$ROOT/hooks/history-migration.py" preview "$PROJECT"
 ```
 
 历史快照与旧 state 是证据，不是恢复旧 tracker 工作流的授权。
-
-## learned-tools
-
-管理本机学习档案（`~/.spec-guard/learned-tools/tools.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:learned-tools`）：`list` 与 `audit` 为只读；其余操作默认仅预览，取得用户确认后再加 `--confirm` 原子写盘并读回核对（`prune --confirm` 须绑定预览 `--ids`，且绝不删磁盘上的用户资产）：
-
-```bash
-python3 -B "$ROOT/hooks/learned_tools.py" list [--status <all|adopted|dismissed>] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" adopt --id <id> --domain <domain> --kind <cli|skill|mcp|plugin> --tool <tool> --trigger <词> [--note <说明>] [--confirm] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" dismiss --id <id> --domain <domain> --trigger <词> [--kind <cli|skill|mcp|plugin>] [--tool <tool>] [--days <0..365>] [--note <说明>] [--confirm] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" remove --id <id> [--confirm] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" reset [--confirm] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" touch --id <id> [--confirm] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" audit [--host <claude|codex|agy|auto>] [--project <路径>] [--stale-days <天数>] [--json]
-python3 -B "$ROOT/hooks/learned_tools.py" prune [--category <missing-tool|stale|expired-dismiss|overlap>] [--ids <id1,id2>] [--stale-days <天数>] [--host <claude|codex|agy|auto>] [--project <路径>] [--confirm] [--json]
-```
-
-## distill
-
-管理本机沉淀轨迹账本与 4+1 级分流（`~/.spec-guard/pattern-journal/journal.json`，不写入业务仓库，兼容 Claude 侧 `/spec-guard:distill`）：`list` 与 `plan` 只读；其余写入操作默认仅预览，经用户明确确认后再追加 `--confirm`：
-
-```bash
-python3 -B "$ROOT/hooks/pattern_journal.py" list [--status <all|candidate|distilled|dismissed>] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" plan [--id <id>] [--level <kb|sop|skill|script|mcp-proposal>] [--summary <摘要>] [--host <claude|codex|agy|auto>] [--project <路径>] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" record --id <id> --signal <repeat|workaround|correction> --summary <摘要> --trigger <词> [--level <kb|sop|skill|script|mcp-proposal>] [--confirm] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" mark-distilled --id <id> --level <kb|sop|skill|script|mcp-proposal> [--artifact <引用>] [--register-tool --domain <域> --kind <cli|skill|mcp|plugin> --tool <工具> [--tool-id <tid>] [--trigger <词>] [--note <说明>]] [--confirm] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" dismiss --id <id> [--days <0..365>] [--confirm] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" remove --id <id> [--confirm] [--json]
-python3 -B "$ROOT/hooks/pattern_journal.py" reset [--confirm] [--json]
-```

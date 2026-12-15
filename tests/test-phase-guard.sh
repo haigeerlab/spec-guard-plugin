@@ -1879,20 +1879,19 @@ done
 }
 
 part_17() {
-# delegate-review-hint：装了 delegate 时，三个检查点多一行外部审查提示；记录过、拒绝过或没装时不出现。
+# delegate-review-hint (retired): installing delegate no longer adds per-prompt external review probing lines.
 dr="$WORK/delegate-review"
 mkdir -p "$dr/spec" "$dr/tasks/alpha" "$dr/.agent"
 printf '%s\n' '<!-- BEGIN:agent-skills-convention -->' > "$dr/CLAUDE.md"
 printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on |' '|---|---|---|' \
   '| alpha | x | — |' '' 'Build order: alpha' > "$dr/spec/CAPABILITY-MAP.md"
 ch="$WORK/claude-home"; xh="$WORK/codex-home"
-mkdir -p "$ch/plugins" "$xh/plugins/cache/dm/delegate/0.5.2"  # 真实安装总有版本目录（delegate-interface-check）
+mkdir -p "$ch/plugins" "$xh/plugins/cache/dm/delegate/0.5.2"
 printf '%s\n' '{"version": 2, "plugins": {"delegate@dm": [{"scope": "user", "installPath": "/x"}]}}' \
   > "$ch/plugins/installed_plugins.json"
 printf '%s\n' '{"enabledPlugins": {"delegate@dm": true}}' > "$ch/settings.json"
 printf '%s\n' '[plugins."delegate@dm"]' 'enabled = true' > "$xh/config.toml"
 PENDING='<!-- spec-guard: review pending -->'
-DECLINED='<!-- spec-guard: external-review declined -->'
 LINE='- External review (from delegate, installed): if this'
 spec_md() { printf '# Spec: alpha\n\n%s\n正文\n%s\n' "$1" "${2:-}" > "$dr/spec/alpha.md"; }
 approve() { python3 -B -c '
@@ -1905,73 +1904,25 @@ path.write_text(text.replace(REVIEW_PENDING, review_approved_line(review_digest(
 ' "$HOOKDIR" "$1"; }
 ctx() { run "$dr" | context_of; }
 on() { SG_CLAUDE_HOME="$ch" SG_CODEX_HOME="$xh" ctx; }
-is() { case "$out" in *"$2"*) ;; *) fail "$1: 缺少「$2」
-$out" ;; esac; echo "  ✅ $1"; PASS=$((PASS + 1)); }
 isnt() { case "$out" in *"$2"*) fail "$1: 不该出现「$2」
 $out" ;; esac; echo "  ✅ $1"; PASS=$((PASS + 1)); }
 
-# Spec 交审
 spec_md "$PENDING"
-out="$(ctx)"; isnt "没装 delegate：Spec 待审不出提示" "$LINE"
-plain="$out"
-out="$(on)"
-is "装了：Spec 待审出现提示" "$LINE Spec deserves"
-is "装了：默认按 Claude 写入口与 doctor" 'propose `/delegate:review` (whether it can run is decided by `/delegate:doctor`)'
-is "装了：Spec 交审记在 Spec 里" 'in `spec/alpha.md`, or add `<!-- spec-guard: external-review declined -->` there'
-is "装了：只作参考" "Findings are advisory, not the user's approval."
-[ "$(printf '%s\n' "$out" | grep -v "^$LINE")" = "$plain" ] || fail "装了：除提示行外应与没装时逐字相同"
-echo "  ✅ 装了：除提示行外逐字相同"; PASS=$((PASS + 1))
-out="$(SG_HOST=claude on)"
-is "Claude 宿主：只写斜杠入口" 'propose `/delegate:review` (whether it can run is decided by `/delegate:doctor`)'
-out="$(SG_HOST=codex on)"
-is "Codex 宿主：写技能入口" "propose \`delegate:delegate-routing\` (whether it can run is decided by delegate's own doctor check)"
-isnt "Codex 宿主：没有斜杠入口" '/delegate:'
-out="$(SG_HOST=codex SG_CLAUDE_HOME="$ch" ctx)"
-isnt "Codex 宿主只认 Codex 记录" "$LINE"
-spec_md ''
-out="$(on)"; is "无标记 NEEDS_PLAN 也算 Spec 交审" "$LINE Spec deserves"
-spec_md "$PENDING" $'## 外部审查意见\n\n- delegate（codex）：completed，review_outcome=findings，2 条'
-out="$(on)"; isnt "Spec 里已有记录：不再提示" "$LINE"
-spec_md "$PENDING" '## 外部审查意见'
-out="$(on)"; is "小节为空：仍提示" "$LINE"
-spec_md "$PENDING" $'## External review\n- recorded'
-out="$(on)"; isnt "英文标题的记录也认" "$LINE"
-spec_md "$PENDING" "$DECLINED"
-out="$(on)"; isnt "Spec 里有拒绝标记：不再提示" "$LINE"
-spec_md "$PENDING"; approve "$dr/spec/alpha.md"
-out="$(on)"; isnt "Spec 已批准、还没 Plan：不是检查点" "$LINE"
+plain="$(ctx)"
+out="$(on)"; isnt "装了 delegate 也不在每轮提示注入外部审查行" "$LINE"
+[ "$out" = "$plain" ] || fail "装与未装 delegate 在 Spec 阶段输出应逐字相同"
+echo "  ✅ 装与未装 delegate 输出逐字相同"; PASS=$((PASS + 1))
 
-# Plan 交审与最终验收
+out="$(SG_HOST=claude on)"; isnt "Claude 宿主不出外部审查行" '/delegate:'
+out="$(SG_HOST=codex on)"; isnt "Codex 宿主不出外部审查行" 'delegate:delegate-routing'
+
+approve "$dr/spec/alpha.md"
 printf '# Plan\n\n%s\n' "$PENDING" > "$dr/tasks/alpha/plan.md"
 printf '%s\n' '- [ ] Task 1' '- [ ] Checkpoint 1（gate）：最终验收' > "$dr/tasks/alpha/todo.md"
-out="$(on)"
-is "Plan 待审出现提示" "$LINE Plan deserves"
-is "Plan 交审记在 todo 里" 'in `tasks/alpha/todo.md`'
+out="$(on)"; isnt "Plan 待审不出外部审查行" "$LINE"
 approve "$dr/tasks/alpha/plan.md"
-out="$(on)"; isnt "构建中段不提示" "$LINE"
 printf '%s\n' '- [x] Task 1' '- [ ] Checkpoint 1（gate）：最终验收' > "$dr/tasks/alpha/todo.md"
-out="$(on)"; is "最终验收出现提示" "$LINE final acceptance deserves"
-out="$(ctx)"; isnt "最终验收没装：不提示" "$LINE"
-printf '%s\n' '- [x] Task 1' '- [ ] Checkpoint 1（gate）：最终验收' '' "$DECLINED" > "$dr/tasks/alpha/todo.md"
-out="$(on)"; isnt "todo 里有拒绝标记：不再提示" "$LINE"
-printf '%s\n' '- [x] Task 1' '- [ ] Checkpoint 1（gate）：最终验收' > "$dr/tasks/alpha/todo.md"
-printf '\n## 外部审查意见\n- 已审\n' >> "$dr/spec/alpha.md"
-out="$(on)"; isnt "Spec 里记录过：之后的检查点也不再提示（每模块一次）" "$LINE"
-
-# delegate-interface-check：按 delegate 安装目录里的 interface.json 校验版本，Claude 侧命令名取自文件。
-rm -rf "$dr/tasks/alpha"; spec_md "$PENDING"
-before="$(SG_HOST=claude on)"
-dg="$WORK/delegate-root"; mkdir -p "$dg"
-printf '{"version": 2, "plugins": {"delegate@dm": [{"scope": "user", "installPath": "%s"}]}}\n' "$dg" \
-  > "$ch/plugins/installed_plugins.json"
-out="$(SG_HOST=claude on)"
-[ "$out" = "$before" ] || fail "没有 interface.json：输出应与改动前逐字相同"
-echo "  ✅ 没有 interface.json：输出逐字不变"; PASS=$((PASS + 1))
-printf '%s\n' '{"interface": "1.0", "review": {"command": "/delegate:review-two"}, "doctor": {"command": "/delegate:doctor"}}' \
-  > "$dg/interface.json"
-out="$(SG_HOST=claude on)"; is "interface 1.0：命令名取自文件" 'propose `/delegate:review-two` (whether it can run is decided by `/delegate:doctor`)'
-printf '%s\n' '{"interface": "2.0", "review": {"command": "/delegate:review"}}' > "$dg/interface.json"
-out="$(SG_HOST=claude on)"; isnt "interface 2.0：主版本不兼容，不出提示" "$LINE"
+out="$(on)"; isnt "最终验收不出外部审查行" "$LINE"
 }
 
 part_18() {
@@ -2099,10 +2050,8 @@ zch="$WORK/zh-claude-home"; mkdir -p "$zch/plugins"
 printf '%s\n' '{"version": 2, "plugins": {"delegate@dm": [{"scope": "user", "installPath": "/x"}]}}' \
   > "$zch/plugins/installed_plugins.json"
 printf '%s\n' '{"enabledPlugins": {"delegate@dm": true}}' > "$zch/settings.json"
-SG_HOST=claude SG_CLAUDE_HOME="$zch" zh_check "zh-CN：外部审查行" "$zd" \
-  +"- 外部审查（delegate，已安装）: 如果这份 Spec 值得另一个 agent 做一次只读复核" \
-  +"可以提议用 \`/delegate:review\`（能不能运行由 \`/delegate:doctor\` 判定）；用户同意后才启动。" \
-  +"\`<!-- spec-guard: external-review declined -->\`" "${ENGLISH_ONLY[@]}"
+SG_HOST=claude SG_CLAUDE_HOME="$zch" zh_check "zh-CN：装有 delegate 也不再注入外部审查行" "$zd" \
+  -"- 外部审查（delegate，已安装）" -"propose" "${ENGLISH_ONLY[@]}"
 
 # phase-guard.sh 自己输出的几句（MAP_ONLY、读不到能力图、阶段算不出来、关联项目、压缩后提醒）。
 zo="$WORK/zh-maponly"; lang_project "$zo" zh-CN; map "$zo"
@@ -3138,23 +3087,10 @@ sb_run() {  # $1=项目目录 $2=stdin_json $3=claude_home(默认$SB_CLAUDE) $4.
     CLAUDE_PROJECT_DIR="$root" /bin/bash "$HOOKDIR/phase-guard.sh" "$@" <<<"$input"
 }
 
-# 1. Inactive project (Form A only): high-confidence Spot triggers; missing agent-skills / disabled / SessionStart stay silent
+# 1. Inactive project: zero Spot injection & zero python3 launches even when agent-skills is installed
 INACT="$WORK/sb-inactive"
 mkdir -p "$INACT"
-SPOT_PROMPT='{"session_id":"s1","prompt":"单测报错了，帮忙定位根因并修掉"}'
-out="$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")"
-grep -F 'debugging-and-error-recovery' >/dev/null <<<"$out" &&
-  grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out" ||
-  fail "未启用项目高置信 Spot 应注入技能与指纹: $out"
-[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$WORK/no-claude-home")" ] || fail "未装 agent-skills 时未启用项目应静默"
-[ -z "$(SG_BRIDGE=off sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "SPEC_GUARD_SKILL_BRIDGE=off 应静默"
-[ -z "$(SG_BRIDGE=pipeline-only sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "pipeline-only 应静默"
-[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" SessionStart)" ] || fail "非形态 B 项目 SessionStart 应静默"
-mkdir -p "$INACT/.agent"
-printf '%s\n' '{"version":1,"skillBridge":"off"}' > "$INACT/.agent/config.json"
-[ -z "$(sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail ".agent/config.json skillBridge=off 应静默"
-
-# Zero extra python3 launches when disabled, SessionStart, short prompt, or agent-skills missing
+SPOT_PROMPT='{"session_id":"s1","prompt":"单测报错了，帮忙定位根因并修掉，上下文占用太大"}'
 PY_SHIM="$WORK/py-shim"; PY_CNT="$WORK/py-count"; mkdir -p "$PY_SHIM"
 REAL_PY="$(command -v python3)"
 cat > "$PY_SHIM/python3" <<SHIM
@@ -3169,27 +3105,20 @@ check_py_cnt() {
   [ "$got" -eq "$expect" ] || fail "$label 期望 python3 启动 $expect 次，实际 $got 次"
   rm -f "$PY_CNT"
 }
-PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
-check_py_cnt "config skillBridge=off" 0
-out_env_auto="$(SG_BRIDGE=" Auto " sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")"
-grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_env_auto" ||
-  fail "SPEC_GUARD_SKILL_BRIDGE= Auto 应覆盖项目配置 skillBridge=off: $out_env_auto"
-rm -rf "$INACT/.agent"
-out_uni_prompt="$(sb_run "$INACT" '{"\u0070rompt":"单测报错了，帮忙定位根因并修掉"}' "$SB_CLAUDE")"
-grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_uni_prompt" ||
-  fail "Unicode 转义 \\u0070rompt 应触发 Spot: $out_uni_prompt"
-mkdir -p "$WORK/empty-skills-dir/unrelated"
-PATH="$PY_SHIM:$PATH" AGENTS_SKILLS_DIR="$WORK/empty-skills-dir" sb_run "$INACT" "$SPOT_PROMPT" "$WORK/no-claude-home" >/dev/null
-check_py_cnt "未装 agent-skills（含无关空目录）" 0
-PATH="$PY_SHIM:$PATH" SG_BRIDGE=off sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
-check_py_cnt "SPEC_GUARD_SKILL_BRIDGE=off" 0
-PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" SessionStart >/dev/null
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "未启用项目不应有输出"
+check_py_cnt "未启用项目含长关键词" 0
+[ -z "$(PATH="$PY_SHIM:$PATH" SG_BRIDGE=auto sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "SPEC_GUARD_SKILL_BRIDGE=auto 也不得误触发"
+check_py_cnt "SPEC_GUARD_SKILL_BRIDGE=auto" 0
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$INACT" '{"\u0070rompt":"单测报错了，帮忙定位根因并修掉"}' "$SB_CLAUDE")" ] || fail "Unicode 转义不得误触发"
+check_py_cnt "Unicode 转义" 0
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" SessionStart)" ] || fail "非形态 B SessionStart 应静默"
 check_py_cnt "非形态 B SessionStart" 0
-PATH="$PY_SHIM:$PATH" sb_run "$INACT" '{"prompt":"hi"}' "$SB_CLAUDE" >/dev/null
-check_py_cnt "短输入" 0
-PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE" >/dev/null
-check_py_cnt "高置信 Spot 命中" 1
-echo "  ✅ 形态 A 未启用项目 Spot 触发与多维禁用/缺失 0 Python 启动"; PASS=$((PASS + 1))
+mkdir -p "$INACT/.agent"
+printf '%s\n' '{"version":1,"skillBridge":"off"}' > "$INACT/.agent/config.json"
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$INACT" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "带兼容 skillBridge 字段仍应静默"
+check_py_cnt "兼容 skillBridge 字段" 0
+rm -rf "$INACT/.agent"
+echo "  ✅ 未启用项目日常/关键词/上下文提示词 0 注入且 0 Python 启动"; PASS=$((PASS + 1))
 
 # Multiline valid workflow JSON ("workflow"\n : "strict") and Unicode-escaped JSON also activate Form B; FIFO config never hangs
 WF_ML="$WORK/wf-ml"; mkdir -p "$WF_ML/.agent"
@@ -3230,10 +3159,9 @@ printf '%s\n' '{"version":1,"workflow":"off"}' > "$WF_OFF/.agent/config.json"
 PATH="$PY_SHIM:$PATH" sb_run "$WF_OFF" '{"prompt":"hi"}' "$SB_CLAUDE" >/dev/null
 check_py_cnt "workflow=off 短输入" 0
 PATH="$PY_SHIM:$PATH" sb_run "$WF_OFF" "$SPOT_PROMPT" "$WORK/no-claude-home" >/dev/null
-check_py_cnt "workflow=off 未装 agent-skills" 0
-out_off_spot="$(sb_run "$WF_OFF" "$SPOT_PROMPT" "$SB_CLAUDE")"
-grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$out_off_spot" ||
-  fail "workflow=off 停用形态 B 后仍应保留形态 A Spot 注入: $out_off_spot"
+check_py_cnt "workflow=off 含关键词（未装 agent-skills）" 0
+[ -z "$(PATH="$PY_SHIM:$PATH" sb_run "$WF_OFF" "$SPOT_PROMPT" "$SB_CLAUDE")" ] || fail "workflow=off 停用后应完全静默（不再注入 Spot）"
+check_py_cnt "workflow=off 含关键词（已装 agent-skills）" 0
 
 SES_OFF="$WORK/ses-link-off"; mkdir -p "$SES_OFF/.agent"
 printf '{"version":1,"project":"%s"}\n' "$WF_OFF" > "$SES_OFF/.agent/spec-guard-link.json"
@@ -3317,7 +3245,7 @@ grep -F 'python3' >/dev/null <<<"$(raw_of <<<"$out_exp_nopy")" \
   || fail "指数版本号 0.1e1 + workflow=strict 无论有无 Python 均应激活"
 echo "  ✅ 无 Python 分支多行、嵌套优先、Unicode 转义、指数版本号 workflow=strict|off 与字符串换行校验对齐"; PASS=$((PASS + 1))
 
-# 3. Active Form B project: same-turn Pipeline + Spot deduplication & 4-turn transcript cooldown + compaction reset
+# 3. Active Form B project: builds normally with zero `- Skill:` and zero `<!-- sg-spot:` noise
 DUAL="$WORK/dual-proj"
 mkdir -p "$DUAL/.agent" "$DUAL/spec" "$DUAL/tasks/alpha"
 printf '%s\n' '{"version":1,"workflow":"strict","artifactLanguage":"zh-CN"}' > "$DUAL/.agent/config.json"
@@ -3332,34 +3260,16 @@ out_dual="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
 python3 -B -c '
 import json, sys
 ctx = json.loads(sys.stdin.read())["hookSpecificOutput"]["additionalContext"]
-assert "- Skill：" in ctx and "test-driven-development" in ctx, ctx
-assert "<!-- sg-spot: debugging-and-error-recovery -->" in ctx, ctx
-assert ctx.count("test-driven-development") == 1, ctx
-' <<<"$out_dual" || fail "双轨同轮应保留 Pipeline tdd 仅追加去重后的 debugging-and-error-recovery: $out_dual"
+assert "当前阶段: **BUILDING**" in ctx, ctx
+assert "- Skill：" not in ctx, ctx
+assert "<!-- sg-spot:" not in ctx, ctx
+' <<<"$out_dual" || fail "形态 B 仅保留阶段提示且零 sg-spot / - Skill 注入: $out_dual"
+echo "  ✅ 形态 B 保持零 sg-spot 与零跨宿主 Skill 探测"; PASS=$((PASS + 1))
 
-# Write injected sg-spot into transcript -> suppressed in next turn; compaction resets it
-python3 -B -c '
-import json, sys
-ctx = json.loads(sys.stdin.read())["hookSpecificOutput"]["additionalContext"]
-rec = {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [ctx]}}
-open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(rec) + "\n")
-' "$TR" <<<"$out_dual"
-out_cd="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
-case "$out_cd" in
-  *'<!-- sg-spot:'*) fail "冷却窗内不应重复注入 sg-spot: $out_cd" ;;
-esac
-printf '%s\n' '{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":100,"postTokens":10}}' >> "$TR"
-out_after_cmp="$(sb_run "$DUAL" "$DUAL_IN" "$SB_CLAUDE")"
-ctx_after_cmp="$(raw_of <<<"$out_after_cmp")"
-grep -F '<!-- sg-spot: debugging-and-error-recovery -->' >/dev/null <<<"$ctx_after_cmp" ||
-  fail "压缩边界后 Spot 冷却应复位: $ctx_after_cmp"
-echo "  ✅ 形态 B 双轨同轮去重、4 轮冷却去重与压缩复位"; PASS=$((PASS + 1))
-
-# 4. Cold-start plugin copy produces zero __pycache__ on both Form A & Form B runs
+# 4. Cold-start plugin copy produces zero __pycache__ on both inactive & active runs
 PLUG_COPY="$WORK/pg-cold-copy"
-mkdir -p "$PLUG_COPY/hooks" "$PLUG_COPY/registry"
+mkdir -p "$PLUG_COPY/hooks"
 cp "$HOOKDIR/"*.py "$HOOKDIR/"*.sh "$PLUG_COPY/hooks/"
-cp -R "$HOOKDIR/../registry/"* "$PLUG_COPY/registry/"
 find "$PLUG_COPY" -name "__pycache__" -exec rm -rf {} +
 env -u CLAUDE_CODE_SESSION_ATTENDED -u PLUGIN_ROOT -u SPEC_GUARD_HOST -u SPEC_GUARD_SKILL_BRIDGE \
   SPEC_GUARD_HOST=claude CLAUDE_CONFIG_DIR="$SB_CLAUDE" CODEX_HOME="$SB_CODEX" \

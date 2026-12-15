@@ -22,7 +22,6 @@ import zlib
 from capability_map import MODULE_ID, MapError, _visible_lines, parse_map
 from checkout_role import role as checkout_role_of
 from project_config import STRUCTURAL, load as load_config
-from sibling_plugins import delegate_review_entry
 import usage_draft
 
 # formal-deferral: the one deferred-item criterion.  What follows an unchecked box: the 延期/Deferred prefix, an item
@@ -1468,15 +1467,8 @@ def skill_position(root: Path, module: str | None, stage: str) -> str | None:
 
 
 def skill_line(root: Path, module: str | None, stage: str, zh: bool, host: str | None = None) -> str:
-    """skill-bridge-hooks: compute the host- and install-aware `- Skill:` line via skill_router.route_pipeline."""
-    position = skill_position(root, module, stage)
-    if position is None:
-        return ""
-    import skill_router
-    resolved_host = skill_router.resolve_host(host)
-    catalog, profiles = skill_router.load_registry()
-    env_snapshot = skill_router.probe_environment(root, resolved_host)
-    return skill_router.route_pipeline(position, resolved_host, env_snapshot, catalog, profiles, zh=zh)["line"]
+    """skill-bridge retired: resident host skill injection no longer probes external plugin registries."""
+    return ""
 
 
 def skill_reminder_line(root: Path, module: str | None, stage: str, zh: bool) -> tuple:
@@ -2670,36 +2662,8 @@ def external_review_state(root: Path, module: str) -> str | None:
 
 def external_review_hint(root: Path, module: str, stage: str, spec: str, plan: str, host: str | None,
                          zh: bool = False) -> str:
-    """The optional line proposing a read-only review by delegate at a review checkpoint; empty when not due.
-
-    Fixed wording and the validated module id only.  The plugin records are read only at a checkpoint.
-    """
-    if stage in BEFORE_PLAN and spec in ("pending", "none"):
-        what, where = "Spec", "spec/%s.md" % module
-    elif stage == "BUILDING" and plan == "pending":
-        what, where = "Plan", "tasks/%s/todo.md" % module
-    elif stage == "BUILDING" and at_final_gate(root, module):
-        what, where = "final acceptance", "tasks/%s/todo.md" % module
-    else:
-        return ""
-    if external_review_state(root, module) != "none":
-        return ""
-    entry = delegate_review_entry(root, host)
-    if entry is None:
-        return ""
-    if zh:
-        return ("- 外部审查（delegate，已安装）: 如果%s值得另一个 agent 做一次只读复核（跨模块、有取舍、不可逆、信息缺失、"
-                "接口提案、任务很多），可以提议用 %s；用户同意后才启动。审查结论只作参考，不算用户的批准。把结论记在 `%s` 的 "
-                "`## 外部审查意见`（或 `## External review`）小节下；用户不需要时，在那里加上 `%s`。两者有其一，"
-                "这个模块就不再出这一行。"
-                % ({"Spec": "这份 Spec ", "Plan": "这份 Plan "}.get(what, "这次最终验收"),
-                   COMMANDS_ZH[host]["delegate-review"] % entry, where, EXTERNAL_REVIEW_DECLINED))
-    return ("- External review (from delegate, installed): if this %s deserves a second agent's read-only review "
-            "(cross-module, trade-offs, irreversible, missing information, an interface proposal, many tasks), you "
-            "may propose %s; start it only after the user agrees. Findings are advisory, not the user's approval. "
-            "Record them under `## External review` in `%s`, or add `%s` there if the user "
-            "declines; either one stops this line for the module."
-            % (what, COMMANDS[host]["delegate-review"] % entry, where, EXTERNAL_REVIEW_DECLINED))
+    """External-review cross-plugin host probing retired to avoid per-prompt plugin scans."""
+    return ""
 
 
 def documentation_baseline_present(root: Path) -> bool:

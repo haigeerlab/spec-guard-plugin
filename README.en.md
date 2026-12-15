@@ -139,8 +139,7 @@ Self-check:
 
 - `/spec-guard:phase` shows the same stage information;
 - `/spec-guard:verify-artifacts` should report every check as passed;
-- `/spec-guard:skill-bridge` reports `agent-skills`, MCP readiness, core sensory tools (`user-browser`, `browser-devtools`, `desktop-control`, `browser-preview`, `docs-lookup`), local learned-tools health, and pattern-journal status across hosts; standalone sensory, anti-bloat domain sensing (`CLI -> disabled MCP -> official marketplace/open-source`), and scarce 4+1 distillation (`/spec-guard:distill`, routing KB items to `kb:save` when installed and enabled, or previewing a local Markdown draft when absent/disabled) also work without `agent-skills`, with preferences and pruning managed via `/spec-guard:learned-tools`;
-- In a project where setup has not been run, the hook stays silent except when a high-confidence spot skill or sensory tool intent matches. That is expected.
+- In a project where setup has not been run, the hook stays silent with zero noise during ordinary prompts. That is expected.
 
 ## Update and uninstall
 
@@ -290,7 +289,7 @@ version, the exit codes and what each value means, so a reader can check the int
 - **What it reads**:
   - At the start of every turn the hook reads only this project's capability map, module Specs, plans, todos, the
     settings under `.agent/` and local git refs (it never fetches); on full non-quiet `NEEDS_DESIGN` / `BUILDING` turns when `reuseMap` is enabled (default `"on"`), it also extracts allowlisted top-level source symbols into a compact reuse map (`<=2000` chars, `<=1.5s` fail-open) alongside the lean implementation guard.
-  - At review checkpoints or on-demand skill/sensing/doctor turns, it also reads this machine's plugin & MCP records, the local learned-tools store `~/.spec-guard/learned-tools/tools.json`, and the pattern journal `~/.spec-guard/pattern-journal/journal.json` (overridable via `SPEC_GUARD_STATE_DIR`).
+  - At checkpoints or post-compaction turns, it reads only the local project records above (without scanning machine-wide host plugin lists on every prompt).
   - From the session transcript the host provides it reads only the tail: the latest usage numbers (to suggest
     freeing context at a module boundary), the state code of its own last injection (one line when nothing changed)
     and compaction markers; on Codex it also reads the first record to tell an unattended run. It does not read the
@@ -300,8 +299,8 @@ version, the exit codes and what each value means, so a reader can check the int
   - A project with only the ledger and no convention still gets the ledger reminders at session start, after a clear
     or a compaction, and when another session's message arrives.
 - **What it writes**: the hook writes no files. Commands write only after you have seen a preview and confirmed (`--confirm`):
-  `spec/`, `tasks/`, `.agent/` and the convention block in `CLAUDE.md`／`AGENTS.md` inside the project; machine state
-  (including learned tools and pattern journal) goes to `~/.spec-guard/` (move it with `SPEC_GUARD_STATE_DIR`; never inside a git repository).
+  `spec/`, `tasks/`, `.agent/` and the convention block in `CLAUDE.md`／`AGENTS.md` inside the project; machine runtime state
+  goes to `~/.spec-guard/` (move it with `SPEC_GUARD_STATE_DIR`; never inside a git repository).
 - **When it goes online**: only when you explicitly use one of these. Proposal commands, `ticket` with GitHub/GitLab,
   and archiving, restoring or handing over local tickets reach GitHub／GitLab through your local `gh`／`glab` and
   `git ls-remote`／`git fetch`, using the logins those tools already have; enabling the local ticket ledger installs
