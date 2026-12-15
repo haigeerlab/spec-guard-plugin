@@ -416,7 +416,7 @@ def normalise(text):
 
 
 def _short_id(text):
-    """Four hex digits from CRC-32: a display id, not the capability-map fingerprint (hooks/spec-digest.py)."""
+    """Four hex digits from CRC-32: a display id, not a capability-map fingerprint."""
     return "%04x" % (zlib.crc32(text.encode("utf-8")) & 0xFFFF)
 
 

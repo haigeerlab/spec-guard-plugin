@@ -223,6 +223,68 @@ class LiteWorkflowTest(unittest.TestCase):
             self.assertIn("workflow=lite: proceed without review stop", lite_ctx)
             self.assertNotIn("Stop rules (Spec review):", lite_ctx)
 
+    def test_lite_without_capability_map_is_silent_and_hook_summary(self):
+        import io
+        import os
+        import re
+        from contextlib import redirect_stdout
+
+        hook = str(HERE / "phase-guard.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agent").mkdir()
+            (root / ".agent" / "config.json").write_text(
+                json.dumps({"version": 1, "artifactLanguage": "zh-CN", "workflow": "lite"}),
+                encoding="utf-8",
+            )
+            base_env = {k: v for k, v in os.environ.items() if k not in ("PLUGIN_ROOT", "SPEC_GUARD_HOST")}
+            silent = subprocess.run(
+                ["/bin/bash", hook],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={**base_env, "CLAUDE_PROJECT_DIR": str(root)},
+            )
+            self.assertEqual(silent.returncode, 0)
+            self.assertEqual(silent.stdout.strip(), "")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = lite_cli.main(["hook-summary", "--project", str(root), "--host", "agy"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(buf.getvalue(), "")
+
+            (root / "spec").mkdir()
+            (root / "spec" / "CAPABILITY-MAP.md").write_text(MAP_TEXT, encoding="utf-8")
+            map_text, is_brief = lite_cli.hook_summary(root, host="agy", state_extra="loc:main")
+            self.assertFalse(is_brief)
+            self.assertIn("MAP_ONLY", map_text)
+            self.assertIn("workflow=lite", map_text)
+            m = re.search(r"<!-- spec-guard-state: ([0-9a-f]{8}) -->", map_text)
+            self.assertIsNotNone(m)
+
+            brief_map, is_brief_2 = lite_cli.hook_summary(
+                root, host="agy", state_extra="loc:main", last_state=m.group(1)
+            )
+            self.assertTrue(is_brief_2)
+            self.assertTrue(brief_map.startswith("spec-guard: MAP_ONLY"))
+
+            plan_map, _ = lite_cli.hook_summary(root, host="agy", state_extra="loc:main", plan_mode=True)
+            self.assertIn("只读 Plan Mode", plan_map)
+
+            _setup_project(root, "lite")
+            build_text, build_brief = lite_cli.hook_summary(root, host="agy", state_extra="loc:main")
+            self.assertFalse(build_brief)
+            self.assertIn("BUILDING", build_text)
+            m2 = re.search(r"<!-- spec-guard-state: ([0-9a-f]{8}) -->", build_text)
+            self.assertIsNotNone(m2)
+            brief_build, build_brief_2 = lite_cli.hook_summary(
+                root, host="agy", state_extra="loc:main", last_state=m2.group(1)
+            )
+            self.assertTrue(build_brief_2)
+            self.assertTrue(brief_build.startswith("spec-guard: BUILDING"))
+
 
 if __name__ == "__main__":
     unittest.main()

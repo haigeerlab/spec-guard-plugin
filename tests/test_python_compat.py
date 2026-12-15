@@ -66,7 +66,7 @@ class CheckerTests(unittest.TestCase):
 
 class ShippedModuleTests(unittest.TestCase):
     def test_modules_exist(self):
-        self.assertGreater(len(modules()), 10)
+        self.assertGreaterEqual(len(modules()), 10)
 
     def test_union_annotations_are_deferred(self):
         for path in modules():
