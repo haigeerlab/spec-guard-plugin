@@ -1,14 +1,13 @@
 {
   "name": "spec-guard",
   "version": "0.109.0",
-  "description": "多模块 Spec 本地目录约定与只读 Proposal 生命周期。",
+  "description": "多模块 Spec 本地目录约定与轻量阶段守卫。",
   "author": {
     "name": "haigeerlab"
   },
   "keywords": [
     "agent-skills",
     "spec-driven",
-    "proposal",
     "workflow"
   ],
   "homepage": "https://github.com/haigeerlab/spec-guard-plugin"

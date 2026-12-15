@@ -9,22 +9,17 @@ allowed-tools: Bash
 
 ## 执行
 
-**每次都先运行 `--dry-run`，原样展示预览**。这是插件里唯一会删除受管声明块或停用配置的操作；不要自行模拟脚本行为。若用户已带 `--dry-run`，直接用原参数运行脚本，只展示预览并停止，不重复追加该选项。否则用原参数加 `--dry-run` 预览，并记下本次解析出的目标项目路径 `PREVIEWED_PROJECT`。以下命令仅用于**原参数未含 `--dry-run`**的情况：
+**每次都先运行 `--dry-run`，原样展示预览**。这是插件里唯一会删除受管声明块或停用配置的操作；不要自行模拟脚本行为。若用户已带 `--dry-run`，直接用原参数运行脚本，只展示预览并停止，不重复追加该选项。否则用原参数加 `--dry-run` 预览：
 
 ```bash
-FROM="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-PREVIEWED_PROJECT="$(python3 -B "${CLAUDE_PLUGIN_ROOT}/hooks/project_link.py" follow --from "$FROM" --session "${CLAUDE_CODE_SESSION_ID:-}")" || exit 2
-CLAUDE_PROJECT_DIR="$PREVIEWED_PROJECT" bash "${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh" $ARGUMENTS --dry-run
+PROJECT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+CLAUDE_PROJECT_DIR="$PROJECT" bash "${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh" $ARGUMENTS --dry-run
 ```
 
-有项目指向时 `follow` 会跟随到被指向的项目：stderr 出现「本次操作的是被指向的项目」时，回复用户时照原文转述这一句；它退出 2 时照原文报告诊断，不要改用会话目录重试。
-
-预览失败时停止，不执行拆除。用户看过具体预览并明确确认后，先核对当前解析的项目路径仍等于 `PREVIEWED_PROJECT`（若指向已变化则停止执行，先对新目标重新 `--dry-run` 预览并重新取得确认），再用相同的原参数去掉 `--dry-run` 执行一次，再原样转述脚本输出：
+预览失败时停止，不执行拆除。用户看过具体预览并明确确认后，再用相同的原参数去掉 `--dry-run` 执行一次，并原样转述脚本输出：
 
 ```bash
-CURRENT_PROJECT="$(python3 -B "${CLAUDE_PLUGIN_ROOT}/hooks/project_link.py" follow --from "$FROM" --session "${CLAUDE_CODE_SESSION_ID:-}")" || exit 2
-[ "$CURRENT_PROJECT" = "$PREVIEWED_PROJECT" ] || { echo "项目指向已从 ${PREVIEWED_PROJECT} 变更为 ${CURRENT_PROJECT}；请先对新目标重新预览并确认后再执行。" >&2; exit 2; }
-CLAUDE_PROJECT_DIR="$PREVIEWED_PROJECT" bash "${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh" $ARGUMENTS
+CLAUDE_PROJECT_DIR="$PROJECT" bash "${CLAUDE_PLUGIN_ROOT}/hooks/teardown-convention.sh" $ARGUMENTS
 ```
 
 ## 它做什么

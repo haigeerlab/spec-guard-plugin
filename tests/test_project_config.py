@@ -202,7 +202,7 @@ class Summary(unittest.TestCase):
         self.assertEqual(set(items), {"artifactLanguage", "reviewCadence", "moduleConcurrency",
                                       "takeover", "moduleTakeover", "takeoverNarrowed",
                                       "projectSections", "designReview", "workflow", "skillBridge",
-                                      "reuseMap", "trackerDefault"})
+                                      "reuseMap"})
         self.assertEqual((items["skillBridge"]["value"], items["skillBridge"]["source"]), ("auto", "default"))
         self.assertEqual((items["reuseMap"]["value"], items["reuseMap"]["source"]), ("on", "default"))
         self.assertEqual((items["designReview"]["value"], items["designReview"]["source"]), ("off", "default"))
@@ -213,8 +213,6 @@ class Summary(unittest.TestCase):
                          ("separate", "default"))
         self.assertEqual((items["moduleConcurrency"]["value"], items["moduleConcurrency"]["source"]),
                          ("off", "default"))
-        self.assertEqual(items["trackerDefault"]["value"], "absent")
-        self.assertIn("tracker-default", items["trackerDefault"]["editWith"])
 
     def test_module_concurrency_set_in_file(self):
         with Project({"version": 1, "moduleConcurrency": "on"}) as project:
@@ -328,13 +326,10 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertFalse(project.config.exists())
 
-    def test_items_owned_elsewhere_only_get_guidance(self):
+    def test_retired_dispatch_key_is_rejected_without_writing(self):
         with Project() as project:
-            code, out = project.run("set", "--key", "dispatch", "--value", "on", "--confirm")
+            code, _out = project.run("set", "--key", "dispatch", "--value", "on", "--confirm")
             self.assertEqual(code, 2)
-            code, out = project.run("set", "--key", "trackerDefault", "--value", "github", "--confirm")
-            self.assertEqual(code, 2)
-            self.assertIn("tracker-default", out)
             self.assertFalse(project.config.exists())
 
     def test_set_refuses_on_invalid_existing_config(self):

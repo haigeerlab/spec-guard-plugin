@@ -7,9 +7,8 @@ defaults, so a typo can never look like a setting that took effect.
 
 `.agent/config.json` is repository content and the phase hint injects what this module
 reports into an agent's context.  So problems are a fixed vocabulary of codes: no key
-name, value or parse error from the file is ever echoed.  Reading reuses
-`tracker_default.read_text` (no symlink following, bounded size) and writing reuses its
-atomic writer.
+name, value or parse error from the file is ever echoed.  Reading uses `read_text`
+(no symlink following, bounded size) and writing uses atomic temp-file replacement.
 """
 from __future__ import annotations
 
@@ -32,8 +31,8 @@ from typing import Any
 
 from capability_map import MODULE_ID
 from state_paths import ENV as STATE_ENV, legacy_in_use, state_root
-from tracker_default import MAX_BYTES, read_default, read_text
 
+MAX_BYTES = 65536
 MAX_DEPTH = 64
 
 RELATIVE_PATH = Path(".agent") / "config.json"
@@ -84,15 +83,57 @@ SECTION_LIMIT, SECTION_COUNT = 40, 10
 SECTION_FORBIDDEN = re.compile(r"[|#\r\n]")
 
 
+_BUILTIN_SECTIONS = {
+    "requirement": ("目标", "给谁用", "使用场景", "业务规则和异常情形", "不做什么", "成功标准", "待定问题",
+                    "Objective", "Users", "Scenarios", "Rules and exceptions", "Out of scope", "Success criteria",
+                    "Open questions"),
+    "small": ("做法", "回归用例", "Approach", "Regression cases"),
+    "bug": ("复现步骤", "预期结果", "回归用例", "Steps to reproduce", "Expected result", "Regression cases"),
+    "design": ("现状调研", "影响面", "实现方案", "接口和数据改动", "风险与回滚", "方案取舍",
+               "Current state", "Impact", "Implementation", "Interface and data changes", "Risks and rollback",
+               "Alternatives"),
+    "regression": ("用例清单", "成功标准对照", "受影响的老功能",
+                   "Cases", "Success criteria coverage", "Affected existing features"),
+}
+
+
+def read_text(path: Path) -> tuple[str | None, str]:
+    """Return (text, state) without following a link or reading unbounded.
+
+    Only a path with nothing at all at it is `absent`.  A dangling link, a link to a
+    real file, a directory, a device, a fifo, something larger than `MAX_BYTES` and
+    bytes that are not UTF-8 are all `invalid`.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return (None, "invalid" if os.path.lexists(path) else "absent")
+    except OSError:
+        return None, "invalid"
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None, "invalid"
+            raw = stream.read(MAX_BYTES + 1)
+    except OSError:
+        return None, "invalid"
+    if len(raw) > MAX_BYTES:
+        return None, "invalid"
+    try:
+        return raw.decode("utf-8"), "configured"
+    except UnicodeDecodeError:
+        return None, "invalid"
+
+
 def valid_sections(value: Any) -> bool:
     """project-sections: {document: [section name, ...]} for requirement, design and regression."""
-    from module_stage import DOC_SECTIONS  # late: module_stage imports this module
     if not isinstance(value, dict):
         return False
     for doc, names in value.items():
         if doc not in SECTION_DOCS or not isinstance(names, list) or not names or len(names) > SECTION_COUNT:
             return False
-        builtin = {name for group in SECTION_DOCS[doc] for lang in ("zh", "en") for name in DOC_SECTIONS[group][lang]}
+        builtin = {name for group in SECTION_DOCS[doc] for name in _BUILTIN_SECTIONS[group]}
         seen = set()
         for name in names:
             if not isinstance(name, str):
@@ -235,9 +276,7 @@ IGNORED = ("unknown-key", "retired-key")
 ENTRY_VALID = {"moduleTakeover": valid_takeover}
 # Keys whose value is written one entry at a time with --module.
 PER_MODULE = ("moduleTakeover",)
-OWNED_ELSEWHERE = {
-    "trackerDefault": "/spec-guard:tracker-default",
-}
+OWNED_ELSEWHERE: dict[str, str] = {}
 
 
 def _exceeds_depth(document: dict[str, Any], limit: int = MAX_DEPTH) -> bool:
@@ -897,11 +936,7 @@ def summary(root: Path) -> list[dict[str, Any]]:
             value, source = DEFAULTS.get(key, "unset"), "default"
         items.append({"key": key, "value": value, "source": source,
                       "editWith": "/spec-guard:config"})
-    tracker = read_default(root)
-    items.append({"key": "trackerDefault",
-                  "value": tracker.backend if tracker.state == "configured" else tracker.state,
-                  "source": ".agent/tracker.json", "editWith": OWNED_ELSEWHERE["trackerDefault"]})
-    for item in items[:len(VALIDATORS)]:
+    for item in items:
         if (set(problems) & set(STRUCTURAL)) or item["key"] + "-invalid" in problems:
             item["source"] = "default (config invalid)"
         # takeover-redefine: the value as read -- the three items and the old-flow pair -- next to the stored one.

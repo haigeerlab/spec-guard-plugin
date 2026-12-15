@@ -1,5 +1,5 @@
 ---
-description: 查看或按明确确认设置项目配置（产物语言、批准节奏、多模块并行开关、接管档位、按模块的接管档位），并汇总默认事项后端的当前值和来源
+description: 查看或按明确确认设置项目配置（产物语言、批准节奏、工作流模式、接管档位、按模块的接管档位）
 allowed-tools: Bash
 ---
 
@@ -38,12 +38,9 @@ sys.exit(4)
 fi
 [ -n "$ROOT" ] || { echo "spec-guard 无法定位插件根目录：${WHY}。这是定位失败，不代表插件未安装。" >&2; exit 2; }
 [ -d "$ROOT" ] || { echo "spec-guard 插件根目录不存在：${ROOT}（插件可能刚更新或被移除，重开会话后再试）。" >&2; exit 2; }
-FROM="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-PROJECT="$(python3 -B "$ROOT/hooks/project_link.py" follow --from "$FROM" --session "${CLAUDE_CODE_SESSION_ID:-}")" || exit 2
+PROJECT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 ```
-
-有项目指向时 `follow` 会跟随到被指向的项目：stderr 出现「本次操作的是被指向的项目」时，回复用户时照原文转述这一句；它退出 2 时照原文报告诊断，不要改用会话目录重试。
 
 ## 配置放在哪
 
@@ -63,19 +60,13 @@ python3 -B "$ROOT/hooks/project_config.py" show --project "$PROJECT"
 | `designReview` | `off`／`on` | `off` | 技术方案审查开关：新流程里档位为普通的模块，`on` 时技术方案交第二审查者审一轮、改一轮，审过即放行；`off` 时不审。技术方案碰到老逻辑（影响面列了已有文件）或跨模块时不论开关都审；重要需求的技术方案永远由用户批。老模块与 bug、小改动不受影响。不注入阶段提示 |
 | `takeover` | 预设 `none`／`design`／`merge`／`autopilot`，或自定义对象 `{"design","merge","release"}`（可带 `"preset"` 从某个预设起改） | `none` | 接管档位：技术方案（`human`／`reviewer`）、合并（`human`／`auto`）、发布（`human`／`prepare`／`auto-confirm`／`auto`）各由谁做；需求永远由用户确认、新流程 Plan 永远自动批准，两者不可配。`design` 让第二审查者审过即放行技术方案（重要需求仍由用户批）；`merge` 再加合并自动；`autopilot` 再把发布设为 `auto-confirm`（需求确认时问「做完自动发版吗？」，答是记提前授权），它不是出厂默认，要写明才生效。自定义对象带 `"preset": "<预设>"` 时，没写的项取那个预设的值，例如 `{"preset":"autopilot","release":"human"}`；不带时没写的项按 `human`。`none` 时每份技术方案都由用户批，不需要审的也一样。任何一项写错整个键失效（`preset` 只能是上面四个预设名）。**旧值兼容**（只读、不再写入，`set` 拒绝并提示 `takeover-legacy`）：预设 `plan` 读作 `none`，旧 `merge` 读作新 `merge`；自定义里的 `spec`、`plan` 对新流程模块不生效。老流程模块（需求文档没有 `flow v2` 标记）仍按旧含义读谁批 Spec、Plan：`plan`、`design` 都是 Codex 批 Plan，`merge` 是 Codex 批 Spec 和 Plan。`show` 列出生效的三项与老流程两项，存的是旧值时加 `note:`；从 `plan` 改成 `design` 要用户原话。spec-guard 只存、读、报告来源，autopilot 与 module-crew 读它放行。发布为 `auto-confirm`／`auto` 时预览提示两条限制（流水线自用的四个插件最高 `prepare`；`auto` 只给能快速回滚的项目），由 autopilot 拦截。设置或取消要用户在对话里的原话，`--confirm` 前引用。0.84.0～0.94.0 的 spec-guard 把 `design` 判为取值不合法、只忽略这个键（按 `none`）；0.67.1 及更早会把含这个键的配置整份判为无效；团队都升级后再设置 |
 | `moduleTakeover` | 对象：模块 id → 同 `takeover` 的值 | 未设置（`{}`） | 按模块的接管档位，没设的模块随 `takeover`。用 `--module` 一次改一个模块；任何一条写错整个键失效，旧值的读法同 `takeover`。比项目宽时只提醒、不截断。能力图上没有的模块 id 由 verify-artifacts 警告。`/map --json` 每个模块的 `takeover` 报生效的 `design`（重要需求为 `human`，`designForcedBy` 写 `important`）、`merge`、`release` 与来源，`spec`、`plan` 两项本版保留（老流程含义）、下一版删除。写入同样要用户原话 |
-| `projectSections` | 对象：文档（`requirement`／`design`／`regression`）→ 章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置（`{}`） | 项目追加章节：新流程模块（需求文档带 `flow v2` 标记）的这几份文档在骨架章节之外必须带上这些章节，内容可以写「不涉及」；`bug`、`small` 只写一份需求文档，只要求 `requirement` 的追加章节；老模块不受影响。章节名非空、最多 40 个字符、不含换行和 `|`、`#`，同一份文档里不重复、不与骨架章节同名，每份最多 10 个；任何一条不对整个键失效。`set --value` 给 JSON 对象，先预览后确认，不需要用户原话（这是项目规矩，不是接管档位）。阶段提示在写到对应文档时列出这些章节。骨架见 `references/doc-skeletons.md` |
+| `projectSections` | 对象：文档（`requirement`／`design`／`regression`）→ 章节名列表，如 `{"design": ["浏览器兼容"]}` | 未设置（`{}`） | 保留兼容键：声明项目自定义章节（`set --value` 给 JSON 对象，先预览后确认） |
 | `workflow` | `off`／`strict`／`lite` | `strict` | 形态 B 工作流模式：`off` 停用形态 B 注入（优先级高于历史块与 `state.json`）；`lite` 为无阻塞轻量模式（跳过中间人工批准停点，仅开头与交付对照）；`strict` 保持完整门禁。多工作区轻量快照与交付检查可运行 `python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json` 与 `python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json` |
 | `skillBridge` | `auto`／`pipeline-only`／`off` | `auto` | 已退役兼容保留键：旧配置保留解析不报错，不再触发跨宿主融合或每轮关键词注入 |
-| `reuseMap` | `on`／`off` | `on` | 代码库复用地图自动注入开关：在 `NEEDS_DESIGN` 与 `BUILDING` 非停点、非 `coordinator` 且 `quiet-injection` 状态变更后的完整阶段提示末尾，按共享目录优先附带只读顶层公开符号地图（`<=2000` 字符、`<=1.5s` fail-open）；设 `off` 即停用扫描与注入 |
-| `autonomyTier`、`moduleAutonomy` | — | — | 已退役（S101），不映射到接管档位：文件里还有时不生效，`show` 标为已退役，verify-artifacts 只警告；不能再 `set`，可以 `unset` 删除或用 `/spec-guard:migrate-convention` 迁移清理。`/map --json` 的 `autonomy` 字段已在 0.97.0（接口 1.25）删除 |
+| `reuseMap` | `on`／`off` | `on` | 代码库复用地图自动注入开关：在 `BUILDING` 非停点且 `quiet-injection` 状态变更后的完整阶段提示末尾，按共享目录优先附带只读顶层公开符号地图（`<=2000` 字符、`<=1.5s` fail-open）；设 `off` 即停用扫描与注入 |
+| `autonomyTier`、`moduleAutonomy` | — | — | 已退役（S101），不映射到接管档位：文件里还有时不生效，`show` 标为已退役，verify-artifacts 只警告；不能再 `set`，可以 `unset` 删除 |
 
-设置了的项会在每轮阶段提示里各出现一行；`separate` 与未设置不注入任何内容。`moduleConcurrency`、`takeover`、`moduleTakeover`、`projectSections`、`designReview`、`reuseMap` 例外：取什么值都不注入，它们的效果只在相应规则的停点或读取它的插件里出现。
-
-只读汇总、不在这里修改的一项：
-
-| 项 | 存在哪 | 用什么改 |
-|---|---|---|
-| `trackerDefault`（默认事项后端） | `.agent/tracker.json` | `/spec-guard:tracker-default` |
+设置了的项会在每轮阶段提示里各出现一行；`separate` 与未设置不注入任何内容。`moduleConcurrency`、`takeover`、`moduleTakeover`、`projectSections`、`designReview`、`reuseMap` 例外：取什么值都不注入，它们的效果只在读取它的插件里出现。
 
 ## 设置或取消
 
@@ -115,7 +106,7 @@ python3 -B "$ROOT/hooks/project_config.py" narrow --project "$PROJECT" --source 
 `takeoverNarrowed` 不能用 `set`／`unset` 直接改。
 
 不带 `--confirm` 只打印改前／改后的差异，**什么都不写**；`--confirm` 只原子写回 `.agent/config.json`
-这一个文件并读回核对。取值不合法、键不认识或属于上表"只读汇总"的两项时，退出码 2 且不写文件。
+这一个文件并读回核对。取值不合法或键不认识时，退出码 2 且不写文件。
 
 ## 配置无效时
 

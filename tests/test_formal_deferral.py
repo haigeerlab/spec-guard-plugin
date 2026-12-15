@@ -6,7 +6,7 @@ from _paths import ensure_hooks_on_path
 
 ensure_hooks_on_path()
 
-from module_stage import (OPEN_ITEM, SUSPEND_MARKER, UNCHECKED, at_final_gate, deferral_lint, deferred_items,
+from module_stage import (OPEN_ITEM, UNCHECKED, at_final_gate, deferral_lint, deferred_items,
                           first_open_is_gate, module_state)
 
 DEFERRED_FORMS = [
@@ -122,12 +122,6 @@ class Stage(unittest.TestCase):
     def test_no_deferral_has_an_empty_list(self):
         with Project("- [x] built\n") as project:
             self.assertEqual(project.state()["deferred"], [])
-
-    def test_suspend_marker_with_only_deferred_items_is_stale(self):
-        with Project("- [x] built\n- [ ] 延期：a；恢复条件：b\n%s\n" % SUSPEND_MARKER) as project:
-            state = project.state()
-            self.assertFalse(state["suspended"])
-            self.assertEqual(state["stage"], "DONE")
 
 
 class Gates(unittest.TestCase):

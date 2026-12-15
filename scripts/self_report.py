@@ -17,8 +17,13 @@ import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "spec-guard" / "hooks"))
-from module_cost_report import parse_iso  # noqa: E402
+FRACTION = re.compile(r"\.(\d+)")
+
+
+def parse_iso(text):
+    """ISO time to aware UTC; fractions of any length are normalised to six digits for Python 3.9."""
+    text = FRACTION.sub(lambda match: "." + (match.group(1) + "000000")[:6], text.strip().replace("Z", "+00:00"), count=1)
+    return datetime.fromisoformat(text).astimezone(timezone.utc)
 
 HEADINGS = ("## spec-guard ", "## agent-skills 链路状态")
 STAGE = re.compile(r"(?:当前阶段|Current stage): \*\*(.+?)\*\*")
