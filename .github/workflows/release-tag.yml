@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haigeerlab/autopilot-hub
-          ref: 831acbf36ee444730c6048b81ae05be675fdef34
+          ref: 6670ce87964d1ad06fda595b0342f740aaaa1ebe
           path: .hub
           persist-credentials: false
       - name: Tag check (B5), package build, and release notes extraction
