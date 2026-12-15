@@ -437,13 +437,9 @@ _hook_is_plan_mode() {
   [[ $payload =~ $re ]]
 }
 
-has_link() {  # $1=目录，默认当前目录
-  [ -e "${1:-.}/.agent/spec-guard-link.json" ] || [ -L "${1:-.}/.agent/spec-guard-link.json" ]
-}
-
 inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活则返回 0
   local rest cwd top re='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
-  if has_workflow "$ROOT" || has_link "$ROOT"; then return 1; fi
+  if has_workflow "$ROOT"; then return 1; fi
   [ -z "$RAW_MORE" ] || return 1
   case "$RAW" in *'"cwd"'*) ;; *) return 0 ;; esac
   rest="${RAW#*\"cwd\"}"
@@ -451,7 +447,7 @@ inactive_before_python() {  # 读 RAW、RAW_MORE 与 ROOT；若判定未激活�
   [[ $RAW =~ $re ]] || return 1
   cwd="${BASH_REMATCH[1]}"
   { [ -n "$cwd" ] && [ -d "$cwd" ] && top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; } || return 0
-  if has_workflow "$top" || has_link "$top"; then return 1; fi
+  if has_workflow "$top"; then return 1; fi
   return 0
 }
 
@@ -487,13 +483,9 @@ while True:
 fi
 cd "$ROOT" 2>/dev/null || exit 0
 
-# linked-project-root：会话目录自己没有激活信号时，指向文件算数；否则静默退出。
-LINKED=""
+# 未启用时静默退出。
 if ! has_workflow; then
-  if has_link; then LINKED=1
-  else
-    exit 0
-  fi
+  exit 0
 fi
 
 _fallback_hook_json() {  # $1=EVENT $2=message
@@ -539,47 +531,8 @@ ${COMPACT_NOTE}"
   esac
 }
 
-# 跟随指向：判定在 project_link.py；目标是否已启用仍用上面的 has_block／has_state（cd 过去后重用）。不连环跟随：
-# 只看目标自己的激活信号，不读目标里的指向文件。失效不是「未启用」，所以给诊断而不静默。
-if [ -n "$LINKED" ]; then
-  # link-per-session：把 hook 输入转交过去，由它取会话标识；本会话的登记优先，其次目录级指向。
-  LINK_OUT="$(printf '%s' "$HOOK_INPUT" | python3 -B "$HOOKDIR/project_link.py" resolve --from . --hook-input 2>/dev/null)" || LINK_OUT=""
-  LINK_STATUS="${LINK_OUT%%$'\n'*}"
-  LINK_REST=""
-  case "$LINK_OUT" in *$'\n'*) LINK_REST="${LINK_OUT#*$'\n'}" ;; esac
-  LINK_TARGET="${LINK_REST%%$'\n'*}"
-  LINK_SHOWN=""; LINK_FROM=""
-  case "$LINK_REST" in *$'\n'*) LINK_SHOWN="${LINK_REST#*$'\n'}" ;; esac
-  case "$LINK_SHOWN" in *$'\n'*) LINK_FROM="${LINK_SHOWN#*$'\n'}"; LINK_FROM="${LINK_FROM%%$'\n'*}" ;; esac
-  LINK_SHOWN="${LINK_SHOWN%%$'\n'*}"
-  # 第五行是来源：session（本会话自己的登记）或 directory（目录级指向）。
-  LINK_SOURCE=""
-  case "$LINK_OUT" in *$'\n'session) LINK_SOURCE=session ;; esac
-  if [ "$LINK_SOURCE" = session ]; then LINK_WHICH="其中本会话的登记"; else LINK_WHICH="它"; fi
-  LINK_FIX='用 `/spec-guard:link-project`（Codex：`spec-guard-ops` 的 link-project 一节）查看、重新建立或解除指向。这是指向失效，不是「未启用」。'
-  LINK_BAD=""
-  case "$LINK_STATUS" in
-    ok)
-      if ! cd "$LINK_TARGET" 2>/dev/null; then
-        LINK_BAD="${LINK_WHICH}指向的目录进不去（${LINK_SHOWN}）"
-      elif ! has_workflow; then
-        LINK_BAD="${LINK_WHICH}指向的目录没有启用 spec-guard（${LINK_SHOWN}）：那里没有约定块，也没有带 activeModule 的 \`.agent/state.json\`"
-      fi ;;
-    missing) LINK_BAD="${LINK_WHICH}指向的目录不存在或不是目录（${LINK_SHOWN}）" ;;
-    # 文件里只有别的会话的登记、没有目录级指向：对本会话等于没有指向，照旧静默。
-    none) exit 0 ;;
-    invalid) LINK_BAD="它的格式无效（应为 JSON 对象：版本 1 只含 version 与 project；版本 2 含 version、sessions，可选 project）" ;;
-    *) LINK_BAD="没能读取它（检查没有正常运行）" ;;
-  esac
-  if [ -n "$LINK_BAD" ]; then
-    emit "## spec-guard local workflow
-
-spec-guard: 本目录有指向文件 \`.agent/spec-guard-link.json\`，但${LINK_BAD}，本轮没有阶段注入。${LINK_FIX}"
-    exit 0
-  fi
-fi
 # hint-language-follow：说明文字的语言只由 module_stage.py --hint-language 判定（artifactLanguage 恰好是 zh-CN 才是中文）；
-# 取不到时按英文，输出与改前逐字相同。跟随指向时这里已在目标项目里，用的是目标项目的配置。
+# 取不到时按英文，输出与改前逐字相同。
 ZH=""
 [ "$(python3 "$HOOKDIR/module_stage.py" . --hint-language 2>/dev/null)" != zh-CN ] || ZH=1
 [ -z "$ZH" ] || COMPACT_NOTE='上下文刚被压缩：摘要里较早的请求可能已经做完；重做之前先核对 todo 和状态记录，核对后接着做上面的建议下一步（有的话），不要就此结束这一轮。'
@@ -619,30 +572,11 @@ HEADER="## spec-guard local workflow"
 [ -z "$LOCATION" ] || HEADER="${HEADER}
 
 ${LOCATION}"
-# 跟随指向时写明项目在哪：阶段是那个项目的，位置行也是它的；路径已在 project_link.py 里清洗。
-if [ -n "$LINKED" ] && [ -n "$ZH" ] && [ "$LINK_SOURCE" = session ]; then
-  HEADER="${HEADER}
 
-关联项目: \`${LINK_SHOWN}\` — 本会话在 \`${LINK_FROM}\` 下的 \`.agent/spec-guard-link.json\` 里有自己的登记，指向这个项目；那个目录里的其他会话不受影响。spec-guard 命令会自动跟随到这个项目。"
-elif [ -n "$LINKED" ] && [ -n "$ZH" ]; then
-  HEADER="${HEADER}
-
-关联项目: \`${LINK_SHOWN}\` — 本会话的目录 \`${LINK_FROM}\` 通过 \`.agent/spec-guard-link.json\` 指向它。spec-guard 命令会自动跟随到这个项目。这个指向对在该目录里运行的每个会话都生效；如果本会话做的是别的项目，忽略这里的阶段，用 \`link-project\` 给本会话登记自己的项目。"
-elif [ -n "$LINKED" ] && [ "$LINK_SOURCE" = session ]; then
-  HEADER="${HEADER}
-
-Linked project: \`${LINK_SHOWN}\` — this session is linked to it by its own entry in \`.agent/spec-guard-link.json\` under \`${LINK_FROM}\`; other sessions in that directory are not affected. spec-guard commands follow it automatically."
-elif [ -n "$LINKED" ]; then
-  HEADER="${HEADER}
-
-Linked project: \`${LINK_SHOWN}\` — this session's directory \`${LINK_FROM}\` points to it through \`.agent/spec-guard-link.json\`. spec-guard commands follow it automatically. The link applies to every session that runs in that directory; if this session works on a different project, ignore this stage and register this session's own project with \`link-project\`."
-fi
-
-# quiet-injection（D5）：状态码里本 hook 自己掌握的事实——位置行与跟随指向的项目；其余由 module_stage.py 算。
+# quiet-injection（D5）：状态码里本 hook 自己掌握的事实——位置行；其余由 module_stage.py 算。
 PLAN_MODE=""
 _hook_is_plan_mode "${HOOK_INPUT:-${RAW:-}}" && PLAN_MODE=1
-STATE_EXTRA="${LOCATION}
-${LINKED:+${LINK_SOURCE}:${LINK_SHOWN}:${LINK_FROM}}"
+STATE_EXTRA="${LOCATION}"
 [ -z "$PLAN_MODE" ] || STATE_EXTRA="${STATE_EXTRA}
 plan_mode=1"
 

@@ -481,10 +481,6 @@ mkretire() {  # $1=目录：拼出让原有断言也能全绿的最小干净树
     "$1/plugins/spec-guard/references" "$1/docs"
   printf 'phase\n' > "$1/plugins/spec-guard/commands/phase.md"
   : > "$1/plugins/spec-guard/hooks/hooks.json"
-  for f in proposal_contract proposal_publication proposal_tracker_read \
-           proposal_review proposal_promotion_proof; do
-    printf '# clean\n' > "$1/plugins/spec-guard/hooks/$f.py"
-  done
   printf '# README\n' > "$1/README.md"
   printf '# AGENTS\n' > "$1/AGENTS.md"
   printf '# design\n' > "$1/docs/design.md"
@@ -511,32 +507,6 @@ mkretire "$TMP/retirebad-syncmap"
 printf '#!/usr/bin/env bash\necho "/sync-map"\n' > "$TMP/retirebad-syncmap/plugins/spec-guard/hooks/phase-guard.sh"
 want fail "retire-scan: hook 脚本里出现 /sync-map → 报错" \
   bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retirebad-syncmap"
-
-# 允许清单按「路径 + 该行原文」匹配，不认行号——本模块已经因为 Task 1 改动
-# proposal-promotion-proof.md 而把这一行从 30 挪到 33，按行号匹配的话，
-# 任何未来在这行**之上**的编辑都会重演一次同样的漂移，把合法的否定说明误判成
-# 新增违规（docs/lenses.md A1）。下面三个用例分别验证：原文在别的行号上依然
-# 放行、同一文件里新增一条不同文本的违规依然被抓、以及正常情形不受影响。
-ALLOWED_TEXT='`.agent/state.json`. It does not invoke `spec-github-bridge` or `/sync-map`.'
-
-mkretire "$TMP/retireallow"
-{
-  echo "# 前面插入几行无关内容，让允许的这句话落在跟真实仓库不同的行号上"
-  echo ""
-  printf '%s\n' "$ALLOWED_TEXT"
-} > "$TMP/retireallow/plugins/spec-guard/references/proposal-promotion-proof.md"
-want pass "retire-scan: 允许清单按「路径+原文」匹配，同一句话换了行号仍放行" \
-  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow"
-
-mkretire "$TMP/retireallow-newhit"
-{
-  echo "# 同一个允许清单文件"
-  echo ""
-  printf '%s\n' "$ALLOWED_TEXT"
-  printf '%s\n' 'call spec-github-bridge directly from here'
-} > "$TMP/retireallow-newhit/plugins/spec-guard/references/proposal-promotion-proof.md"
-want fail "retire-scan: 同一允许清单文件里新增一条不同文本的违规仍报错" \
-  bash "$ROOT/tests/test-retire-legacy-tracker-bridge.sh" "$TMP/retireallow-newhit"
 
 
 # ── check-digest-single-source.py ──
@@ -743,12 +713,11 @@ printf '# leaked hidden\n' > "$TMP/regpluginhidden/plugins/spec-guard/.hidden/te
 want fail "tests-registered: plugins/ 隐藏子目录下遗留测试同样阻断 → 报错" \
   python3 "$REG" "$TMP/regpluginhidden"
 
-# ── check-interface.py（plugin-interface）──
+# ── check-interface.py（plugin-interface v2 lite-core）──
 IFC="$ROOT/scripts/check-interface.py"
 mkifc() {  # $1=目录 $2=python 表达式，对 data（正确的 interface.json）做的改动，空=不改
   rm -rf "$1"; mkdir -p "$1/hooks"
-  for script in map_view module_scope checkout_role review_mark gate_tick project_config regression_view verification; do : > "$1/hooks/$script.py"; done
-  mkdir -p "$1/references"; cp "$ROOT/plugins/spec-guard/references/workflow-checkpoints.md" "$1/references/"
+  for script in map_view project_config lite_cli; do : > "$1/hooks/$script.py"; done
   python3 - "$ROOT/plugins/spec-guard/interface.json" "$1/interface.json" "${2:-}" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -761,121 +730,48 @@ want pass "interface: 与代码一致 → 放行" python3 "$IFC" "$TMP/ifc-good/
 want pass "interface: 仓库里的真文件 → 放行" python3 "$IFC"
 mkifc "$TMP/ifc-json"; printf '{not json' > "$TMP/ifc-json/interface.json"
 want fail "interface: 不是合法 JSON → 报错" python3 "$IFC" "$TMP/ifc-json/interface.json"
-mkifc "$TMP/ifc-ver" 'data["interface"] = "1"'
+mkifc "$TMP/ifc-ver" 'data["interface"] = "2"'
 want fail "interface: 版本号不是 <主>.<次> → 报错" python3 "$IFC" "$TMP/ifc-ver/interface.json"
 mkifc "$TMP/ifc-schema" 'data["mapView"]["schemaVersion"] = 2'
 want fail "interface: schemaVersion 与 map_view 不一致 → 报错" python3 "$IFC" "$TMP/ifc-schema/interface.json"
-mkifc "$TMP/ifc-review" 'del data["mapView"]["values"]["review"]["revised"]'
-want fail "interface: review 少一个取值 → 报错" python3 "$IFC" "$TMP/ifc-review/interface.json"
-mkifc "$TMP/ifc-ext" 'data["mapView"]["values"]["externalReview"]["waived"] = "x"'
-want fail "interface: externalReview 多一个取值 → 报错" python3 "$IFC" "$TMP/ifc-ext/interface.json"
 mkifc "$TMP/ifc-cmd"; rm "$TMP/ifc-cmd/hooks/map_view.py"
 want fail "interface: command 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-cmd/interface.json"
-# crew-interface：1.1 的四个入口与 mapView.concurrency，取值与代码常量一致，1.0 的键不得缺失。
-mkifc "$TMP/ifc-entry" 'del data["reviewMark"]'
-want fail "interface: 缺少 1.1 的入口 → 报错" python3 "$IFC" "$TMP/ifc-entry/interface.json"
-mkifc "$TMP/ifc-scope-script"; rm "$TMP/ifc-scope-script/hooks/module_scope.py"
-want fail "interface: scopeCheck 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-scope-script/interface.json"
-mkifc "$TMP/ifc-role-script"; rm "$TMP/ifc-role-script/hooks/checkout_role.py"
-want fail "interface: checkoutRole 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-role-script/interface.json"
-mkifc "$TMP/ifc-scope" 'del data["scopeCheck"]["values"]["scope"]["own"]'
-want fail "interface: scopeCheck 的 scope 少一个取值 → 报错" python3 "$IFC" "$TMP/ifc-scope/interface.json"
-mkifc "$TMP/ifc-role" 'data["checkoutRole"]["values"]["role"]["observer"] = "x"'
-want fail "interface: checkoutRole 的角色多一种 → 报错" python3 "$IFC" "$TMP/ifc-role/interface.json"
-mkifc "$TMP/ifc-switch" 'del data["moduleConcurrency"]["values"]["off"]'
-want fail "interface: moduleConcurrency 少一个取值 → 报错" python3 "$IFC" "$TMP/ifc-switch/interface.json"
-mkifc "$TMP/ifc-v10" 'del data["mapView"]["contract"]'
-want fail "interface: mapView 缺 1.0 的键 → 报错" python3 "$IFC" "$TMP/ifc-v10/interface.json"
-mkifc "$TMP/ifc-conc" 'del data["mapView"]["concurrency"]'
-want fail "interface: mapView 缺 concurrency 说明 → 报错" python3 "$IFC" "$TMP/ifc-conc/interface.json"
-# gate-tick：interface 1.7 的 gateTick 入口与它指向的脚本。
-mkifc "$TMP/ifc-tick" 'del data["gateTick"]'
-want fail "interface: 缺 1.7 的 gateTick 入口 → 报错" python3 "$IFC" "$TMP/ifc-tick/interface.json"
-mkifc "$TMP/ifc-tick-script"; rm "$TMP/ifc-tick-script/hooks/gate_tick.py"
-want fail "interface: gateTick 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-tick-script/interface.json"
-# scope-overlap-interface：interface 1.10 的 scopeOverlap 入口，错误码与 module_scope.OVERLAP_ERRORS 一致。
-mkifc "$TMP/ifc-overlap" 'del data["scopeOverlap"]'
-want fail "interface: 缺 1.10 的 scopeOverlap 入口 → 报错" python3 "$IFC" "$TMP/ifc-overlap/interface.json"
-mkifc "$TMP/ifc-overlap-error" 'del data["scopeOverlap"]["values"]["error"]["map-unreadable"]'
-want fail "interface: scopeOverlap 的 error 少一个码 → 报错" python3 "$IFC" "$TMP/ifc-overlap-error/interface.json"
-# formal-deferral：interface 1.12 的 mapView.deferral 说明，字段与 map_view.DEFERRAL_FIELDS 一致。
+mkifc "$TMP/ifc-litecli"; rm "$TMP/ifc-litecli/hooks/lite_cli.py"
+want fail "interface: liteCli 指向的脚本不存在 → 报错" python3 "$IFC" "$TMP/ifc-litecli/interface.json"
 mkifc "$TMP/ifc-deferral" 'del data["mapView"]["deferral"]'
-want fail "interface: mapView 缺 1.12 的 deferral 说明 → 报错" python3 "$IFC" "$TMP/ifc-deferral/interface.json"
+want fail "interface: mapView 缺 deferral 说明 → 报错" python3 "$IFC" "$TMP/ifc-deferral/interface.json"
 mkifc "$TMP/ifc-deferral-field" 'del data["mapView"]["deferral"]["fields"]["deferredTotal"]'
 want fail "interface: deferral 少一个字段 → 报错" python3 "$IFC" "$TMP/ifc-deferral-field/interface.json"
-# milestone-stop：interface 1.13 的 mapView.milestoneStop 说明，字段与 map_view.MILESTONE_FIELDS 一致。
-mkifc "$TMP/ifc-milestone" 'del data["mapView"]["milestoneStop"]'
-want fail "interface: mapView 缺 1.13 的 milestoneStop 说明 → 报错" python3 "$IFC" "$TMP/ifc-milestone/interface.json"
-mkifc "$TMP/ifc-milestone-field" 'data["mapView"]["milestoneStop"]["fields"]["extra"] = "x"'
-want fail "interface: milestoneStop 多一个字段 → 报错" python3 "$IFC" "$TMP/ifc-milestone-field/interface.json"
-# pre-declared-scope：interface 1.11 的 declaredScope 入口，错误码与 module_scope.DECLARED_ERRORS 一致。
-mkifc "$TMP/ifc-declared" 'del data["declaredScope"]'
-want fail "interface: 缺 1.11 的 declaredScope 入口 → 报错" python3 "$IFC" "$TMP/ifc-declared/interface.json"
-mkifc "$TMP/ifc-declared-error" 'del data["declaredScope"]["values"]["error"]["bad-dependency"]'
-want fail "interface: declaredScope 的 error 少一个码 → 报错" python3 "$IFC" "$TMP/ifc-declared-error/interface.json"
-# takeover-config 返工：1.25 删掉了 autonomyTier、moduleAutonomy、mapView.autonomy，再出现就报错。
 mkifc "$TMP/ifc-tier-back" 'data["autonomyTier"] = {"key": "autonomyTier"}'
 want fail "interface: 已删除的 autonomyTier 又出现 → 报错" python3 "$IFC" "$TMP/ifc-tier-back/interface.json"
 mkifc "$TMP/ifc-modtier-back" 'data["moduleAutonomy"] = {"key": "moduleAutonomy"}'
 want fail "interface: 已删除的 moduleAutonomy 又出现 → 报错" python3 "$IFC" "$TMP/ifc-modtier-back/interface.json"
+mkifc "$TMP/ifc-reviewmark-back" 'data["reviewMark"] = {"command": []}'
+want fail "interface: 已退役的 reviewMark 又出现 → 报错" python3 "$IFC" "$TMP/ifc-reviewmark-back/interface.json"
 mkifc "$TMP/ifc-autonomy-back" 'data["mapView"]["autonomy"] = {"fields": {}}'
 want fail "interface: 已删除的 mapView.autonomy 又出现 → 报错" python3 "$IFC" "$TMP/ifc-autonomy-back/interface.json"
-# takeover-config：interface 1.15 的 takeover、moduleTakeover 入口与 mapView.takeover 说明，字段与取值和代码一致。
 mkifc "$TMP/ifc-takeover" 'del data["takeover"]'
-want fail "interface: 缺 1.15 的 takeover 入口 → 报错" python3 "$IFC" "$TMP/ifc-takeover/interface.json"
+want fail "interface: 缺 takeover 入口 → 报错" python3 "$IFC" "$TMP/ifc-takeover/interface.json"
 mkifc "$TMP/ifc-modtakeover" 'del data["moduleTakeover"]'
-want fail "interface: 缺 1.15 的 moduleTakeover 入口 → 报错" python3 "$IFC" "$TMP/ifc-modtakeover/interface.json"
+want fail "interface: 缺 moduleTakeover 入口 → 报错" python3 "$IFC" "$TMP/ifc-modtakeover/interface.json"
 mkifc "$TMP/ifc-takeover-item" 'del data["takeover"]["items"]["release"]'
 want fail "interface: takeover 少一项 → 报错" python3 "$IFC" "$TMP/ifc-takeover-item/interface.json"
 mkifc "$TMP/ifc-takeover-preset" 'del data["takeover"]["presets"]["merge"]'
 want fail "interface: takeover 少一个预设 → 报错" python3 "$IFC" "$TMP/ifc-takeover-preset/interface.json"
 mkifc "$TMP/ifc-map-takeover" 'del data["mapView"]["takeover"]'
-want fail "interface: mapView 缺 1.15 的 takeover 说明 → 报错" python3 "$IFC" "$TMP/ifc-map-takeover/interface.json"
-# codex-approval：interface 1.15 的 mapView.values.reviewApprovedBy，取值与 map_view.APPROVED_BY 一致。
-mkifc "$TMP/ifc-approved-by" 'del data["mapView"]["values"]["reviewApprovedBy"]'
-want fail "interface: mapView 缺 1.15 的 reviewApprovedBy 取值 → 报错" python3 "$IFC" "$TMP/ifc-approved-by/interface.json"
-# important-requirement：interface 1.15 的 mapView.values.importantReasons，取值与 module_stage.IMPORTANT_REASONS 一致。
-mkifc "$TMP/ifc-important" 'del data["mapView"]["values"]["importantReasons"]'
-want fail "interface: mapView 缺 1.15 的 importantReasons 取值 → 报错" python3 "$IFC" "$TMP/ifc-important/interface.json"
-# codex-final-acceptance：interface 1.15 的 mapView.acceptance，字段与 map_view.ACCEPTANCE_FIELDS 一致。
-mkifc "$TMP/ifc-acceptance" 'del data["mapView"]["acceptance"]'
-want fail "interface: mapView 缺 1.15 的 acceptance 说明 → 报错" python3 "$IFC" "$TMP/ifc-acceptance/interface.json"
-# takeover-scope-check：interface 1.15 的 scopeCheck.values.scope 含 declared。
-mkifc "$TMP/ifc-scope-declared" 'del data["scopeCheck"]["values"]["scope"]["declared"]'
-want fail "interface: scopeCheck 的 scope 少 declared → 报错" python3 "$IFC" "$TMP/ifc-scope-declared/interface.json"
-# takeover-narrow：interface 1.15 的 takeoverNarrow 入口，来源词表与 project_config.SOURCES 一致。
+want fail "interface: mapView 缺 takeover 说明 → 报错" python3 "$IFC" "$TMP/ifc-map-takeover/interface.json"
 mkifc "$TMP/ifc-narrow" 'del data["takeoverNarrow"]'
-want fail "interface: 缺 1.15 的 takeoverNarrow 入口 → 报错" python3 "$IFC" "$TMP/ifc-narrow/interface.json"
+want fail "interface: 缺 takeoverNarrow 入口 → 报错" python3 "$IFC" "$TMP/ifc-narrow/interface.json"
 mkifc "$TMP/ifc-narrow-source" 'data["takeoverNarrow"]["values"]["source"].pop("user")'
 want fail "interface: takeoverNarrow 的来源少一个 → 报错" python3 "$IFC" "$TMP/ifc-narrow-source/interface.json"
 mkifc "$TMP/ifc-map-takeover-field" 'data["mapView"]["takeover"]["fields"]["extra"] = "x"'
 want fail "interface: mapView.takeover 多一个字段 → 报错" python3 "$IFC" "$TMP/ifc-map-takeover-field/interface.json"
-# review-card-sections：interface 1.5 的 reviewKinds，正好七个契约代码，小项名都在共享检查点规则里。
-mkifc "$TMP/ifc-kinds" 'del data["reviewKinds"]'
-want fail "interface: 缺 reviewKinds → 报错" python3 "$IFC" "$TMP/ifc-kinds/interface.json"
-mkifc "$TMP/ifc-kinds-less" 'del data["reviewKinds"]["kinds"]["stuck"]'
-want fail "interface: reviewKinds 少一类 → 报错" python3 "$IFC" "$TMP/ifc-kinds-less/interface.json"
-mkifc "$TMP/ifc-kinds-more" 'data["reviewKinds"]["kinds"]["go-to-session"] = {"label": "去会话操作", "sections": []}'
-want fail "interface: reviewKinds 多一类（去会话操作不归 spec-guard）→ 报错" python3 "$IFC" "$TMP/ifc-kinds-more/interface.json"
-mkifc "$TMP/ifc-kinds-name" 'data["reviewKinds"]["kinds"]["spec"]["sections"].append("规则里没有的小项")'
-want fail "interface: 小项名在规则里找不到 → 报错" python3 "$IFC" "$TMP/ifc-kinds-name/interface.json"
-mkifc "$TMP/ifc-kinds-rule"
-python3 - "$TMP/ifc-kinds-rule/references/workflow-checkpoints.md" <<'PY2'
-import sys
-from pathlib import Path
-rule = Path(sys.argv[1]); rule.write_text(rule.read_text(encoding="utf-8").replace("出了什么事", "发生了什么"), encoding="utf-8")
-PY2
-want fail "interface: 规则里删掉一个小项名 → 报错" python3 "$IFC" "$TMP/ifc-kinds-rule/interface.json"
-mkifc "$TMP/ifc-kinds-common" 'data["reviewKinds"]["commonLines"].remove("注意")'
-want fail "interface: commonLines 少一行 → 报错" python3 "$IFC" "$TMP/ifc-kinds-common/interface.json"
-# map-progress-facts：interface 1.2 的 progressFacts 说明，字段与评审节奏取值和代码常量一致。
 mkifc "$TMP/ifc-facts" 'del data["mapView"]["progressFacts"]'
 want fail "interface: mapView 缺 progressFacts 说明 → 报错" python3 "$IFC" "$TMP/ifc-facts/interface.json"
 mkifc "$TMP/ifc-facts-field" 'del data["mapView"]["progressFacts"]["fields"]["startedAt"]'
 want fail "interface: progressFacts 少一个字段 → 报错" python3 "$IFC" "$TMP/ifc-facts-field/interface.json"
 mkifc "$TMP/ifc-facts-cadence" 'del data["mapView"]["progressFacts"]["values"]["reviewCadence"]["combined"]'
 want fail "interface: progressFacts 的评审节奏少一个取值 → 报错" python3 "$IFC" "$TMP/ifc-facts-cadence/interface.json"
-# map-gate-count：interface 1.3 的 progressFacts 说明了 gates。
 mkifc "$TMP/ifc-facts-gates" 'del data["mapView"]["progressFacts"]["fields"]["gates"]'
 want fail "interface: progressFacts 缺 gates 说明 → 报错" python3 "$IFC" "$TMP/ifc-facts-gates/interface.json"
 

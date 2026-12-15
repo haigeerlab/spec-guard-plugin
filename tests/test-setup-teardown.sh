@@ -264,34 +264,7 @@ before="$(snapshot)"
 run setup-convention.sh local
 [ "$RC" -ne 0 ] && [ "$(snapshot)" = "$before" ] && [ ! -e "$P/.agent/config.json" ] \
   || fail ".agent/state.json 被目录占用时 setup 应前置拒绝且不写 config"
-project teardown-with-existing-link
-TARGET_LINK="$WORK/linked-target-proj"
-mkdir -p "$TARGET_LINK/.agent"
-git -C "$TARGET_LINK" init -q
-CLAUDE_PROJECT_DIR="$TARGET_LINK" /bin/bash "$HOOKDIR/setup-convention.sh" local >/dev/null
-printf '%s\n' '{"version":1,"workflow":"strict","artifactLanguage":"zh-CN"}' > "$TARGET_LINK/.agent/config.json"
-mkdir -p "$P/.agent"
-printf '{"version":1,"project":"%s"}\n' "$TARGET_LINK" > "$P/.agent/spec-guard-link.json"
-run setup-convention.sh local
-[ "$RC" -eq 0 ] || fail "含指向的目录自身 setup 失败: $OUT"
-run teardown-convention.sh --keep-state --dry-run
-[ "$RC" -eq 0 ] && grep -F 'workflow=strict' >/dev/null <<<"$OUT" || fail "纯配置项目 --keep-state --dry-run 应成功说明保留: $OUT"
-run teardown-convention.sh --keep-state
-[ "$RC" -eq 0 ] && grep -F '纯配置模式启用' >/dev/null <<<"$OUT" || fail "纯配置项目 --keep-state 不应误报未启用（实际 ${RC}）: $OUT"
-run teardown-convention.sh
-[ "$RC" -eq 0 ] && grep -F '本目录自身约定已停用' >/dev/null <<<"$OUT" \
-  && ! grep -F '不再注入任何内容' >/dev/null <<<"$OUT" \
-  || fail "保留中文关联目标项目指向时 teardown 应说明指向仍生效且不误报静默: $OUT"
-python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="off", d' "$P/.agent/config.json" \
-  || fail "teardown 应持久化 workflow=off 而不被关联项目回滚"
-printf '{"version":1,"project":"%s"}\n' "$WORK/missing-linked-dir" > "$P/.agent/spec-guard-link.json"
-run setup-convention.sh local
-[ "$RC" -eq 0 ] || fail "失效指向目录自身 setup 失败: $OUT"
-run teardown-convention.sh
-[ "$RC" -eq 0 ] || fail "失效指向存在时 teardown 自身约定不应回滚: $OUT"
-python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").read()); assert d.get("workflow")=="off", d' "$P/.agent/config.json" \
-  || fail "失效指向存在时 teardown 仍应持久化 workflow=off"
-ok "损坏 config、参数冲突、--with-md 软链、state 冲突、--keep-state 纯配置与中文指向 teardown 均安全通过"
+ok "损坏 config、参数冲突、--with-md 软链与 state 冲突均安全通过"
 
 project fresh-legacy-default
 printf '# Mine\n' > "$P/CLAUDE.md"

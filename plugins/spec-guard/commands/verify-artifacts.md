@@ -40,12 +40,9 @@ sys.exit(4)
 fi
 [ -n "$ROOT" ] || { echo "spec-guard 无法定位插件根目录：${WHY}。这是定位失败，不代表插件未安装。" >&2; exit 2; }
 [ -d "$ROOT" ] || { echo "spec-guard 插件根目录不存在：${ROOT}（插件可能刚更新或被移除，重开会话后再试）。" >&2; exit 2; }
-FROM="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-PROJECT="$(python3 -B "$ROOT/hooks/project_link.py" follow --from "$FROM" --session "${CLAUDE_CODE_SESSION_ID:-}")" || exit 2
+PROJECT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 CLAUDE_PROJECT_DIR="$PROJECT" bash "$ROOT/hooks/verify-artifacts.sh"
 ```
-
-有项目指向时 `follow` 会跟随到被指向的项目：stderr 出现「本次操作的是被指向的项目」时，回复用户时照原文转述这一句；它退出 2 时照原文报告诊断，不要改用会话目录重试。
 
 脚本输出已经是给人看的格式，**原样转述**，然后：
 
@@ -56,9 +53,7 @@ CLAUDE_PROJECT_DIR="$PROJECT" bash "$ROOT/hooks/verify-artifacts.sh"
   要明确告诉用户「这部分没验，不是验过了」。
 - **退出码 2** —— 项目目录无法进入。没有能力图只会给出 ⚠️，不影响退出码。
 
-当前检查的是：能力图存在并通过与 Proposal 相同的严格解析（唯一模块表、Build order、依赖）；
-`spec/` 下每个模块 spec 都是能力图中的模块；项目根目录没有 `SPEC*.md`。它不校验 plan、todo 的内容，也不检查
-分支或远端 Issue；对 plan 与 todo 只做下面这条存在性汇总。
+当前检查的是：能力图存在并通过严格解析（唯一模块表、Build order、依赖）；`spec/` 下每个模块 spec 都是能力图中的模块；项目根目录没有 `SPEC*.md`；`.agent/config.json` 配置有效性；正式延期项与旁路清单检查。它不校验 plan 的内容，也不检查分支或远端 Issue；对 plan 与 todo 只做下面这条存在性汇总。
 
 能力图通过解析后，若有模块有 `tasks/<id>/plan.md` 却没有 `tasks/<id>/todo.md`，会多一条汇总 ⚠️：`N 个模块有 Plan 但没有 todo.md，按已完成计：…`（按 Build order 最多列 10 个，其余以「等 N 个」收尾）。它只是提醒，不是失败，不改变退出码：这些模块按已完成计，已交付的可以不管；仍有活要做的，补 `tasks/<id>/todo.md` 列出剩余任务。已交付、有意不建 todo 的模块，可在 `plan.md` 里加独占一行的 `<!-- spec-guard: no-todo -->` 声明，汇总就不再列它（仍按已完成计）；全部都有声明时不发这条警告。这条汇总只看文件与声明行，与 `.agent/state.json` 的内容无关。
 

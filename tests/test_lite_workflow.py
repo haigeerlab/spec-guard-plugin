@@ -87,24 +87,27 @@ class LiteWorkflowTest(unittest.TestCase):
             l_root = Path(lite_tmp)
             _setup_project(s_root, "strict")
             _setup_project(l_root, "lite")
+            for r in (s_root, l_root):
+                (r / "tasks" / "alpha" / "todo.md").write_text(
+                    "- [x] 建表与契约\n- [ ] 检查点 1（gate）：中途确认\n- [ ] 补单测\n- [ ] 最终验收（gate）\n",
+                    encoding="utf-8",
+                )
 
             s_info = {}
             s_text = module_stage._describe_body(s_root, "agy", s_info)
             l_info = {}
             l_text = module_stage._describe_body(l_root, "agy", l_info)
 
-            self.assertEqual(s_info["facts"][4], "spec-review")
-            self.assertIn("等用户确认", s_text)
+            self.assertEqual(s_info["facts"][2], "mid-gate")
+            self.assertIn("停点规则（中途 gate）：", s_text)
 
-            self.assertIsNone(l_info["facts"][4])
+            self.assertIsNone(l_info["facts"][2])
             self.assertIn("workflow=lite", l_text)
             self.assertIn("极简实现护栏：", l_text)
             self.assertIn("workflow=lite", module_stage.describe(l_root, "agy"))
             self.assertIn("极简实现护栏：", module_stage.describe(l_root, "agy"))
-            self.assertNotIn("交审", l_text)
-            self.assertNotIn("等用户确认", l_text)
+            self.assertNotIn("停点规则", l_text)
             self.assertIn("todo.md", l_text)
-            self.assertFalse(module_stage.milestone_blocking(l_root, ["alpha"]))
 
     def test_lite_cli_edge_cases_and_injection_guards(self):
         with tempfile.TemporaryDirectory() as tmp:

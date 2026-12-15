@@ -1,7 +1,5 @@
 """Machine state locations: one root, an override, and whole-directory fallback. No network."""
-import importlib
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -95,36 +93,6 @@ class Fallback(unittest.TestCase):
 
             with mock.patch.object(Path, "exists", autospec=True, side_effect=legacy_only_denied):
                 self.assertEqual(state_paths.state_dir("x", legacy), expected)
-
-
-class Callers(unittest.TestCase):
-    """Defaults for users with no override are byte-for-byte today's paths."""
-
-    _WATCHED_MODULES = (
-        "proposal_closeout",
-    )
-
-    def setUp(self):
-        self._saved_modules = {name: sys.modules.get(name) for name in self._WATCHED_MODULES}
-
-    def fresh(self, name):
-        sys.modules.pop(name, None)
-        return importlib.import_module(name)
-
-    def test_moved_items_use_the_root_or_their_legacy_directory(self):
-        with Home() as home:
-            self.assertEqual(self.fresh("proposal_closeout").JOURNAL_ROOT, home / ".spec-guard" / "proposal-closeout")
-        with Home() as home:
-            old = home / ".local" / "state" / "spec-guard"
-            (old / "proposal-closeout").mkdir(parents=True)
-            self.assertEqual(self.fresh("proposal_closeout").JOURNAL_ROOT, old / "proposal-closeout")
-
-    def tearDown(self):
-        for name, orig in self._saved_modules.items():
-            if orig is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = orig
 
 
 if __name__ == "__main__":

@@ -97,15 +97,15 @@ run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],
 assert_injects_agy "已激活项目 PreInvocation 注入阶段提示" "IDLE" "/spec-guard:"
 ok "已激活项目 PreInvocation 输出合法 AGY injectSteps JSON（默认 IDLE 起步）"
 
-# Also check BUILDING/DONE stage wording uses AGY skill style (not /spec-guard:add-module)
+# Also check BUILDING/DONE stage wording uses clean local map suggestion (not /spec-guard:add-module)
 mkdir -p "$ACTIVE/spec" "$ACTIVE/tasks/alpha"
 printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on |' '|---|---|---|' '| alpha | x | — |' '' 'Build order: alpha' > "$ACTIVE/spec/CAPABILITY-MAP.md"
-printf '%s\n' '<!-- spec-guard: review approved -->' > "$ACTIVE/spec/alpha.md"
-printf '%s\n' '<!-- spec-guard: review approved -->' > "$ACTIVE/tasks/alpha/plan.md"
+printf '%s\n' '# Spec alpha' > "$ACTIVE/spec/alpha.md"
+printf '%s\n' '# Plan alpha' > "$ACTIVE/tasks/alpha/plan.md"
 printf '%s\n' '- [x] done' > "$ACTIVE/tasks/alpha/todo.md"
 run_agy "$PRE_CMD" "{\"conversationId\":\"c2\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"PreInvocation\"}"
-assert_injects_agy "DONE 阶段使用 AGY skill 提示写法" '`spec-guard-ops` add-module' '/spec-guard:add-module'
-ok "DONE 阶段提示使用 AGY skill 写法（不含 /spec-guard:add-module）"
+assert_injects_agy "DONE 阶段不含已退役 add-module 提示" 'spec/CAPABILITY-MAP.md' '/spec-guard:'
+ok "DONE 阶段提示不含已退役命令"
 
 # 5. Missing cwd falls back to workspacePaths[0]
 run_agy "$PRE_CMD" "{\"conversationId\":\"c3\",\"workspacePaths\":[\"$ACTIVE\"],\"hookEventName\":\"PreInvocation\"}"
@@ -120,14 +120,6 @@ ok "无效 cwd 时正确回退到 workspacePaths[0]"
 run_agy "$START_CMD" "{\"conversationId\":\"c4\",\"workspacePaths\":[\"$ACTIVE\"],\"cwd\":\"$ACTIVE\",\"hookEventName\":\"SessionStart\"}"
 assert_empty_agy "SessionStart 输出 {}"
 ok "SessionStart 输出 {}"
-
-# 8. Per-session project link using AGY conversationId
-SESSION_DIR="$WORK/session-dir"
-mkdir -p "$SESSION_DIR/.agent"
-printf '{"version":2,"sessions":{"agy-conv-99":"%s"}}\n' "$ACTIVE" > "$SESSION_DIR/.agent/spec-guard-link.json"
-run_agy "$PRE_CMD" "{\"conversationId\":\"agy-conv-99\",\"workspacePaths\":[\"$SESSION_DIR\"],\"cwd\":\"$SESSION_DIR\",\"hookEventName\":\"PreInvocation\"}"
-assert_injects_agy "AGY conversationId 匹配会话级项目指向" "关联项目" ""
-ok "AGY conversationId 正确匹配会话级项目指向"
 
 # 9. teardown --host=agy cleanly sets workflow=off while preserving state.json
 CLAUDE_PROJECT_DIR="$ACTIVE" /bin/bash "$HOOKDIR/teardown-convention.sh" --host=agy >/dev/null

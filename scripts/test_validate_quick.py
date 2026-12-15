@@ -10,9 +10,8 @@ QUICK_SECTIONS = ['结构', 'JSON 语法', 'marketplace ↔ Claude / Codex plugi
                   '可执行位', 'bash 3.2 兼容', 'gh --json 字段', '管道 + grep -q', '用户可见输出里的命令名',
                   '指纹算法自检', '本机状态路径', '发布证据记录回归', 'README 内嵌声明块', '命令 frontmatter',
                   '读仓库文档的回归']
-FULL_ONLY_SECTIONS = ['校验器自身的回归', 'Proposal 与本地结构回归', 'Capability history', 'Python 3.9 兼容',
-                      'Hook 入口命令回归', 'Setup/teardown regression', 'History verification',
-                      'History migration', 'Codex 真实宿主 smoke 判决器自检']
+FULL_ONLY_SECTIONS = ['校验器自身的回归', '结构与配置回归', 'Python 3.9 兼容',
+                      'Hook 入口命令回归', 'Setup/teardown regression', 'Codex 真实宿主 smoke 判决器自检']
 
 
 def headers(output):
@@ -60,14 +59,13 @@ class ValidateQuickTests(unittest.TestCase):
             self.assertIn('校验失败', p.stdout)
 
     def test_quick_blocks_a_doc_edit_that_breaks_a_doc_regression(self):
-        # quick-tier-doc-regressions: test_workflow_checkpoints locks this phrase in docs/workflow.md; a docs-only
-        # commit takes the quick tier, so the quick run itself has to catch the edit (2026-10-28 it did not).
+        # quick-tier-doc-regressions: test_workflow_checkpoints locks forbidden terms in docs/workflow.md; a docs-only
+        # commit takes the quick tier, so the quick run itself has to catch the edit.
         with tempfile.TemporaryDirectory(prefix='sg-validate-quick-') as tmp:
             copy = self.copy_repo(tmp)
             workflow = copy / 'docs/workflow.md'
             text = workflow.read_text(encoding='utf-8')
-            self.assertIn('以所装协作插件的规定为准', text)
-            workflow.write_text(text.replace('以所装协作插件的规定为准', '以固定插件的规定为准'), encoding='utf-8')
+            workflow.write_text(text + '\n禁止用词：评审\n', encoding='utf-8')
             p = self.run_validate(copy, '--quick')
             self.assertNotEqual(p.returncode, 0, p.stdout[-2000:])
             self.assertIn('校验失败', p.stdout)

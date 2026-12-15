@@ -268,7 +268,6 @@ from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import project_config
-import project_link
 
 spec = importlib.util.spec_from_file_location("managed_block", Path(sys.argv[2]))
 if spec is None or spec.loader is None:
@@ -493,19 +492,8 @@ with project_config.project_write_lock(root):
             env["CLAUDE_PROJECT_DIR"] = str(root)
             chk = subprocess.run(["bash", str(hk)], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
             out_chk = (chk.stdout + chk.stderr).strip()
-            linked_ok = False
-            if (root / ".agent" / "spec-guard-link.json").is_file() and chk.returncode == 0:
-                self_off = not project_link.enabled(root)
-                try:
-                    add_ctx = json.loads(chk.stdout or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
-                except ValueError:
-                    add_ctx = ""
-                if self_off and any(tok in add_ctx for tok in ("Linked project:", "关联项目:", "spec-guard-link.json", "link-project")):
-                    linked_ok = True
             if chk.returncode == 0 and not out_chk:
                 print("  ✅ 已验证：hook 不再注入任何内容")
-            elif chk.returncode == 0 and linked_ok:
-                print("  ✅ 已验证：本目录自身约定已停用（当前目录存在 .agent/spec-guard-link.json，hook 仍按指向注入目标项目状态或指向诊断）")
             else:
                 if out_chk:
                     print(out_chk, file=sys.stderr)

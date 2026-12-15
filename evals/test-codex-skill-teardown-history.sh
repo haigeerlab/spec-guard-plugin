@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# spec-guard-ops（Codex 路由）必须能预览并执行 teardown；否则 Codex 用户没有入口做 Claude 侧
-# /spec-guard:teardown-convention 能做的事（R4 前半）。能力历史两侧入口一致（决定 D16）：
-# Codex history 节与 Claude /spec-guard:history-integrity 都只给 verify 与迁移预览，
-# 不给 audit、correct，也不给 import --confirm。
+# spec-guard-ops（Codex 路由）必须能预览并执行 teardown。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,7 +7,7 @@ SKILL="$REPO_ROOT/plugins/spec-guard/skills/spec-guard-ops/SKILL.md"
 
 [ -f "$SKILL" ] || { echo "missing $SKILL" >&2; exit 1; }
 
-TEARDOWN_SECTION="$(awk '/^## teardown$/{flag=1; next} /^## /{flag=0} flag' "$SKILL")"
+TEARDOWN_SECTION="$(awk '/^## .*teardown/{flag=1; next} /^## /{flag=0} flag' "$SKILL")"
 [ -n "$TEARDOWN_SECTION" ] || {
   echo "spec-guard-ops lacks a teardown section" >&2
   exit 1
@@ -28,38 +25,13 @@ grep -Fq '确认' <<<"$TEARDOWN_SECTION" || {
   exit 1
 }
 
-HISTORY_SECTION="$(awk '/^## history$/{flag=1; next} /^## /{flag=0} flag' "$SKILL")"
-[ -n "$HISTORY_SECTION" ] || {
-  echo "spec-guard-ops lacks a history section" >&2
-  exit 1
-}
-COMMAND="$REPO_ROOT/plugins/spec-guard/commands/history-integrity.md"
-[ -f "$COMMAND" ] || { echo "missing $COMMAND" >&2; exit 1; }
-for entry in "Codex history section:$HISTORY_SECTION" "Claude history-integrity:$(cat "$COMMAND")"; do
-  label="${entry%%:*}"
-  text="${entry#*:}"
-  for wanted in 'hooks/verify-history.sh' 'history-migration.py" preview'; do
-    grep -Fq "$wanted" <<<"$text" || {
-      echo "$label does not offer $wanted" >&2
-      exit 1
-    }
-  done
-  for removed in 'capability-history.py" audit' 'correct --confirm' 'import --confirm'; do
-    if grep -Fq "$removed" <<<"$text"; then
-      echo "$label still offers $removed" >&2
-      exit 1
-    fi
-  done
-done
-
-# 验证 skill 给出的 teardown 命令行与预期固定参数完全一致，并用确定性参数阵列执行（不把 Markdown 交给 eval）
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 ROOT="$REPO_ROOT/plugins/spec-guard"
 DRY_LINE="$(awk '/teardown-convention\.sh/ && /--dry-run/ {print; exit}' <<<"$TEARDOWN_SECTION")"
 REAL_LINE="$(awk '/teardown-convention\.sh/ && !/--dry-run/ {print; exit}' <<<"$TEARDOWN_SECTION")"
-WANT_DRY='CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run'
-WANT_REAL='CLAUDE_PROJECT_DIR="$PROJECT" /bin/bash "$ROOT/hooks/teardown-convention.sh" --host=codex'
+WANT_DRY='CLAUDE_PROJECT_DIR="$PROJECT" bash "$ROOT/hooks/teardown-convention.sh" --host=codex --dry-run'
+WANT_REAL='CLAUDE_PROJECT_DIR="$PROJECT" bash "$ROOT/hooks/teardown-convention.sh" --host=codex'
 [ "$DRY_LINE" = "$WANT_DRY" ] || {
   echo "unexpected dry-run teardown line in spec-guard-ops: $DRY_LINE" >&2
   exit 1
@@ -100,7 +72,6 @@ python3 -B -c 'import json,sys; d=json.loads(open(sys.argv[1],encoding="utf-8").
   exit 1
 }
 
-# 真实回环 B：历史 AGENTS.md 声明块项目，确认移除声明块
 PROJECT="$WORK/legacy-project"
 mkdir -p "$PROJECT/.agent"
 git -C "$PROJECT" init -q >/dev/null
@@ -131,4 +102,4 @@ if grep -Fq 'BEGIN:spec-guard-codex-convention' "$PROJECT/AGENTS.md"; then
   exit 1
 fi
 
-echo 'Codex spec-guard-ops teardown/history route regression passed'
+echo 'Codex spec-guard-ops teardown route regression passed'
