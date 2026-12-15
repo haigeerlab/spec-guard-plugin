@@ -1,10 +1,8 @@
 # 约定块
 
-`/spec-guard:setup-convention` 会往 `CLAUDE.md`（Codex 是 `AGENTS.md`）写入下面这段约定，告诉 agent 多模块的目录
-规则。不运行 setup 的人，也可以照着它手工遵守。
+`/spec-guard:setup-convention` 默认采用纯 `.agent/config.json` 零 `.md` 接入，不修改 `CLAUDE.md` 或 `AGENTS.md`；仅当显式传入 `--with-md` 时才会在 `AGENTS.md` 追加 4 行瘦指针（`plugins/spec-guard/templates/thin-pointer.md`），或传入 `--replace` 就地升级项目中已有的历史约定块。不运行 setup 的人，也可以照着下面规则手工遵守。
 
-下面这段就是插件模板 `plugins/spec-guard/templates/claude-block-local.md` 的原文；Codex 版本见
-`plugins/spec-guard/templates/codex-block-local.md`。块里可以有一个本地段
+下面代码块保留旧版内嵌模板 `plugins/spec-guard/templates/claude-block-local.md` 的原文（供 `--replace` 对照与人工查阅）；Codex 历史模板见 `plugins/spec-guard/templates/codex-block-local.md`。块里可以有一个本地段
 （`<!-- BEGIN:spec-guard-local -->` … `<!-- END:spec-guard-local -->`），`--replace` 与 teardown 都会保留其中的行，
 详见 [使用流程](workflow.md)。
 项目的 Markdown 格式化工具（oxfmt、Prettier 等）只改折行和空白时，`--replace` 与 teardown 不会把这些行当成删减；

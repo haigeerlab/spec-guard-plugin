@@ -38,17 +38,12 @@ initiative 状态，且来自已安装版插件，不是产品回归。用临时
 | --- | --- |
 | `phase-guard.sh` 或激活/阶段逻辑 | `test-phase-guard.sh` 与 `test-verify-artifacts.sh` |
 | `verify-artifacts.sh` 或共享判据 | `test-verify-artifacts.sh` 与 `test-phase-guard.sh` |
-| Codex manifest 或 hook 注册 | `scripts/check-manifests.py`、`test-hook-entry.sh` 与 `evals/codex-plugin-smoke.sh --selftest` |
-| 旧 tracker bridge 退役 | `test-retire-legacy-tracker-bridge.sh` 与 Proposal focused suites |
-| Proposal preflight 或 proof | `test_proposal_promotion_proof.py`、`test_proposal_publication.py` 与完整 Proposal focused suites |
+| Codex / AGY manifest 或 hook 注册 | `scripts/check-manifests.py`、`test-hook-entry.sh`、`test-agy-hook-entry.sh`、`agy plugin validate --json ./plugins/spec-guard` 与 `evals/codex-plugin-smoke.sh --selftest` |
+| 旧 tracker bridge 退役回归 | `tests/test-retire-legacy-tracker-bridge.sh` |
 | `check-*.py` | `scripts/test-checkers.sh`，每条新判据都有一正一反用例 |
-| `spec-digest.py` | 其 self-test、phase 与 verify 两侧回归 |
+| `lite_cli.py` 或 `module_stage.py` 轻量主干 | `tests/test_lite_workflow.py` 与 `tests/test_capability_map.py` |
 
 macOS 上必须用 `/bin/bash`，以覆盖系统自带 bash 3.2；不要让 Homebrew bash 掩盖兼容问题。
-
-已退役 initiative 的 `history-migration.py import --confirm` 只供维护者处理旧证据，
-不作为 Claude 命令或 Codex skill 的日常用户入口。先运行只读 `preview` 并核对目标与冲突；
-实际导入须取得针对本次写入的明确确认。现行用户入口只提供迁移预览。
 
 ## 可选但高价值的检查
 
@@ -157,13 +152,10 @@ CI 仍是合并前的必需检查（主干保护只要求汇总任务 `CI requir
 改动已完成且本地验证通过时，默认创建普通 PR，等待 CI 与审查；不把草稿当成运行 CI 的前置步骤。
 只有工作尚未完成或用户明确要求时才创建草稿 PR。草稿不会因 CI 通过而自动解除合并阻挡；
 工作完成后须显式转为 Ready for review。
-若本次开发绑定了 Local 事项，创建 PR 后记录其地址与覆盖范围；合并后按
-`plugins/spec-guard/references/workflow-checkpoints.md` 核对合并提交、验证结果与事项剩余范围，
-满足关闭条件才关闭并读回。PR 合并本身不代表 Local 事项已关闭。
 
 ## 自观测报告
 
-插件每次注入的阶段提示，宿主都记在本机会话记录里（Claude Code transcript、Codex rollout）。
+插件每次注入的阶段提示与工具调用摩擦，三个宿主都会记在各自本机会话记录里（Claude Code transcript、Codex rollout、AGY `transcript.jsonl`）。
 `scripts/self_report.py` 只读地读这些记录，列出疑似问题；它不随插件分发，只给维护者在本机用
 （[spec/self-observation-report.md](../spec/self-observation-report.md)）。
 
@@ -174,9 +166,12 @@ python3 -B scripts/self_report.py --reveal      # 额外输出项目哈希到本
 ```
 
 - **何时跑**：发版前，或在自己的项目里用了一两周之后。
-- **怎么读**：S1「重复未变」是同一项目里阶段与建议行原文连续 ≥20 次不变、首末间隔 ≥24 小时，
-  说明提示要么没人照做（噪声），要么照做不了（没用）；S2「诊断态」是 `UNKNOWN`、`MAP_INVALID`、
-  无阶段行或 python3 故障，每次都报。hook 进程崩溃且无输出时两个宿主都不记录，报告看不到。
+- **怎么读**：
+  - `S1`「重复未变」：同一项目里阶段与建议行原文连续 ≥20 次不变、首末间隔 ≥24 小时，说明提示要么没人照做（噪声），要么照做不了（没用）。
+  - `S2`「诊断态」：`UNKNOWN`、`MAP_INVALID`、无阶段行或 `python3` 故障，每次都报。
+  - `S3`「工具连续撞墙」：同一会话里同一个工具连续失败达到阈值（默认 `>= 3` 次），提示高摩擦工具模式。
+  - `S4`「权限/沙箱/只读拒绝」：工具失败中命中 Plan Mode 只读写拒（`plan-mode-write`）或沙箱/权限拒（`sandbox-or-permission`）模式。
+  - hook 进程崩溃且无输出时三个宿主（Claude Code / Codex / AGY）都不记录，报告看不到。
 - **怎么跟进**：挑出值得跟进的条目后，用指纹（如 `F-1203`）查是否已记录；需要处理时按现有流程跟进，不想跟进的标注原因即可，脚本本身不写入外部账本。
 - **脱敏**：报告只用 `project#<哈希>`；`--reveal` 的对照只在本机终端查看。真实项目名、路径与会话内容
   不写进转出到 GitHub 的 Issue、本仓库文件、提交或 PR。

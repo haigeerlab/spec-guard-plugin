@@ -78,12 +78,6 @@ CLAUDE_PROJECT_DIR="$PROJECT" bash "$ROOT/hooks/phase-guard.sh"
 
 命令写法按宿主给（codex-command-wording）：Claude Code 里 `/compact` 后面带 agent 填好的一句聚焦说明，插件命令写作 `/plan`、`/build`、`/spec-guard:map` 等；Codex 的 `/compact` 不能带参数，只给 `/compact`，技能命令写作 `` `$spec-guard-ops` `` 加动作、`` `$incremental-implementation` ``、`` `$planning-and-task-breakdown` ``。宿主按 `SPEC_GUARD_HOST`（`codex`／`claude`／`agy`）、hook 输入及环境变量依次判断。
 
-这一行要求 agent 不贴交接文本，也不建议开新会话。刚压缩过时按压缩后的大小判断：Claude 取压缩记录里压缩后的 token 数，
-Codex 的压缩记录没有大小，按低于阈值处理；压缩后已有新读数时用新读数。
-
-Codex 的窗口取自会话记录；Claude 的会话记录和 hook 输入都没有窗口大小，按读数估算：会话记录尾部有读数超过 200k 就按 1M 窗口
-（700k 起提醒），这一行写明「estimated」／「估算」；读数都不超过 200k 时分不出 200k 还是 1M 窗口，不出这一行。本命令手工运行时没有 hook 输入，所以不会出现带大小的行。
-
 `- Paused:` 行表示有被暂停的模块：当前模块以外、todo 既有已勾又有未勾项的模块（显式插队留下的）。它出现在 `NEEDS_SPEC`、`NEEDS_PLAN`、`BUILDING`、`MODULE_DONE` 下，`MODULE_DONE` 的下一步会指回它；没有被暂停的模块时不输出。
 
 有 Plan 但没有 `tasks/<id>/todo.md` 的模块按已完成计（没有未勾选项）。现有项目里这类已交付的模块很常见，所以这是有意为之，完成判据不变。

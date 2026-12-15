@@ -354,10 +354,6 @@ def first_open_is_gate(root: Path, module: str) -> bool:
     return bool(open_items) and open_items[0] in open_gates
 
 
-def has_plan_files(root: Path, module: str) -> bool:
-    return (root / "spec" / ("%s.md" % module)).is_file() and (root / "tasks" / module / "plan.md").is_file()
-
-
 def stop_node(root: Path, module: str, stage: str) -> str | None:
     """The stop node under strict workflow: spec-review, plan-review, mid-gate, final-gate, or None."""
     if stage == "NEEDS_SPEC":

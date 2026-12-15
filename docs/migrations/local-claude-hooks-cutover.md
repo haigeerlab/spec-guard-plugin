@@ -1,5 +1,7 @@
 # 迁移指南：本机 Claude 散装 Hook 停用与回滚 Runbook
 
+> **版本说明（`v0.110.0`）**：`skill-bridge`（跨宿主关键词路由与外设能力探测胶水层）已于 `v0.110.0` 移除；现行插件仅保留纯配置零入侵接入（`.agent/config.json`）与内置 `phase-guard.sh` / `session_context.py` 轻量阶段注入。下方 Runbook 仍可用于停用早期个人 `~/.claude/hooks/` 中的散装脚本。
+>
 > 适用范围：早期在个人环境通过 `~/.claude/hooks/` 与 `~/.claude/settings.json` 手动挂接 `stage-axis-gate.sh` 或 `agent-skills-inject.sh` 的 Claude Code 用户。
 > 注意：本指南只操作当前用户目录下的 `~/.claude/`（可用 `$HOME/.claude/` 引用），**不会也不应影响其他无关的个人 Hook**（例如语言提醒、通知提醒、提交规范校验等）。
 
