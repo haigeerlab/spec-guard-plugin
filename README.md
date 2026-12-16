@@ -107,11 +107,26 @@ Suggested next step: create `tasks/billing/plan.md` and `tasks/billing/todo.md` 
 - **只读与离线**：Hook 与全部 6 条命令仅读取当前项目的 `spec/`、`tasks/`、`.agent/` 与本地 git 状态，不联网、不读取对话正文、无遥测上报。
 - **对外接口**：`plugins/spec-guard/interface.json`（v2.0）仅保留 `mapView`、`takeover`、`moduleTakeover`、`takeoverNarrow` 与 `liteCli` 契约，供 `autopilot` 等配套插件读取。
 
+## 在 haigeerlab AI Harness 中的联动
+
+spec-guard **可独立安装使用**，没有强绑定其他仓库；在完整的 haigeerlab AI Engineering Harness 生态中，它负责**槽位 1 的多模块架构与断点续跑扩展**：
+
+- **与 `agent-skills`、`autopilot` 的边界**：小需求或普通单模块业务仓只需单装 [autopilot-hub](https://github.com/haigeerlab/autopilot-hub)（自带 4 步前置门禁、二连败熔断与 `t4-guard`），无需引入多模块目录；当项目演进为跨周多模块工程时，再叠加 `spec-guard` 提供能力图与 `spec/<id>.md` / `tasks/<id>/` 隔离。同仓同时接入 `autopilot` 时按 `strict-min` 协同，且**不与 `autopilot` 在同一流程槽位重复推送**。
+- **生态仓库一览**：
+  - **[autopilot-hub](https://github.com/haigeerlab/autopilot-hub)**（中枢治理）：统一规则注入、设计门禁、Diff 去油、PR 闭环与远端 `t4-guard`。
+  - **[spec-guard-plugin](https://github.com/haigeerlab/spec-guard-plugin)**（本仓 · 槽位 1 扩展）：面向多模块大项目的能力图、`spec/<id>.md` / `tasks/<id>/` 隔离与 `workflow: "lite"` 交付检查。
+  - **[kb-plugin](https://github.com/haigeerlab/kb-plugin)**（槽位 0 / 4）：本机个人经验知识库（`/kb:ask`、`/kb:save`、`/kb:compile`、`/kb:lint`）。
+  - **[delegate-plugin](https://github.com/haigeerlab/delegate-plugin)**（槽位 3）：跨后端只读审查（Codex / Claude Code / AGY）与明确授权的通用委托执行。
+  - **[agent-relay](https://github.com/haigeerlab/agent-relay)**（低频冻结 · 可选侧翼）：同一台 Mac 上跨宿主会话信箱与 `agent-relay memo` 本地备忘录。
+- **历史归档仓**（不再接入新需求）：[module-crew](https://github.com/haigeerlab/module-crew)（已冻结归档）与 `session-protocol`（本地纯消息契约归档）。
+
 ## 文档导航
 
 - [上手：走完第一个模块](docs/getting-started.md) · [使用流程](docs/workflow.md) · [命令参考](docs/commands.md)
 - [约定块](docs/convention-block.md) · [故障排查](docs/troubleshooting.md) · [设计与架构](docs/design.md)
 - [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [更新日志](CHANGELOG.md)
+
+> **使用者导航提示**：使用者只需看本页与 `docs/`；仓内 `spec/`、`tasks/`、`docs/reports/`、`docs/retirements/` 为本仓研发规格与历史归档，无需作为使用手册阅读。
 
 ## 许可
 
