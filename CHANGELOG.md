@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.110.1] - 2026-12-16
+
+### 重构与清理
+
+- **收口 `workflow=lite` 热路径至 `lite_cli.py` 并清理退役脚本（PR `#574`）。** 移除 `spec-digest.py` 及旧发版/旧校验脚本（`release.py`、`release-evidence.py`、`check-*.py` 等），精简热路径执行链路并补充 `test_lite_workflow.py` 回归测试。
+- **同步 `v0.110.0` 文档体系并清理退役死代码（PR `#576`）。** 移除退役的 `session_context.py`，并同步精简 `docs/`、`commands/` 与 `module_stage.py` 残留。
+
+### 工程治理与校验
+
+- **为 `release-tag` 与打包校验补齐 Antigravity（AGY）清单检查（PR `#575`）。**
+- **新增仓库根目录自治约束文件 `CONSTRAINTS.md`（PR `#577`）。**
+
 ## [0.110.0] - 2026-12-15
 
 ### 架构收敛与瘦身
