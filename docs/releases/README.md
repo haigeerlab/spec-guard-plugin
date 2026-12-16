@@ -1,7 +1,8 @@
 # 发布证据记录
 
-本目录保存版本化的发布验收记录，不保存推测性结论。每一条记录由
-`scripts/release-evidence.py validate` 校验，且只可使用下列状态：
+> **历史范围说明**：本页中的支持矩阵与分版本叙事主要记录 `v0.10.x`～`v0.46.0` 时点的历史发布证据，作为当时事实保留、不反向改写；更新版本的证据 JSON 位于同目录 `v<version>-*.json`。`v0.110.0` 起已新增 Antigravity（AGY）宿主支持并剥离了远端 Proposal、`Epiq` 与 `skill-bridge`。
+
+本目录保存历史版本化的发布验收记录，不保存推测性结论。历史记录当年由已于 `v0.110.0`（PR `#574`）退役的 `scripts/release-evidence.py validate` 校验，现行发版包结构校验统一使用 `scripts/release-package.py validate`；历史记录仅使用下列状态：
 
 | 状态 | 含义 |
 | --- | --- |
