@@ -12,11 +12,12 @@ bad() { printf '  ❌ %s\n' "$1"; FAIL=$((FAIL + 1)); }
 
 make_artifact() {
   local artifact="$1"
-  mkdir -p "$artifact/.claude-plugin" "$artifact/plugins/spec-guard/.claude-plugin" "$artifact/plugins/spec-guard/.codex-plugin"
+  mkdir -p "$artifact/.claude-plugin" "$artifact/plugins/spec-guard/.claude-plugin" "$artifact/plugins/spec-guard/.codex-plugin" "$artifact/plugins/spec-guard/.antigravity-plugin"
   printf '%s\n' '{"name":"spec-guard-marketplace","plugins":[{"name":"spec-guard","source":"./plugins/spec-guard"}]}' > "$artifact/.claude-plugin/marketplace.json"
   printf '%s\n' '{"name":"spec-guard","version":"0.8.0"}' > "$artifact/plugins/spec-guard/.claude-plugin/plugin.json"
   printf '%s\n' '{"name":"spec-guard","version":"0.8.0"}' > "$artifact/plugins/spec-guard/.codex-plugin/plugin.json"
-  printf '%s\n' '{"schemaVersion":1,"artifactKind":"spec-guard-plugin","version":"0.8.0","files":[".claude-plugin/marketplace.json","plugins/spec-guard/.claude-plugin/plugin.json","plugins/spec-guard/.codex-plugin/plugin.json"]}' > "$artifact/ARTIFACT-MANIFEST.json"
+  printf '%s\n' '{"name":"spec-guard","version":"0.8.0"}' > "$artifact/plugins/spec-guard/.antigravity-plugin/plugin.json"
+  printf '%s\n' '{"schemaVersion":1,"artifactKind":"spec-guard-plugin","version":"0.8.0","files":[".claude-plugin/marketplace.json","plugins/spec-guard/.claude-plugin/plugin.json","plugins/spec-guard/.codex-plugin/plugin.json","plugins/spec-guard/.antigravity-plugin/plugin.json"]}' > "$artifact/ARTIFACT-MANIFEST.json"
 }
 
 GOOD="$TMP/good"; make_artifact "$GOOD"
@@ -27,6 +28,12 @@ SOURCE="$TMP/source"; make_artifact "$SOURCE"; mkdir "$SOURCE/.git"
 if python3 "$CHECK" validate "$GOOD" 0.8.0 >/dev/null 2>&1; then ok "正：命名 artifact 的 manifest 与文件一致"; else bad "正：命名 artifact 的 manifest 与文件一致"; fi
 if ! python3 "$CHECK" validate "$BAD_VERSION" 0.8.0 >/dev/null 2>&1; then ok "反：包内版本漂移被拒绝"; else bad "反：包内版本漂移被拒绝"; fi
 if ! python3 "$CHECK" validate "$SOURCE" 0.8.0 >/dev/null 2>&1; then ok "反：源码 checkout 不能冒充 artifact"; else bad "反：源码 checkout 不能冒充 artifact"; fi
+BAD_AGY="$TMP/bad-agy"; make_artifact "$BAD_AGY"
+printf '%s\n' '{"name":"spec-guard","version":"0.7.0"}' > "$BAD_AGY/plugins/spec-guard/.antigravity-plugin/plugin.json"
+if ! python3 "$CHECK" validate "$BAD_AGY" 0.8.0 >/dev/null 2>&1; then ok "反：AGY manifest 版本漂移被拒绝"; else bad "反：AGY manifest 版本漂移被拒绝"; fi
+MISSING_AGY="$TMP/missing-agy"; make_artifact "$MISSING_AGY"
+rm -f "$MISSING_AGY/plugins/spec-guard/.antigravity-plugin/plugin.json"
+if ! python3 "$CHECK" validate "$MISSING_AGY" 0.8.0 >/dev/null 2>&1; then ok "反：缺少 AGY manifest 被拒绝"; else bad "反：缺少 AGY manifest 被拒绝"; fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
