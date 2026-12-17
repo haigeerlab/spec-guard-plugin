@@ -113,7 +113,7 @@ spec-guard **can be installed completely standalone** without other plugins. Wit
   - **[spec-guard-plugin](https://github.com/haigeerlab/spec-guard-plugin)** (this repo · Slot 1 extension): multi-module capability map, per-module `spec/` / `tasks/` isolation, and `workflow: "lite"` delivery checks.
   - **[kb-plugin](https://github.com/haigeerlab/kb-plugin)** (Slot 0 / 4): local personal knowledge base (`/kb:ask`, `/kb:save`, `/kb:compile`, `/kb:lint`).
   - **[delegate-plugin](https://github.com/haigeerlab/delegate-plugin)** (Slot 3): cross-vendor read-only review (Codex / Claude Code / AGY) and explicitly authorized delegated execution.
-  - **[agent-relay](https://github.com/haigeerlab/agent-relay)** (low-frequency frozen · optional flank): same-Mac cross-host session mailbox and `agent-relay memo` notebook.
+  - **[agent-relay](https://github.com/haigeerlab/agent-relay)** (optional standalone flank · stable maintenance): same-Mac cross-host session mailbox and `agent-relay memo` notebook.
 - **Archived repos** (not for new work): [module-crew](https://github.com/haigeerlab/module-crew) (frozen archive) and `session-protocol` (local wire-contract archive).
 
 ## Documentation

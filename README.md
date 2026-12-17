@@ -117,7 +117,7 @@ spec-guard **可独立安装使用**，没有强绑定其他仓库；在完整�
   - **[spec-guard-plugin](https://github.com/haigeerlab/spec-guard-plugin)**（本仓 · 槽位 1 扩展）：面向多模块大项目的能力图、`spec/<id>.md` / `tasks/<id>/` 隔离与 `workflow: "lite"` 交付检查。
   - **[kb-plugin](https://github.com/haigeerlab/kb-plugin)**（槽位 0 / 4）：本机个人经验知识库（`/kb:ask`、`/kb:save`、`/kb:compile`、`/kb:lint`）。
   - **[delegate-plugin](https://github.com/haigeerlab/delegate-plugin)**（槽位 3）：跨后端只读审查（Codex / Claude Code / AGY）与明确授权的通用委托执行。
-  - **[agent-relay](https://github.com/haigeerlab/agent-relay)**（低频冻结 · 可选侧翼）：同一台 Mac 上跨宿主会话信箱与 `agent-relay memo` 本地备忘录。
+  - **[agent-relay](https://github.com/haigeerlab/agent-relay)**（可选独立侧翼 · 稳定维护）：同一台 Mac 上跨宿主会话信箱与 `agent-relay memo` 本地备忘录。
 - **历史归档仓**（不再接入新需求）：[module-crew](https://github.com/haigeerlab/module-crew)（已冻结归档）与 `session-protocol`（本地纯消息契约归档）。
 
 ## 文档导航
