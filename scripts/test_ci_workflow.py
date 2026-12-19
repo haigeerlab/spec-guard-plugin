@@ -18,7 +18,7 @@ SHA_PIN = re.compile(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$")
 # autopilot v2 Stage 3B: hub callers need exact permissions matching reusable workflows, nothing more.
 HUB_CALLERS = {
     "haigeerlab/autopilot-hub/.github/workflows/t4-guard.yml":
-        {"contents": "read", "pull-requests": "read", "issues": "read", "checks": "write"},
+        {"contents": "read", "pull-requests": "read", "issues": "read", "statuses": "write"},
     "haigeerlab/autopilot-hub/.github/workflows/rules.yml":
         {"contents": "read", "checks": "write", "pull-requests": "read"},
 }
