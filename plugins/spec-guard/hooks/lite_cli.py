@@ -19,6 +19,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from capability_map import MODULE_ID, MapError, parse_map
+from milestone_hints import probe_harness_manifest, probe_test_plan, scope_modules
 import module_stage
 import project_config
 
@@ -191,104 +192,6 @@ def _git_changed_files(root: Path, base: str | None) -> tuple[list[str], str | N
     return sorted(set(paths)), None
 
 
-_TEST_PLAN_ENTRY_ID_RE = re.compile(r"^(?:(?:FN|SC|IX|TP|SEC|REL)-[A-Z0-9-]+|S\d+)$")
-_TEST_PLAN_STATUS_HEADERS = frozenset({"status", "状态", "结果状态"})
-
-
-def _probe_harness_manifest(root: Path) -> dict | None:
-    manifest_path = root / ".harness" / "manifest.json"
-    if not manifest_path.is_file():
-        return None
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"present": True, "valid": False, "deferredGates": [], "gatesByStage": {}}
-    if not isinstance(data, dict):
-        return {"present": True, "valid": False, "deferredGates": [], "gatesByStage": {}}
-    gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
-    deferred = []
-    by_stage = {"module": [], "milestone": [], "final": []}
-    for name, spec in gates.items():
-        if not isinstance(spec, dict):
-            continue
-        stage = spec.get("stage", "module")
-        if stage in by_stage:
-            by_stage[stage].append(name)
-        if spec.get("status") == "deferred":
-            deferred.append(name)
-    return {
-        "present": True,
-        "valid": True,
-        "deferredGates": sorted(deferred),
-        "gatesByStage": {k: sorted(v) for k, v in by_stage.items()},
-    }
-
-
-def _probe_test_plan(root: Path) -> dict | None:
-    plan_path = root / "docs" / "TEST-PLAN.md"
-    if not plan_path.is_file():
-        return None
-    try:
-        text = plan_path.read_text(encoding="utf-8", errors="replace")
-    except (OSError, UnicodeError):
-        return {"present": True, "readable": False, "pending": 0, "fail": 0, "blocked": 0}
-    in_fence = False
-    in_table = False
-    status_col = None
-    counts = {"pending": 0, "fail": 0, "blocked": 0}
-    for raw_line in text.splitlines():
-        if re.match(r"^\s*(?:```|~~~)", raw_line):
-            in_fence = not in_fence
-            in_table = False
-            status_col = None
-            continue
-        if in_fence:
-            continue
-        stripped = raw_line.strip()
-        if not stripped.startswith("|"):
-            in_table = False
-            status_col = None
-            continue
-        inner = stripped[1:-1] if stripped.endswith("|") else stripped[1:]
-        cells = [cell.strip() for cell in inner.split("|")]
-        if all(cell and set(cell) <= set("-: ") for cell in cells):
-            continue
-        if not in_table:
-            in_table = True
-            status_col = None
-            for idx, header in enumerate(cells):
-                cleaned = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", header.strip("`* ").lower()).strip()
-                if cleaned in _TEST_PLAN_STATUS_HEADERS:
-                    status_col = idx
-                    break
-            continue
-        if status_col is None or not cells or status_col >= len(cells):
-            continue
-        entry_id = cells[0].strip("` ").strip()
-        if not _TEST_PLAN_ENTRY_ID_RE.fullmatch(entry_id):
-            continue
-        st = cells[status_col].strip("` ").upper()
-        if st == "PENDING":
-            counts["pending"] += 1
-        elif st == "FAIL":
-            counts["fail"] += 1
-        elif st == "BLOCKED":
-            counts["blocked"] += 1
-    return {"present": True, "readable": True, **counts}
-
-
-def _scope_modules(status: dict, target_module: str | None, scope: str) -> list[str]:
-    all_mods = status.get("modules", [])
-    if scope == "final":
-        return [m["id"] for m in all_mods]
-    if scope == "milestone" and target_module:
-        target = next((m for m in all_mods if m["id"] == target_module), None)
-        ms = target.get("milestone") if target else None
-        if ms:
-            return [m["id"] for m in all_mods if m.get("milestone") == ms]
-    return [target_module] if target_module else []
-
-
 def delivery_check(
     root: Path,
     *,
@@ -311,7 +214,7 @@ def delivery_check(
             warnings.append(f"无效模块名：{module}")
     resolved = Path(status["project"])
 
-    scoped_ids = _scope_modules(status, target_module, scope)
+    scoped_ids = scope_modules(status, target_module, scope)
     mods_by_id = {m["id"]: m for m in status.get("modules", [])}
     criteria = []
     spec_headings = []
@@ -358,8 +261,8 @@ def delivery_check(
     for path in changed:
         layers[classify_asset_layer(path)].append(path)
 
-    harness_info = _probe_harness_manifest(resolved)
-    test_plan_info = _probe_test_plan(resolved)
+    harness_info = probe_harness_manifest(resolved)
+    test_plan_info = probe_test_plan(resolved)
 
     if todo_info["open"] > 0:
         label = f"范围 `{scope}`" if scope != "module" else f"模块 `{target_module}`"
