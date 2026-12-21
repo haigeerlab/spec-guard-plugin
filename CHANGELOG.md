@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.111.0] - 2026-12-21
+
+### 新增与协同对齐
+
+- **对齐 5 列能力图、里程碑与 `MS-Final` 收口提醒及 `delivery-check` 分级联动（PR `#583`）。**
+  - `capability_map.py` 按列名动态解析可选 `Milestone` / `Status` 列，与 `arch-harness init --profile strict` 生成的 5 列能力图无缝互通，保持 3 列表 100% 兼容。
+  - `module_stage.py` 在 `MODULE_DONE` 里程碑收口、`DONE`（`MS-Final`）全软件终验及 `Status` 列未同步 `PASS` 时补充只读提醒（不改 `stage` 枚举名、保持 `quiet-injection` 去重）。
+  - `lite_cli.py delivery-check` 新增可选 `--scope module|milestone|final`，只读探测 `.harness/manifest.json` 与 `docs/TEST-PLAN.md`（未改 `interface.json` 2.0）。
+
+### 重构
+
+- **拆分 `milestone_hints.py` 收敛单文件体量（PR `#584`）。** 将新增只读探测与里程碑/`MS-Final` 文案抽离为独立纯标准库小模块（`lite_cli.py` 降至 476 行、`module_stage.py` 净减至 776 行），行为与文案完全不变。
+
 ## [0.110.1] - 2026-12-16
 
 ### 重构与清理
