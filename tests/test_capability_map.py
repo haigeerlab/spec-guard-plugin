@@ -109,5 +109,37 @@ class DeclaredGroupsTests(unittest.TestCase):
         self.assertEqual(set(result), {"ok", "modules", "orderGroups", "order"})
         self.assertEqual(result["orderGroups"], [["a"], ["b"], ["c"], ["d"]])
 
+    def test_five_column_arch_harness_interop_and_dynamic_headers(self):
+        handle, path = tempfile.mkstemp(suffix=".md")
+        os.close(handle)
+        self.addCleanup(os.remove, path)
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(
+                "# CAPABILITY-MAP — `demo`\n\n"
+                "## Goal\n\n"
+                "Core capabilities and delivery milestones for `demo`.\n\n"
+                "| Module id | Responsibility | Depends on | Milestone | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| core-slice | Core vertical slice | — | M1 | PASS |\n"
+                "| billing | Billing | core-slice | M2 | PENDING |\n\n"
+                "Build order: core-slice → billing\n"
+            )
+        parsed = parse_map(path)
+        self.assertEqual([r.module_id for r in parsed.rows], ["core-slice", "billing"])
+        self.assertEqual([(r.milestone, r.status) for r in parsed.rows], [("M1", "PASS"), ("M2", "PENDING")])
+
+        # 4-column table with Status (no Milestone) must not misread Status as Milestone
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(
+                "# Map\n\n"
+                "| Module id | Responsibility | Depends on | Status |\n"
+                "| --- | --- | --- | --- |\n"
+                "| alpha | core | — | PASS |\n\n"
+                "Build order: alpha\n"
+            )
+        four_col = parse_map(path)
+        self.assertIsNone(four_col.rows[0].milestone)
+        self.assertEqual(four_col.rows[0].status, "PASS")
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

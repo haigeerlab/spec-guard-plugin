@@ -473,8 +473,12 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         )
 
     order = list(parsed.order) or [row.module_id for row in parsed.rows]
+    rows_by_id = {row.module_id: row for row in parsed.rows}
     states = [module_state(root, module_id) for module_id in order]
     by_id = {state["id"]: state for state in states}
+    has_status_col = any(row.status is not None for row in parsed.rows)
+    has_harness = (root / ".harness" / "manifest.json").is_file()
+    has_test_plan = (root / "docs" / "TEST-PLAN.md").is_file()
     active, active_status = active_module_state(root)
     active = active if active_status == "present" else None
     stage, current, source, pending = project_stage(states, active)
@@ -537,8 +541,16 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         hint = ""
 
     if stage == "DONE":
+        drifted_status = tuple(
+            s["id"] for s in states
+            if has_status_col and (rows_by_id[s["id"]].status or "").upper() != "PASS"
+        )
         info.update(
-            facts=["DONE", current["id"] if current else None, zh, static_notes, bool(unmerged and unmerged[0] > 0), deferred],
+            facts=[
+                "DONE", current["id"] if current else None, zh, static_notes,
+                bool(unmerged and unmerged[0] > 0), deferred,
+                has_harness, has_test_plan, drifted_status,
+            ],
             stage="DONE",
             module=None,
             open=None,
@@ -551,6 +563,32 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
                 "- activeModule `%s` 已完成，可以清除。" if zh else
                 "- activeModule `%s` is already done and can be cleared."
             ) % current["id"])
+        if drifted_status:
+            notes.append((
+                "- 能力图 Status 同步提醒: 模块 %s 已完成但 Status 列尚非 PASS（如联用 arch-harness 请更新，确保门禁晋级正常触发）。"
+                if zh else
+                "- Status sync hint: completed module(s) %s are not yet marked PASS in the capability map "
+                "(update Status so arch-harness gate promotion triggers)."
+            ) % ", ".join("`%s`" % safe_fragment(m) for m in drifted_status[:5]))
+        if has_harness or has_test_plan:
+            final_action = (
+                "运行 `arch-harness check --stage final`" if zh else "run `arch-harness check --stage final`"
+            ) if has_harness else (
+                "核销 `docs/TEST-PLAN.md`" if zh else "verify `docs/TEST-PLAN.md`"
+            )
+            notes.append((
+                "- 全软件终验（MS-Final）: 交付前请%s，核销全量功能/场景测试零 PENDING/FAIL 并附截图（核心主链路按需录屏，本地可加 `--verify-evidence`），完成异厂商红线终检。"
+                if zh else
+                "- Final acceptance (MS-Final): %s before delivery, verify zero PENDING/FAIL in functional/scenario "
+                "tests with screenshots (video on demand; add `--verify-evidence` locally), and complete redline review."
+            ) % final_action)
+        else:
+            notes.append(
+                "- 全软件终验（MS-Final）: 交付前请完成全量功能/场景验收并附实证（涉及 UI 附实拍截图，核心主链路按需录屏）与红线终检。"
+                if zh else
+                "- Final acceptance (MS-Final): complete end-to-end functional/scenario checks with evidence "
+                "(UI screenshots, video on demand) and redline review before delivery."
+            )
         if hint:
             notes.append(hint)
         all_done = ((
@@ -603,6 +641,33 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         )
 
     lite_mode = _lite_workflow(root)
+    closed_milestone = None
+    drifted_current = False
+    if stage == "MODULE_DONE":
+        cur_row = rows_by_id.get(module)
+        if cur_row is not None and has_status_col and (cur_row.status or "").upper() != "PASS":
+            drifted_current = True
+            notes.append((
+                "- 能力图 Status 同步提醒: 模块 `%s` 已完成但 Status 列尚非 PASS（如联用 arch-harness 请更新，确保门禁晋级正常触发）。"
+                if zh else
+                "- Status sync hint: completed module `%s` is not yet marked PASS in the capability map "
+                "(update Status so arch-harness gate promotion triggers)."
+            ) % safe_fragment(module))
+        if cur_row is not None and cur_row.milestone:
+            ms_modules = [s for s in states if rows_by_id[s["id"]].milestone == cur_row.milestone]
+            if ms_modules and all(s["stage"] == "DONE" for s in ms_modules):
+                closed_milestone = cur_row.milestone
+                ms_action = (
+                    "运行 `arch-harness check --stage milestone`" if zh else "run `arch-harness check --stage milestone`"
+                ) if has_harness else (
+                    "核销 `docs/TEST-PLAN.md`" if zh else "verify `docs/TEST-PLAN.md`"
+                )
+                notes.append((
+                    "- 里程碑收口提醒（`%s`）: 该里程碑全部模块已完成，进入下一里程碑前请%s，完成跨模块功能/场景验收并附 UI 截图（如涉界面）。"
+                    if zh else
+                    "- Milestone closeout (%s): all modules in this milestone are done; %s for cross-module "
+                    "functional/scenario checks and UI screenshots before starting the next milestone."
+                ) % (safe_fragment(closed_milestone), ms_action))
     needs_spec_step = (
         ("写 `spec/%s.md`（workflow=lite：写完即可推进，不停下交审）。" if lite_mode else "写 `spec/%s.md` 并交审。") % module
         if zh else
@@ -678,6 +743,9 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
             tuple(p["id"] for p in paused),
             bool(unmerged and unmerged[0] > 0),
             lite_mode,
+            closed_milestone,
+            drifted_current,
+            has_harness if stage == "MODULE_DONE" else False,
         ] + (["plan-mode"] if plan_mode_active else []),
         stage=stage,
         module=module,
