@@ -132,6 +132,8 @@ def project_status(root: Path) -> dict:
                     "id": row.module_id,
                     "responsibility": row.responsibility,
                     "dependsOn": list(row.depends_on),
+                    "milestone": row.milestone,
+                    "status": row.status,
                     "spec": spec_present,
                     "todo": todo_info,
                 })
@@ -189,10 +191,117 @@ def _git_changed_files(root: Path, base: str | None) -> tuple[list[str], str | N
     return sorted(set(paths)), None
 
 
-def delivery_check(root: Path, *, module: str | None = None, base: str | None = None) -> dict:
-    """Summarize contract criteria, open todo items, and 5-layer code asset changes."""
+_TEST_PLAN_ENTRY_ID_RE = re.compile(r"^(?:(?:FN|SC|IX|TP|SEC|REL)-[A-Z0-9-]+|S\d+)$")
+_TEST_PLAN_STATUS_HEADERS = frozenset({"status", "状态", "结果状态"})
+
+
+def _probe_harness_manifest(root: Path) -> dict | None:
+    manifest_path = root / ".harness" / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"present": True, "valid": False, "deferredGates": [], "gatesByStage": {}}
+    if not isinstance(data, dict):
+        return {"present": True, "valid": False, "deferredGates": [], "gatesByStage": {}}
+    gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
+    deferred = []
+    by_stage = {"module": [], "milestone": [], "final": []}
+    for name, spec in gates.items():
+        if not isinstance(spec, dict):
+            continue
+        stage = spec.get("stage", "module")
+        if stage in by_stage:
+            by_stage[stage].append(name)
+        if spec.get("status") == "deferred":
+            deferred.append(name)
+    return {
+        "present": True,
+        "valid": True,
+        "deferredGates": sorted(deferred),
+        "gatesByStage": {k: sorted(v) for k, v in by_stage.items()},
+    }
+
+
+def _probe_test_plan(root: Path) -> dict | None:
+    plan_path = root / "docs" / "TEST-PLAN.md"
+    if not plan_path.is_file():
+        return None
+    try:
+        text = plan_path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, UnicodeError):
+        return {"present": True, "readable": False, "pending": 0, "fail": 0, "blocked": 0}
+    in_fence = False
+    in_table = False
+    status_col = None
+    counts = {"pending": 0, "fail": 0, "blocked": 0}
+    for raw_line in text.splitlines():
+        if re.match(r"^\s*(?:```|~~~)", raw_line):
+            in_fence = not in_fence
+            in_table = False
+            status_col = None
+            continue
+        if in_fence:
+            continue
+        stripped = raw_line.strip()
+        if not stripped.startswith("|"):
+            in_table = False
+            status_col = None
+            continue
+        inner = stripped[1:-1] if stripped.endswith("|") else stripped[1:]
+        cells = [cell.strip() for cell in inner.split("|")]
+        if all(cell and set(cell) <= set("-: ") for cell in cells):
+            continue
+        if not in_table:
+            in_table = True
+            status_col = None
+            for idx, header in enumerate(cells):
+                cleaned = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", header.strip("`* ").lower()).strip()
+                if cleaned in _TEST_PLAN_STATUS_HEADERS:
+                    status_col = idx
+                    break
+            continue
+        if status_col is None or not cells or status_col >= len(cells):
+            continue
+        entry_id = cells[0].strip("` ").strip()
+        if not _TEST_PLAN_ENTRY_ID_RE.fullmatch(entry_id):
+            continue
+        st = cells[status_col].strip("` ").upper()
+        if st == "PENDING":
+            counts["pending"] += 1
+        elif st == "FAIL":
+            counts["fail"] += 1
+        elif st == "BLOCKED":
+            counts["blocked"] += 1
+    return {"present": True, "readable": True, **counts}
+
+
+def _scope_modules(status: dict, target_module: str | None, scope: str) -> list[str]:
+    all_mods = status.get("modules", [])
+    if scope == "final":
+        return [m["id"] for m in all_mods]
+    if scope == "milestone" and target_module:
+        target = next((m for m in all_mods if m["id"] == target_module), None)
+        ms = target.get("milestone") if target else None
+        if ms:
+            return [m["id"] for m in all_mods if m.get("milestone") == ms]
+    return [target_module] if target_module else []
+
+
+def delivery_check(
+    root: Path,
+    *,
+    module: str | None = None,
+    base: str | None = None,
+    scope: str = "module",
+) -> dict:
+    """Summarize contract criteria, open todo items, 5-layer assets, and optional harness/TEST-PLAN state."""
     status = project_status(root)
     warnings = []
+    if scope not in ("module", "milestone", "final"):
+        warnings.append(f"无效 scope：{scope}，已回退为 module")
+        scope = "module"
     target_module = status.get("activeModule")
     if module is not None:
         if isinstance(module, str) and MODULE_ID.fullmatch(module):
@@ -202,16 +311,23 @@ def delivery_check(root: Path, *, module: str | None = None, base: str | None = 
             warnings.append(f"无效模块名：{module}")
     resolved = Path(status["project"])
 
+    scoped_ids = _scope_modules(status, target_module, scope)
+    mods_by_id = {m["id"]: m for m in status.get("modules", [])}
     criteria = []
     spec_headings = []
-    if target_module:
-        spec_file = resolved / "spec" / f"{target_module}.md"
+    total_done = 0
+    total_open = 0
+    all_open_items = []
+    todo_present = False
+    status_drift = []
+    for mod_id in scoped_ids:
+        spec_file = resolved / "spec" / f"{mod_id}.md"
         if spec_file.is_file():
             try:
                 spec_text = spec_file.read_text(encoding="utf-8", errors="replace")
             except (OSError, UnicodeError) as error:
                 spec_text = ""
-                warnings.append(f"Spec 读取失败：{error}")
+                warnings.append(f"Spec 读取失败（{mod_id}）：{error}")
             for line in spec_text.splitlines():
                 h = HEADING_RE.match(line)
                 if h:
@@ -219,33 +335,70 @@ def delivery_check(root: Path, *, module: str | None = None, base: str | None = 
                 m = re.match(r"^\s*(?:[-*]|\d+\.)\s+(S\d+\b.*)$", line)
                 if m:
                     criteria.append(m.group(1).strip())
-        todo_info = parse_todo_counts(resolved / "tasks" / target_module / "todo.md")
-    else:
-        todo_info = {"present": False, "done": 0, "open": 0, "openItems": []}
+        mod_todo = parse_todo_counts(resolved / "tasks" / mod_id / "todo.md")
+        if mod_todo["present"]:
+            todo_present = True
+            total_done += mod_todo["done"]
+            total_open += mod_todo["open"]
+            all_open_items.extend(mod_todo["openItems"])
+        mod_meta = mods_by_id.get(mod_id)
+        if mod_meta and mod_meta.get("status") is not None:
+            has_plan = (resolved / "tasks" / mod_id / "plan.md").is_file()
+            if has_plan and mod_todo["open"] == 0 and (mod_meta["status"] or "").upper() != "PASS":
+                status_drift.append(mod_id)
+    todo_info = {
+        "present": todo_present,
+        "done": total_done,
+        "open": total_open,
+        "openItems": all_open_items,
+    }
 
     changed, git_note = _git_changed_files(resolved, base)
     layers = {bucket: [] for bucket in ASSET_BUCKETS}
     for path in changed:
         layers[classify_asset_layer(path)].append(path)
 
+    harness_info = _probe_harness_manifest(resolved)
+    test_plan_info = _probe_test_plan(resolved)
+
     if todo_info["open"] > 0:
-        warnings.append(f"模块 `{target_module}` 仍有 {todo_info['open']} 项未勾选 todo")
+        label = f"范围 `{scope}`" if scope != "module" else f"模块 `{target_module}`"
+        warnings.append(f"{label} 仍有 {todo_info['open']} 项未勾选 todo")
+    if status_drift:
+        warnings.append(f"能力图 Status 未同步为 PASS：{', '.join(status_drift[:5])}")
     if layers["依赖与配置"]:
         warnings.append(f"触及依赖或配置：{', '.join(layers['依赖与配置'][:5])}")
     if layers["接口与契约"]:
         warnings.append(f"触及接口或契约：{', '.join(layers['接口与契约'][:5])}")
+    if harness_info and harness_info.get("valid") is False:
+        warnings.append("检测到 .harness/manifest.json 但无法解析为合法 JSON")
+    elif harness_info and harness_info["deferredGates"]:
+        warnings.append(f"arch-harness 仍有 deferred 门禁：{', '.join(harness_info['deferredGates'][:5])}")
+    if harness_info and harness_info.get("valid") and scope in ("milestone", "final"):
+        warnings.append(f"建议运行：arch-harness check --stage {scope}")
+    if test_plan_info and test_plan_info.get("readable"):
+        tp_issues = test_plan_info["pending"] + test_plan_info["fail"] + test_plan_info["blocked"]
+        if tp_issues > 0:
+            warnings.append(
+                f"docs/TEST-PLAN.md 尚有待闭项：PENDING={test_plan_info['pending']}, "
+                f"FAIL={test_plan_info['fail']}, BLOCKED={test_plan_info['blocked']}"
+            )
     if git_note:
         warnings.append(f"Git 变更未读取：{git_note}")
 
     return {
         "project": status["project"],
         "workflow": status["workflow"],
+        "scope": scope,
         "module": target_module,
+        "scopedModules": scoped_ids,
         "specHeadings": spec_headings,
         "acceptanceCriteria": criteria,
         "todo": todo_info,
         "changedCount": len(changed),
         "layers": layers,
+        "harness": harness_info,
+        "testPlan": test_plan_info,
         "warnings": warnings,
     }
 
@@ -352,7 +505,10 @@ def _print_status(data: dict) -> None:
 
 
 def _print_delivery(data: dict) -> None:
-    print(f"delivery-check: {data['project']} (workflow={data['workflow']}, module={data['module'] or '-'})")
+    print(
+        f"delivery-check: {data['project']} "
+        f"(workflow={data['workflow']}, scope={data.get('scope', 'module')}, module={data['module'] or '-'})"
+    )
     print(f"changed files: {data['changedCount']} · todo open: {data['todo']['open']}")
     for bucket in ASSET_BUCKETS:
         items = data["layers"][bucket]
@@ -374,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
     dc.add_argument("--project", default=".", help="Target project root")
     dc.add_argument("--module", help="Module id (defaults to activeModule)")
     dc.add_argument("--base", help="Git ref/commit to diff against (defaults to working tree)")
+    dc.add_argument("--scope", choices=("module", "milestone", "final"), default="module", help="Check scope")
     dc.add_argument("--json", action="store_true")
 
     hs = sub.add_parser("hook-summary", help="Render single-process hook summary for workflow=lite")
@@ -404,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             print(text)
         return 0
 
-    data = delivery_check(Path(args.project), module=args.module, base=args.base)
+    data = delivery_check(Path(args.project), module=args.module, base=args.base, scope=args.scope)
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:

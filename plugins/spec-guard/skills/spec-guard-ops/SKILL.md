@@ -49,7 +49,7 @@ AGY 兜底：若 `PLUGIN_ROOT` 缺失或未指向本插件，先按 `agy plugin 
 
 ```bash
 python3 -B "$ROOT/hooks/lite_cli.py" status --project "$PROJECT" --json
-python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main --json
+python3 -B "$ROOT/hooks/lite_cli.py" delivery-check --project "$PROJECT" --base main [--scope module|milestone|final] --json
 ```
 
 ## setup / teardown

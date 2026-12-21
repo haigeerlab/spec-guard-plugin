@@ -285,6 +285,80 @@ class LiteWorkflowTest(unittest.TestCase):
             self.assertTrue(build_brief_2)
             self.assertTrue(brief_build.startswith("spec-guard: BUILDING"))
 
+    def test_milestone_closeout_status_drift_and_delivery_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Tester"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@example.invalid"], check=True)
+            (root / ".agent").mkdir(parents=True)
+            (root / ".agent" / "config.json").write_text(
+                json.dumps({"version": 1, "artifactLanguage": "zh-CN", "workflow": "lite"}),
+                encoding="utf-8",
+            )
+            (root / ".agent" / "state.json").write_text(
+                json.dumps({"activeModule": "alpha"}),
+                encoding="utf-8",
+            )
+            (root / "spec").mkdir()
+            (root / "spec" / "CAPABILITY-MAP.md").write_text(
+                "# Capability Map\n\n## Goal\n\nDemo.\n\n"
+                "| Module id | Responsibility | Depends on | Milestone | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| alpha | Core | — | M1 | PENDING |\n"
+                "| beta | Extra | alpha | M2 | PENDING |\n\n"
+                "Build order: alpha → beta\n",
+                encoding="utf-8",
+            )
+            for mod in ("alpha", "beta"):
+                (root / "spec" / f"{mod}.md").write_text(f"# {mod}\n\n- S1 {mod} criterion\n", encoding="utf-8")
+                tdir = root / "tasks" / mod
+                tdir.mkdir(parents=True)
+                (tdir / "plan.md").write_text("# Plan\n", encoding="utf-8")
+            (root / "tasks" / "alpha" / "todo.md").write_text("- [x] done\n", encoding="utf-8")
+            (root / "tasks" / "beta" / "todo.md").write_text("- [ ] pending\n", encoding="utf-8")
+            (root / ".harness").mkdir()
+            (root / ".harness" / "manifest.json").write_text(
+                json.dumps({"gates": {"unit": {"status": "enabled"}, "e2e": {"status": "deferred", "stage": "final"}}}),
+                encoding="utf-8",
+            )
+            (root / "docs").mkdir()
+            (root / "docs" / "TEST-PLAN.md").write_text(
+                "# TEST-PLAN\n\n"
+                "| 编号 | 模块 | 测试引用 | 状态 |\n"
+                "| --- | --- | --- | --- |\n"
+                "| `FN-01` | `alpha` | `tests/a.py` | `PASS` |\n"
+                "| `SC-01` | `beta` | `-` | `PENDING` |\n"
+                "| `SC-02` | `beta` | `-` | `FAIL` |\n",
+                encoding="utf-8",
+            )
+
+            info = {}
+            hint_text = module_stage._describe_body(root, "agy", info)
+            self.assertIn("里程碑收口提醒（`M1`）", hint_text)
+            self.assertIn("arch-harness check --stage milestone", hint_text)
+            self.assertIn("能力图 Status 同步提醒", hint_text)
+
+            dc_ms = lite_cli.delivery_check(root, scope="milestone")
+            self.assertEqual(dc_ms["scope"], "milestone")
+            self.assertEqual(dc_ms["scopedModules"], ["alpha"])
+            self.assertEqual(dc_ms["harness"]["deferredGates"], ["e2e"])
+            self.assertEqual(dc_ms["testPlan"]["pending"], 1)
+            self.assertEqual(dc_ms["testPlan"]["fail"], 1)
+            self.assertTrue(any("Status 未同步为 PASS" in w for w in dc_ms["warnings"]))
+            self.assertTrue(any("arch-harness check --stage milestone" in w for w in dc_ms["warnings"]))
+
+            dc_fin = lite_cli.delivery_check(root, scope="final")
+            self.assertEqual(dc_fin["scopedModules"], ["alpha", "beta"])
+            self.assertEqual(dc_fin["todo"]["open"], 1)
+            self.assertTrue(any("arch-harness check --stage final" in w for w in dc_fin["warnings"]))
+
+            # Close beta too -> DONE emits MS-Final hint
+            (root / "tasks" / "beta" / "todo.md").write_text("- [x] done\n", encoding="utf-8")
+            done_text = module_stage._describe_body(root, "agy", {})
+            self.assertIn("全软件终验（MS-Final）", done_text)
+            self.assertIn("arch-harness check --stage final", done_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,8 @@
 Build order: example-a → example-b
 
 <!-- Spec Guard 按严格串行推进。为兼容上游格式，逗号分组会按左到右顺序展开为单模块步骤，不代表并行授权。 -->
+<!-- 与 arch-harness 联用时，可在模块表右侧追加可选列 `| Milestone | Status |`（如 `| M1 | PENDING |`），
+     spec-guard 按列名动态解析且保持兼容 3 列表。 -->
 
 ---
 

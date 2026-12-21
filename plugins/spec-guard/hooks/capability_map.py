@@ -12,11 +12,14 @@ class MapError(ValueError):
 
 
 class ModuleRow(object):
-    def __init__(self, module_id, normalized_row, depends_on, responsibility=None):
+    def __init__(self, module_id, normalized_row, depends_on, responsibility=None,
+                 milestone=None, status=None):
         self.module_id = module_id
         self.normalized_row = normalized_row
         self.depends_on = depends_on
         self.responsibility = responsibility
+        self.milestone = milestone
+        self.status = status
 
 
 class ParsedMap(object):
@@ -56,7 +59,21 @@ def _table_cells(line):
     return [cell.strip() for cell in text.split("|")]
 
 
-def _parse_rows(lines, strict=False):
+_MILESTONE_HEADERS = ("milestone", "里程碑")
+_STATUS_HEADERS = ("status", "状态", "当前状态")
+
+
+def _optional_col(headers, candidates):
+    for index, header in enumerate(headers):
+        if index < 3:
+            continue
+        cleaned = _strip_ticks(header).strip("* ").lower()
+        if cleaned in candidates:
+            return index
+    return None
+
+
+def _parse_rows(lines, strict=False, milestone_col=None, status_col=None):
     rows = []
     for line in lines:
         if not line.lstrip().startswith("|"):
@@ -71,7 +88,16 @@ def _parse_rows(lines, strict=False):
             continue
         module_id = _strip_ticks(first)
         normalized = "|".join([module_id] + cells[1:])
-        rows.append(ModuleRow(module_id, normalized, _parse_dependencies(cells[2]), cells[1]))
+        milestone = None
+        if milestone_col is not None and milestone_col < len(cells):
+            raw_ms = _strip_ticks(cells[milestone_col])
+            milestone = raw_ms if raw_ms not in ("", "-", "—") else None
+        status = None
+        if status_col is not None and status_col < len(cells):
+            raw_st = _strip_ticks(cells[status_col])
+            status = raw_st if raw_st not in ("", "-", "—") else None
+        rows.append(ModuleRow(module_id, normalized, _parse_dependencies(cells[2]), cells[1],
+                              milestone=milestone, status=status))
     return rows
 
 
@@ -132,7 +158,9 @@ def _strict_rows(lines):
             if any(not item for item in dependencies) or len(set(dependencies)) != len(dependencies):
                 raise MapError("依赖列表不能包含空项或重复项")
         selected.append(line)
-    rows = _parse_rows(selected, strict=True)
+    milestone_col = _optional_col(header, _MILESTONE_HEADERS)
+    status_col = _optional_col(header, _STATUS_HEADERS)
+    rows = _parse_rows(selected, strict=True, milestone_col=milestone_col, status_col=status_col)
     if len(rows) != len(selected):
         raise MapError("模块表存在无效的模块行")
     return rows
