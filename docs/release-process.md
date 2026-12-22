@@ -29,7 +29,7 @@
    （且 AGY manifest 仅包含规范允许的顶层字段），并把中英两份 README（`README.md`、`README.en.md`）里 Codex 安装命令
    的 `--ref` 改成新版本；`check-manifests.py` 与 `check-readme-sync.py` 会拦下不一致。
 2. 按用户影响更新 `CHANGELOG.md`。
-3. 若存在破坏性行为变更，先在 `docs/migrations/` 提供迁移指南。
+3. 若存在破坏性行为变更，先在变更说明中提供迁移指南。
 4. 运行 `/bin/bash scripts/validate.sh` 与受改动面影响的聚焦测试，并确认 `agy plugin validate --json ./plugins/spec-guard` 返回 0 个错误。
 5. 若修改 Codex 或 AGY manifest、hook 或技能，运行 `/bin/bash evals/codex-plugin-smoke.sh --selftest` 与
    `/bin/bash tests/test-agy-hook-entry.sh`。

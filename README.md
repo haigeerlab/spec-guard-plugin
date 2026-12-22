@@ -122,11 +122,12 @@ spec-guard **可独立安装使用**，没有强绑定其他仓库；在完整�
 
 ## 文档导航
 
+- **核心真源（L1）**：[产品需求文档（PRD）](docs/PRD.md) · [架构说明](docs/ARCHITECTURE.md) · [术语与字典](docs/GLOSSARY.md) · [状态机与流转](docs/FLOWS-AND-STATES.md) · [架构决策记录（ADR）](docs/decisions/README.md)
 - [上手：走完第一个模块](docs/getting-started.md) · [使用流程](docs/workflow.md) · [命令参考](docs/commands.md)
 - [约定块](docs/convention-block.md) · [故障排查](docs/troubleshooting.md) · [设计与架构](docs/design.md)
 - [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [更新日志](CHANGELOG.md)
 
-> **使用者导航提示**：使用者只需看本页与 `docs/`；仓内 `spec/`、`tasks/`、`docs/reports/`、`docs/retirements/` 为本仓研发规格与历史归档，无需作为使用手册阅读。
+> **使用者导航提示**：使用者只需看本页与 `docs/`；仓内 `spec/` 保留本仓研发模块合同，历史一次性流水与已完结 `tasks/` 已清理（留存于 Git）。
 
 ## 许可
 

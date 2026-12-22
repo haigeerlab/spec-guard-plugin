@@ -118,11 +118,12 @@ spec-guard **can be installed completely standalone** without other plugins. Wit
 
 ## Documentation
 
+- **Core docs (L1, in Chinese)**: [PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [Flows & States](docs/FLOWS-AND-STATES.md) · [ADRs](docs/decisions/README.md)
 - [Getting started: first module](docs/getting-started.md) · [Workflow](docs/workflow.md) · [Command reference](docs/commands.md)
 - [Convention block](docs/convention-block.md) · [Troubleshooting](docs/troubleshooting.md) · [Design & architecture](docs/design.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-> **Visitor guide**: users only need this page and `docs/`; `spec/`, `tasks/`, `docs/reports/`, and `docs/retirements/` hold repository development specs and historical archives.
+> **Visitor guide**: users only need this page and `docs/`; `spec/` keeps repository module contracts while historical one-off reports and completed `tasks/` were cleaned up (preserved in Git).
 
 ## License
 

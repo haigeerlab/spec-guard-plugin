@@ -140,6 +140,6 @@ grep -n -A3 'marketplaces.spec-guard-marketplace' ~/.codex/config.toml
 ## 本机散装 Claude Hook 切换与回滚
 
 - 如果本机早期曾在 `~/.claude/settings.json` 与 `~/.claude/hooks/` 手动挂接 `stage-axis-gate.sh` 或 `agent-skills-inject.sh`，继续保留这两份全局散装脚本会与新版插件内置 `phase-guard.sh` 引起重复注入或门禁双轨冲突。
-- 完整替代对照、配置备份、停用与回滚步骤见 [本机 Claude 散装 Hook 停用与回滚 Runbook](migrations/local-claude-hooks-cutover.md)。
+- 历史停用与回滚记录（`docs/migrations/local-claude-hooks-cutover.md`）已随文档标准化清理，完整留存于 Git 历史。
 
 还没解决的，按[贡献指南](../CONTRIBUTING.md#报-bug)报 bug，附上 `/spec-guard:phase` 与 `/spec-guard:verify-artifacts` 的输出。
