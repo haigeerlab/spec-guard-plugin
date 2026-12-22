@@ -121,5 +121,5 @@ plugins/spec-guard/
 
 ## 已退役的边界
 
-- **远端 tracker 桥（v0.15 退役）**：远端投影、绑定与同步命令已移除，完整说明见[退役说明](retirements/spec-github-bridge-retirement.md)。
-- **v0.110.0 核心收敛**：`skill-bridge` 跨宿主胶水探测、Proposal 生命周期、`Epiq` 本地事项账本、文档治理及 `agent_relay_probe.py` 探测已从插件主干移除，相关历史迁移与归档说明见 [可选能力归档](optional-features.md) 与 [协作接口归档](collaboration-interface.md)。
+- **远端 tracker 桥（v0.15 退役）**：远端投影、绑定与同步命令已移除（历史退役记录已随文档标准化清理，完整留存于 Git 历史）。
+- **v0.110.0 核心收敛**：`skill-bridge` 跨宿主胶水探测、Proposal 生命周期、`Epiq` 本地事项账本、文档治理及 `agent_relay_probe.py` 探测已从插件主干移除（相关历史归档已清理，完整留存于 Git 历史）。
