@@ -151,6 +151,50 @@ class LiteWorkflowTest(unittest.TestCase):
             (root / "spec" / "CAPABILITY-MAP.md").write_text("# Broken\nno table here\n", encoding="utf-8")
             self.assertEqual(lite_cli.main(["status", "--project", str(root)]), 1)
 
+    def test_delivery_invalid_map_reports_unknown_totals_and_keeps_local_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_project(root, "lite")
+            (root / ".harness").mkdir()
+            (root / ".harness" / "manifest.json").write_text('{"gates": {}}', encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "TEST-PLAN.md").write_text("# Plan", encoding="utf-8")
+            path = root / "spec" / "CAPABILITY-MAP.md"
+            path.write_text(MAP_TEXT.replace(" | — |", " |"), encoding="utf-8")
+            cmd = [sys.executable, "-B", str(HERE / "lite_cli.py"), "delivery-check",
+                   "--project", tmp, "--scope", "final"]
+            for content in (path.read_bytes(), b"\xff\xfe"):
+                with self.subTest(content=content):
+                    path.write_bytes(content)
+                    error = lite_cli.project_status(root)["mapError"]
+                    dc = json.loads(subprocess.check_output(cmd + ["--json"], text=True))
+                    self.assertIn("能力图", dc["warnings"][0])
+                    self.assertIn(error, dc["warnings"][0])
+                    self.assertIsNone(dc["todo"]["open"])
+                    self.assertIsNone(dc["todo"]["done"])
+                    self.assertTrue(dc["harness"]["valid"])
+                    self.assertTrue(dc["testPlan"]["readable"])
+                    plain = subprocess.check_output(cmd, text=True)
+                    self.assertIn(dc["warnings"][0], plain)
+                    self.assertNotIn("todo open: 0", plain)
+                    local = lite_cli.delivery_check(root, module="alpha")
+                    self.assertIn("能力图", local["warnings"][0])
+                    self.assertEqual(local["todo"]["open"], 1)
+                    self.assertIn("S1 支持查询与状态汇报", local["acceptanceCriteria"])
+                    partial = lite_cli.delivery_check(root, scope="milestone")
+                    self.assertIsNone(partial["todo"]["open"])
+                    self.assertEqual(partial["todo"]["openItems"], ["补单测"])
+                    absent = lite_cli.delivery_check(root, module="missing")
+                    self.assertIsNone(absent["todo"]["open"])
+
+            path.unlink()
+            missing = lite_cli.delivery_check(root, scope="final")
+            self.assertEqual(missing["todo"]["open"], 0)
+            self.assertFalse(any("能力图" in w for w in missing["warnings"]))
+            path.mkdir()
+            self.assertEqual(lite_cli.project_status(root)["mapStatus"], "invalid")
+            self.assertIsNone(lite_cli.delivery_check(root, scope="final")["todo"]["open"])
+
     def test_lite_cli_status_and_delivery_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -54,9 +54,16 @@ def _parse_dependencies(value):
 
 def _table_cells(line):
     text = line.strip()[1:]
-    if text.endswith("|"):
-        text = text[:-1]
-    return [cell.strip() for cell in text.split("|")]
+    # 成对跳过反斜杠和下一字符，仅未转义的竖线分列。保留单元格原文及空依赖列。
+    cells = []
+    start = 0
+    for match in re.finditer(r"\\.|[|]", text):
+        if match[0] == "|":
+            cells.append(text[start:match.start()].strip())
+            start = match.end()
+    if start < len(text) or not cells:
+        cells.append(text[start:].strip())
+    return cells
 
 
 _MILESTONE_HEADERS = ("milestone", "里程碑")
@@ -73,14 +80,12 @@ def _optional_col(headers, candidates):
     return None
 
 
-def _parse_rows(lines, strict=False, milestone_col=None, status_col=None):
+def _parse_rows(lines, milestone_col=None, status_col=None):
     rows = []
     for line in lines:
         if not line.lstrip().startswith("|"):
             continue
-        # 摘要兼容模式保留旧规范化，严格模式只剥一层表格边框，保留空依赖列。
-        cells = (_table_cells(line) if strict else
-                 [cell.strip() for cell in line.strip().strip("|").split("|")])
+        cells = _table_cells(line)
         if len(cells) < 3:
             continue
         first = cells[0]
@@ -160,7 +165,7 @@ def _strict_rows(lines):
         selected.append(line)
     milestone_col = _optional_col(header, _MILESTONE_HEADERS)
     status_col = _optional_col(header, _STATUS_HEADERS)
-    rows = _parse_rows(selected, strict=True, milestone_col=milestone_col, status_col=status_col)
+    rows = _parse_rows(selected, milestone_col=milestone_col, status_col=status_col)
     if len(rows) != len(selected):
         raise MapError("模块表存在无效的模块行")
     return rows

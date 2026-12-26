@@ -112,6 +112,8 @@ python3 -B hooks/lite_cli.py delivery-check --project <路径> [--module <id>] [
 
 在多工作区或 `workflow=lite` 场景下，不依赖当前工作目录 Hook，显式按 `--project` 查看能力图与 todo 进度，或按 5 层代码资产分类汇总交付变更与缺口。
 
+能力图存在但无法读取或解析时，`status` 退出码为 1。`delivery-check` 仍返回 0，在 `warnings` 首项说明原因。无法确认范围时，`todo.open` 和 `todo.done` 为 `null`，表示数量未知。指定模块且能读到该模块的待办时，仍可查看局部计数。
+
 ## 命令对照
 
 Codex 与 AGY 不加载斜杠命令，通过 `spec-guard-ops` skill 调用对应脚本，同样先预览再确认写入：
