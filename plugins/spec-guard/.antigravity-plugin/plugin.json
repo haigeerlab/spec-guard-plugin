@@ -1,7 +1,7 @@
 {
   "name": "spec-guard",
   "displayName": "Spec Guard",
-  "version": "0.111.1",
+  "version": "0.111.2",
   "description": "多模块 Spec 本地目录约定与轻量阶段守卫。",
   "author": {
     "name": "haigeerlab"
