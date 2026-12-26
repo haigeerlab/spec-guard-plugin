@@ -1,4 +1,4 @@
-"""Shared read-only milestone/final hints and optional harness/TEST-PLAN probes.
+"""Shared read-only project, milestone and final hints and optional harness/TEST-PLAN probes.
 
 Extracted from `lite_cli.py` and `module_stage.py` to keep hook modules concise.
 Uses Python 3.9+ standard library only and never writes to the workspace.
@@ -107,6 +107,78 @@ def scope_modules(status: dict, target_module: str | None, scope: str) -> list[s
         if ms:
             return [m["id"] for m in all_mods if m.get("milestone") == ms]
     return [target_module] if target_module else []
+
+
+def project_stage(states: list, active: str | None, passed: set | None = None) -> tuple:
+    """Project-level stage: (stage, current, source, pending)."""
+    by_id = {state["id"]: state for state in states}
+    # Only the hint caller supplies map status. Keep file-based projections unchanged.
+    pending = next((s for s in states if s["stage"] != "DONE"
+                    and (passed is None or s["id"] not in passed)), None)
+    if passed is not None:
+        pending = next((s for s in states if s["open"]), pending)
+    if active and active in by_id:
+        current, source = by_id[active], "activeModule"
+    else:
+        current, source = pending, "next in Build order"
+    if pending is None:
+        if current and current["stage"] != "DONE":
+            return current["stage"], current, source, current
+        return "DONE", current, source, None
+    return ("MODULE_DONE" if current["stage"] == "DONE" else current["stage"]), current, source, pending
+
+
+def _map_only_hint(zh: bool, lite: bool, plan_mode: bool, notes: list) -> str:
+    """First-module guidance after validating the map and checking for existing work."""
+    if plan_mode:
+        step = (
+            "当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；"
+            "退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。" if zh else
+            "Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval "
+            "without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
+        )
+    elif lite:
+        step = ("先跟用户确认第一个模块的需求，再在 `spec/` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
+                if zh else "confirm the first module requirement, then write the first module spec under `spec/` "
+                "(workflow=lite: proceed without review stop).")
+    else:
+        step = ("先跟用户确认第一个模块的需求已说完，再在 `spec/` 下写第一份模块 Spec 并交审。" if zh else
+                "confirm with the user that the first module's requirement is complete, then write the first "
+                "reviewed module spec under `spec/`.")
+    header = ("当前阶段: **MAP_ONLY**\n\n- 能力图: 已有\n- 模块 Spec: 没有" if zh else
+              "Current stage: **MAP_ONLY**\n\n- Capability map: present\n- Module specs: absent")
+    return "\n".join([header, *notes]) + ("\n\n建议下一步: " if zh else "\n\nSuggested next step: ") + step
+
+
+def initial_hint(states: list, passed: set, has_status: bool, active: dict | None,
+                 zh: bool, lite: bool, plan_mode: bool, notes: list) -> tuple | None:
+    """Add a conflict note for live work or return a project-only hint without changing artifact stages."""
+    conflict = next((s for s in states if s["open"] and s["id"] in passed), None)
+    if conflict:
+        notes.append((
+            "- 状态冲突：`%s` 标记为 PASS，但仍有未勾选项，保留现有待办。" if zh else
+            "- Status conflict: `%s` is marked PASS but still has unchecked items. Keep the open work."
+        ) % conflict["id"])
+    if any(s["open"] for s in states) or all(s["stage"] == "DONE" for s in states):
+        return None
+    no_tasks = not any(s["plan"] or s["todo"] for s in states)
+    has_specs = any(s["spec"] for s in states)
+    if no_tasks and not has_specs and not passed and (not active or active is states[0]):
+        return "MAP_ONLY", _map_only_hint(zh, lite, plan_mode, notes)
+    if active and active["stage"] != "DONE":
+        return None
+    if len(passed) == len(states):
+        label = "无活跃模块任务" if zh else "No active module tasks"
+        message = ("能力图中 %d 个模块均已标记 PASS。" if zh else
+                   "All %d modules are marked PASS in the capability map.") % len(states)
+    elif has_specs and no_tasks and not has_status:
+        label = "未定位到活跃任务" if zh else "No active task identified"
+        message = ("已发现能力图和模块 Spec。如需继续建设，请指定目标模块。" if zh else
+                   "Capability map and module specs found. Select a module to continue.")
+    else:
+        return None
+    header = ("当前阶段: " if zh else "Current stage: ") + label
+    return label, "\n".join([header, "", message, *notes])
 
 
 def done_notes(

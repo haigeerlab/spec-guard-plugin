@@ -232,7 +232,10 @@ echo "  ✅ rules-at-nodes：缺 node-rules.md 时不附，输出是附段之前
 build_fixture local
 injects "Codex 声明块激活并提示首个 spec" "$local_project" 'spec/'
 touch "$local_project/spec/alpha.md"
-injects "有 spec 没 plan 时报告 NEEDS_PLAN" "$local_project" "Current stage: **NEEDS_PLAN**"
+injects "无计划、无指针及状态标记时不推断待规划" "$local_project" "No active task"
+printf '%s\n' '| Module id | Responsibility | Depends on | Status |' '|---|---|---|---|' \
+  '| alpha | x | — | PENDING |' '' 'Build order: alpha' > "$local_project/spec/CAPABILITY-MAP.md"
+injects "明确 PENDING、有 spec 没 plan 时报告 NEEDS_PLAN" "$local_project" "Current stage: **NEEDS_PLAN**"
 injects "指出当前模块" "$local_project" 'Current module: `alpha` (next in Build order)'
 if grep -Eqi 'sync-map|spec-github-bridge|spec-gitlab-bridge' <<<"$(run "$local_project")"; then
   fail "legacy tracker advice leaked into local phase output"
@@ -522,9 +525,6 @@ part_7() {
 badmap="$WORK/bad-map"
 mkdir -p "$badmap/spec" "$badmap/.agent"
 printf '%s\n' '{"activeModule":""}' > "$badmap/.agent/state.json"
-# phase-guard 在没有任何模块 spec 时提前返回 MAP_ONLY，根本不调 module_stage；
-# 要走到 MAP_INVALID 这条路径，夹具必须至少有一份模块 spec。
-touch "$badmap/spec/alpha.md"
 write_bad_map() {  # $1=module id 原文
   {
     printf '%s\n' '# Capability Map' '' '## 目标' '' 'x' '' '## 模块' '' \

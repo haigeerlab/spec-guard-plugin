@@ -43,7 +43,7 @@ spec-guard 在 Claude Code 里以斜杠命令提供 6 条核心命令；Codex �
 | 阶段 | 含义 |
 |---|---|
 | `IDLE` | 还没有能力图 |
-| `MAP_ONLY` | 有能力图，还没有任何模块 Spec |
+| `MAP_ONLY` | 新建的有效能力图，还没有模块 Spec 和任务 |
 | `NEEDS_SPEC` | 当前模块缺 `spec/<id>.md` |
 | `NEEDS_PLAN` | 当前模块有 Spec，缺 `tasks/<id>/plan.md` |
 | `BUILDING` | 当前模块的 `todo.md` 还有未勾选项 |
@@ -52,7 +52,9 @@ spec-guard 在 Claude Code 里以斜杠命令提供 6 条核心命令；Codex �
 | `MAP_INVALID` | 能力图无法按严格规则解析 |
 | `UNKNOWN` | 阶段无法计算（例如任务文件读不了） |
 
-当前模块取 `.agent/state.json` 的 `activeModule`，否则取 Build order 里第一个未完成的模块。其他可能出现的行：
+优先恢复 `.agent/state.json` 的有效 `activeModule`，再看未完成待办，最后按 Build order 选择待建设模块。
+已清理任务的项目如果全图标记 `PASS`，只报告已有标记，不重做验收。已有模块 Spec 却没有活动指针、
+状态或任务记录时，提示指定目标模块。以上提示不影响独立产物校验。其他可能出现的行：
 `Location:`（分支与 worktree）、`Paused:`（插队时被暂停的模块）、`Project config`（配置无效或有键被忽略）。
 
 ### `/spec-guard:verify-artifacts`
