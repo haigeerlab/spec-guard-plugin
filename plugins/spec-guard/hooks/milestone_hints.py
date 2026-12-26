@@ -112,16 +112,18 @@ def scope_modules(status: dict, target_module: str | None, scope: str) -> list[s
 def project_stage(states: list, active: str | None, passed: set | None = None) -> tuple:
     """Project-level stage: (stage, current, source, pending)."""
     by_id = {state["id"]: state for state in states}
-    pending = next((state for state in states if state["stage"] != "DONE"), None)
     # Only the hint caller supplies map status. Keep file-based projections unchanged.
+    pending = next((s for s in states if s["stage"] != "DONE"
+                    and (passed is None or s["id"] not in passed)), None)
     if passed is not None:
-        pending = next((s for s in states if s["id"] not in passed and s["stage"] != "DONE"), pending)
         pending = next((s for s in states if s["open"]), pending)
     if active and active in by_id:
         current, source = by_id[active], "activeModule"
     else:
         current, source = pending, "next in Build order"
     if pending is None:
+        if current and current["stage"] != "DONE":
+            return current["stage"], current, source, current
         return "DONE", current, source, None
     return ("MODULE_DONE" if current["stage"] == "DONE" else current["stage"]), current, source, pending
 

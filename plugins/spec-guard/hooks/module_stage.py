@@ -562,13 +562,14 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
         notes.extend(extra_notes)
         if hint:
             notes.append(hint)
-        all_done = ((
-            "能力图里每个模块都有 Plan，除 %d 项延期（用 %s 查看）外没有未勾选的 todo 项" % (deferred, cmd["map"])
-            if deferred else "能力图里每个模块都有 Plan，且没有未勾选的 todo 项"
-        ) if zh else (
-            "every mapped module has a plan and no open todo item apart from %d deferred item(s) waiting to "
+        plans = all(s["plan"] for s in states)
+        all_done = (("能力图里每个模块都有 Plan，" if plans else "历史模块已标记 PASS，") + (
+            "除 %d 项延期（用 %s 查看）外没有未勾选的 todo 项" % (deferred, cmd["map"])
+            if deferred else "且没有未勾选的 todo 项"
+        ) if zh else ("every mapped module has a plan and " if plans else "historical modules are marked PASS with ") + (
+            "no open todo item apart from %d deferred item(s) waiting to "
             "resume (list them with %s)" % (deferred, cmd["map"])
-            if deferred else "every mapped module has a plan and no open todo item"
+            if deferred else "no open todo item"
         ))
         if zh:
             head = "当前阶段: **DONE**\n\n- 能力图: 已有\n" + counts + "\n" + "".join(n + "\n" for n in notes)

@@ -148,6 +148,25 @@ class LiteWorkflowTest(unittest.TestCase):
             self.assertIn("只读 Plan Mode", plan_mode)
             self.assertNotIn("停点规则", plan_mode)
 
+    def test_last_pending_task_done_does_not_restart_passed_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_project(root, "strict")
+            (root / "tasks/alpha/todo.md").write_text("- [x] done\n", encoding="utf-8")
+            (root / "spec/CAPABILITY-MAP.md").write_text(
+                PASS_MAP.replace("— | PASS", "— | PENDING"), encoding="utf-8")
+            for active in ("alpha", None, "beta"):
+                with self.subTest(active=active):
+                    (root / ".agent/state.json").write_text(
+                        json.dumps({"activeModule": active} if active else {}), encoding="utf-8")
+                    text = module_stage.describe(root)
+                    if active == "beta":
+                        self.assertIn("**NEEDS_SPEC**", text)
+                    else:
+                        self.assertIn("**DONE**", text)
+                        self.assertIn("Status 同步提醒", text)
+                        self.assertNotIn("每个模块都有 Plan", text)
+
     def test_project_config_supports_strict_and_lite(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
