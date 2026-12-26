@@ -687,7 +687,7 @@ ok "Codex 主机的 teardown 同样保留本地段、拒绝手写行"
 # 放在最后，避免改写 $P 影响前面依赖同一个项目的用例。
 project signal-only
 install_legacy_block claude
-touch "$P/spec/CAPABILITY-MAP.md"
+printf '%s\n' '| Module id | Responsibility | Depends on |' '|---|---|---|' '| alpha | x | — |' '' 'Build order: alpha' > "$P/spec/CAPABILITY-MAP.md"
 rm -f "$P/CLAUDE.md"
 grep -F 'MAP_ONLY' >/dev/null <<<"$(CLAUDE_PROJECT_DIR="$P" /bin/bash "$HOOKDIR/phase-guard.sh" </dev/null)" \
   || fail "没有声明块时，仅凭 state.json 的 activeModule 应仍然激活"

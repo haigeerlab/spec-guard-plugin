@@ -116,7 +116,7 @@ done
 PROJECT="$WORK/project"
 mkdir -p "$PROJECT/spec"
 printf '%s\n' '<!-- BEGIN:spec-guard-codex-convention -->' '<!-- END:spec-guard-codex-convention -->' > "$PROJECT/AGENTS.md"
-printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on |' '|---|---|---|' '| alpha | x | — |' '' 'Build order: alpha' > "$PROJECT/spec/CAPABILITY-MAP.md"
+printf '%s\n' '# Capability Map' '| Module id | Responsibility | Depends on | Status |' '|---|---|---|---|' '| alpha | x | — | PENDING |' '' 'Build order: alpha' > "$PROJECT/spec/CAPABILITY-MAP.md"
 touch "$PROJECT/spec/alpha.md"
 awk '/^```bash$/{capture=1; next} capture && /^```$/{exit} capture{print}' \
   "$COMMANDS_DIR/phase.md" > "$WORK/phase-raw.sh"

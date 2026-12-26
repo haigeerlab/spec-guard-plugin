@@ -2,7 +2,7 @@
 """Describe where the current module stands, for the phase-guard injection.
 
 The current module is `.agent/state.json` activeModule when it names a mapped module,
-otherwise the first module in Build order that is not done. A module needs a spec
+otherwise prefer live todos, then unfinished modules in Build order. A module needs a spec
 (`spec/<id>.md`), then a plan (`tasks/<id>/plan.md`), then has open work while
 `tasks/<id>/todo.md` has unchecked items; it is done once a plan exists and no
 unchecked item remains. A formal deferral (`- [ ] 延期：<item>；恢复条件：<condition>`) is
@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 
 from capability_map import MODULE_ID, MapError, parse_map
-from milestone_hints import done_notes, module_done_notes
+from milestone_hints import done_notes, initial_hint, module_done_notes, project_stage
 from project_config import STRUCTURAL, load as load_config
 
 # formal-deferral: the one deferred-item criterion. What follows an unchecked box: the 延期/Deferred prefix, an item
@@ -200,19 +200,6 @@ def active_module(root: Path) -> str | None:
     """The current module pointer, or None when unset or not a module id."""
     value, state = active_module_state(root)
     return value if state == "present" else None
-
-
-def project_stage(states: list, active: str | None) -> tuple:
-    """Project-level stage: (stage, current, source, pending)."""
-    by_id = {state["id"]: state for state in states}
-    pending = next((state for state in states if state["stage"] != "DONE"), None)
-    if active and active in by_id:
-        current, source = by_id[active], "activeModule"
-    else:
-        current, source = pending, "next in Build order"
-    if pending is None:
-        return "DONE", current, source, None
-    return ("MODULE_DONE" if current["stage"] == "DONE" else current["stage"]), current, source, pending
 
 
 def paused_modules(states: list, current: dict | None) -> list:
@@ -482,7 +469,8 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
     has_test_plan = (root / "docs" / "TEST-PLAN.md").is_file()
     active, active_status = active_module_state(root)
     active = active if active_status == "present" else None
-    stage, current, source, pending = project_stage(states, active)
+    passed = {r.module_id for r in parsed.rows if (r.status or "").upper() == "PASS"}
+    stage, current, source, pending = project_stage(states, active, passed)
     notes = config_lines(root, host)
     if active_status == "invalid":
         notes.append(
@@ -495,6 +483,14 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
             "- activeModule `%s` is not in the capability map; using Build order."
         ) % safe_fragment(active))
     active_state = by_id.get(active) if active else None
+    lite_mode = _lite_workflow(root)
+    first = initial_hint(states, passed, has_status_col, active_state, zh, lite_mode, plan_mode, notes)
+    if first:
+        label, text = first
+        info.update(facts=[label, text], stage=label, module=None, open=None, zh=zh)
+        if label == "MAP_ONLY" and not (lite_mode or plan_mode):
+            text += stop_rules_block("spec-review", zh)
+        return text
     static_notes = tuple(notes)
 
     no_todo_note = ""
@@ -615,7 +611,6 @@ def _describe_body(root: Path, host: str | None, info: dict, plan_mode: bool = F
             module, pending["id"], pending["stage"]
         )
 
-    lite_mode = _lite_workflow(root)
     closed_milestone, drifted_current = None, False
     if stage == "MODULE_DONE":
         closed_milestone, drifted_current, ms_notes = module_done_notes(

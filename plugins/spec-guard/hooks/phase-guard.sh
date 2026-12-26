@@ -627,31 +627,16 @@ Suggested next step: make \`spec/CAPABILITY-MAP.md\` a readable file (check its 
   exit 0
 fi
 
-# phase-hint-gaps：IDLE 与 MAP_ONLY 不经 module_stage.py 的完整判定，项目配置行（产物语言、combined 节奏、配置无效）
-# 另向它取，与其他阶段同一实现；取不到时不加，阶段输出照旧。
-CONFIG_LINES=""
-if [ ! -f spec/CAPABILITY-MAP.md ] || [ "$SPECS" -eq 0 ]; then
+# Only IDLE lacks a map. All mapped projects share module_stage.py's evidence checks.
+if [ ! -f spec/CAPABILITY-MAP.md ]; then
   CONFIG_LINES="$(python3 "$HOOKDIR/module_stage.py" . --config-lines ${HOST:+--host "$HOST"} 2>/dev/null)" || CONFIG_LINES=""
   [ -z "$CONFIG_LINES" ] || CONFIG_LINES="
 ${CONFIG_LINES}"
-fi
-
-# rules-at-nodes：IDLE 要写能力图、MAP_ONLY 要写第一份 Spec，各附那个节点的停点规则（取自 node-rules.md，经 module_stage.py）；
-# 取不到时为空，输出与改前逐字相同。标签的语言跟提示一致，规则正文只有中文。
-STOP_RULES=""
-WF_MODE=""
-if [ ! -f spec/CAPABILITY-MAP.md ] || [ "$SPECS" -eq 0 ]; then
-  WF_MODE="$(config_workflow .)"
-  if [ ! -f spec/CAPABILITY-MAP.md ]; then NODE='map-review'; else NODE='spec-review'; fi
-  if [ -z "$PLAN_MODE" ] && { [ "$NODE" != spec-review ] || [ "$WF_MODE" != lite ]; }; then
-    SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules "$NODE" 2>/dev/null)" || SECTION=""
+  STOP_RULES=""
+  if [ -z "$PLAN_MODE" ]; then
+    SECTION="$(python3 "$HOOKDIR/module_stage.py" . --node-rules map-review 2>/dev/null)" || SECTION=""
     if [ -n "$SECTION" ]; then
-      case "$NODE${ZH:+-zh}" in
-        map-review-zh) LABEL='停点规则（能力图审阅）：' ;;
-        spec-review-zh) LABEL='停点规则（Spec 交审）：' ;;
-        map-review) LABEL='Stop rules (capability map review):' ;;
-        *) LABEL='Stop rules (Spec review):' ;;
-      esac
+      if [ -n "$ZH" ]; then LABEL='停点规则（能力图审阅）：'; else LABEL='Stop rules (capability map review):'; fi
       STOP_RULES="
 
 ${LABEL}
@@ -659,9 +644,7 @@ ${LABEL}
 ${SECTION}"
     fi
   fi
-  # 状态码（module_stage.py --state-key，与其他阶段同一算法）接在最后；取不到时不加，输出与改前相同。
-  if [ ! -f spec/CAPABILITY-MAP.md ]; then KEY_STAGE=IDLE; else KEY_STAGE=MAP_ONLY; fi
-  KEY="$(python3 "$HOOKDIR/module_stage.py" . --state-key --stage "$KEY_STAGE" --node "$NODE" --state-extra "$STATE_EXTRA" \
+  KEY="$(python3 "$HOOKDIR/module_stage.py" . --state-key --stage IDLE --node map-review --state-extra "$STATE_EXTRA" \
     ${HOST:+--host "$HOST"} 2>/dev/null)" || KEY=""
   BRIEF=""
   case "$KEY" in *$'\n'*) BRIEF="${KEY#*$'\n'}"; KEY="${KEY%%$'\n'*}" ;; esac
@@ -702,44 +685,6 @@ Current stage: **IDLE**
 - Module specs: ${SPECS}${CONFIG_LINES}
 
 Suggested next step: ${NEXT_IDLE_EN}${STOP_RULES}"
-  exit 0
-fi
-
-if [ "$SPECS" -eq 0 ] && [ -n "$ZH" ]; then
-  if [ -n "$PLAN_MODE" ]; then
-    NEXT_MAP_ZH="当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。"
-  elif [ "$WF_MODE" = lite ]; then
-    NEXT_MAP_ZH="先跟用户确认第一个模块的需求，再在 \`spec/\` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
-  else
-    NEXT_MAP_ZH="先跟用户确认第一个模块的需求已说完，再在 \`spec/\` 下写第一份模块 Spec 并交审。"
-  fi
-  emit "${HEADER}
-
-当前阶段: **MAP_ONLY**
-
-- 能力图: 已有
-- 模块 Spec: 没有${CONFIG_LINES}
-
-建议下一步: ${NEXT_MAP_ZH}${STOP_RULES}"
-  exit 0
-fi
-
-if [ "$SPECS" -eq 0 ]; then
-  if [ -n "$PLAN_MODE" ]; then
-    NEXT_MAP_EN="Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
-  elif [ "$WF_MODE" = lite ]; then
-    NEXT_MAP_EN="confirm the first module requirement, then write the first module spec under \`spec/\` (workflow=lite: proceed without review stop)."
-  else
-    NEXT_MAP_EN="confirm with the user that the first module's requirement is complete, then write the first reviewed module spec under \`spec/\`."
-  fi
-  emit "${HEADER}
-
-Current stage: **MAP_ONLY**
-
-- Capability map: present
-- Module specs: absent${CONFIG_LINES}
-
-Suggested next step: ${NEXT_MAP_EN}${STOP_RULES}"
   exit 0
 fi
 

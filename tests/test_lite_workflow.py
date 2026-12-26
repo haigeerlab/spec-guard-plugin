@@ -28,6 +28,12 @@ MAP_TEXT = (
 )
 
 
+PASS_MAP = (
+    "| Module id | Responsibility | Depends on | Status |\n|---|---|---|---|\n"
+    "| alpha | x | — | PASS |\n| beta | y | alpha | PASS |\n\nBuild order: alpha → beta\n"
+)
+
+
 def _setup_project(root: Path, workflow: str) -> None:
     (root / ".agent").mkdir(parents=True, exist_ok=True)
     (root / ".agent" / "config.json").write_text(
@@ -51,6 +57,97 @@ def _setup_project(root: Path, workflow: str) -> None:
 
 
 class LiteWorkflowTest(unittest.TestCase):
+    def test_pass_or_no_live_tasks_does_not_restart_planning(self):
+        import os
+
+        for workflow in ("strict", "lite"):
+            with self.subTest(workflow=workflow), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / ".agent").mkdir()
+                (root / ".agent/config.json").write_text(
+                    json.dumps({"version": 1, "workflow": workflow, "artifactLanguage": "zh-CN"}), encoding="utf-8")
+                (root / "spec").mkdir()
+                path = root / "spec/CAPABILITY-MAP.md"
+
+                def hint(host="codex"):
+                    out = subprocess.check_output(
+                        ["/bin/bash", str(HERE / "phase-guard.sh")], stdin=subprocess.DEVNULL, text=True,
+                        env={**os.environ, "CLAUDE_PROJECT_DIR": tmp, "SPEC_GUARD_HOST": host})
+                    return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+                path.write_text(PASS_MAP, encoding="utf-8")
+                for host in ("codex", "agy", "claude"):
+                    text = hint(host)
+                    self.assertIn("2 个模块均已标记 PASS", text)
+                    self.assertNotIn("MAP_ONLY", text)
+                    self.assertNotIn("停点规则", text)
+                (root / "spec/alpha.md").touch()
+                self.assertIn("2 个模块均已标记 PASS", hint())
+                self.assertFalse((root / "tasks").exists())
+                self.assertFalse((root / ".agent/state.json").exists())
+                path.write_text(MAP_TEXT, encoding="utf-8")
+                neutral = hint()
+                self.assertIn("未定位到活跃任务", neutral)
+                self.assertNotIn("NEEDS_PLAN", neutral)
+                key = neutral.split("<!-- spec-guard-state: ")[1][:8]
+                brief = module_stage.describe(root, "codex", state_extra="", last_state=key)
+                self.assertTrue(brief.startswith("spec-guard: "), brief)
+                (root / ".agent/state.json").write_text('{"activeModule":"alpha"}', encoding="utf-8")
+                self.assertIn("NEEDS_PLAN", hint())
+                (root / "spec/alpha.md").unlink()
+                path.write_text("# broken", encoding="utf-8")
+                self.assertIn("MAP_INVALID", hint())
+
+    def test_open_work_takes_priority_over_pass_or_missing_historical_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "spec").mkdir()
+            path = root / "spec/CAPABILITY-MAP.md"
+            path.write_text(PASS_MAP, encoding="utf-8")
+            tasks = root / "tasks/beta"
+            tasks.mkdir(parents=True)
+            (tasks / "todo.md").write_text("- [ ] pending\n", encoding="utf-8")
+            text = lite_cli.hook_summary(root)[0]
+            self.assertIn("Current module: `beta`", text)
+            self.assertIn("PASS", text)
+            self.assertIn("unchecked", text)
+            (root / "spec/beta.md").touch()
+            (tasks / "plan.md").touch()
+            text = module_stage.describe(root)
+            self.assertIn("BUILDING", text)
+            self.assertIn("PASS", text)
+            path.write_text(path.read_text(encoding="utf-8").replace("PASS", "PENDING"), encoding="utf-8")
+            self.assertIn("BUILDING", module_stage.describe(root))
+
+    def test_mixed_status_skips_the_passed_module_without_rewriting_the_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "spec").mkdir()
+            path = root / "spec/CAPABILITY-MAP.md"
+            mixed = PASS_MAP.replace("alpha | PASS", "alpha | PENDING")
+            path.write_text(mixed, encoding="utf-8")
+            text = module_stage.describe(root)
+            self.assertIn("Current module: `beta`", text)
+            self.assertIn("NEEDS_SPEC", text)
+            self.assertNotIn("marked PASS", text)
+            self.assertEqual(path.read_text(encoding="utf-8"), mixed)
+
+    def test_completed_pointer_resumes_pending_module_instead_of_passed_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_project(root, "strict")
+            (root / "tasks/alpha/todo.md").write_text("- [x] done\n", encoding="utf-8")
+            (root / "spec/CAPABILITY-MAP.md").write_text(
+                PASS_MAP.split("\n\n")[0] + "\n| gamma | z | beta | PENDING |\n\nBuild order: alpha → beta → gamma\n",
+                encoding="utf-8")
+            text = module_stage.describe(root)
+            self.assertIn("MODULE_DONE", text)
+            self.assertIn("下一个未完成的模块是 `gamma`", text)
+            (root / ".agent/state.json").unlink()
+            plan_mode = module_stage.describe(root, plan_mode=True)
+            self.assertIn("只读 Plan Mode", plan_mode)
+            self.assertNotIn("停点规则", plan_mode)
+
     def test_project_config_supports_strict_and_lite(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

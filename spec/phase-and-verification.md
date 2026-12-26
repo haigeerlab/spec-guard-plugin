@@ -16,8 +16,9 @@
 - **项目根目录**：优先用宿主提供的 `CLAUDE_PROJECT_DIR`（Claude Code）；没有时（Codex）用 `git rev-parse --show-toplevel`，
   不在 git 仓库里才用当前目录。这样从仓库子目录启动的 Codex 会话也能看到根目录的激活信号。
 - **阶段注入**（`hooks/phase-guard.sh`，经 `hooks.json` 的 UserPromptSubmit 注册，Claude 与 Codex 共用）：输出
-  宿主接受的 JSON。无能力图为 `IDLE`，无模块 Spec 为 `MAP_ONLY`；否则由 `hooks/module_stage.py` 取 `activeModule` 或
-  Build order 中第一个未完成的模块，按 Spec、`tasks/<id>/plan.md` 与 `tasks/<id>/todo.md` 的未勾选项报告
+  宿主接受的 JSON。无能力图为 `IDLE`，有效新图尚无模块 Spec 时为 `MAP_ONLY`。优先恢复有效 `activeModule` 及未完成待办，
+  待办与 `PASS` 冲突时保留待办并提醒。没有活跃任务且产物已清理时，全 `PASS` 图只陈述图中标记，已有模块 Spec
+  但缺少状态与任务证据的项目提示指定模块。其余按 Build order 定位未完成模块，依 Spec、`tasks/<id>/plan.md` 与 `tasks/<id>/todo.md` 的未勾选项报告
   `NEEDS_SPEC`、`NEEDS_PLAN`、`BUILDING`、`MODULE_DONE`（`activeModule` 指向已完成模块而别的模块未完成，下一步点名第一个未完成模块）或 `DONE`（全部模块已完成），并附全局计数；能力图无效为 `MAP_INVALID`，无法计算为
   `UNKNOWN`；`tracker` 为 `github`、`gitlab` 的旧状态文件按同样规则报告，不再有单独的迁移提示。已启用但缺 python3 时注入可
   诊断的 JSON，而不是静默成“未启用”。只依赖 `bash`、`git` 与 `python3`。

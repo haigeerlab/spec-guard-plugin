@@ -313,47 +313,6 @@ def delivery_check(
     }
 
 
-def _map_only_summary(
-    root: Path,
-    *,
-    host: str | None,
-    state_extra: str,
-    last_state: str,
-    plan_mode: bool,
-    zh: bool,
-) -> tuple[str, bool]:
-    cfg_lines = module_stage.config_lines(root, host)
-    key = module_stage.state_key("MAP_ONLY", "spec-review", zh, tuple(cfg_lines), state_extra)
-    if last_state and key == last_state:
-        return module_stage.brief_line(root, "MAP_ONLY", None, None, key, zh), True
-    cfg_block = ("\n" + "\n".join(cfg_lines)) if cfg_lines else ""
-    if zh:
-        if plan_mode:
-            next_step = (
-                "当前处于只读 Plan Mode：先完成需求调研与方案定稿并交用户确认（切勿在 Plan Mode 内强写仓库文件）；"
-                "退出 Plan Mode 后的第一步再落盘能力图或模块 Spec。"
-            )
-        else:
-            next_step = "先跟用户确认第一个模块的需求，再在 `spec/` 下写第一份模块 Spec（workflow=lite：写完即可推进，不停下交审）。"
-        body = (
-            f"当前阶段: **MAP_ONLY**\n\n- 能力图: 已有\n- 模块 Spec: 没有{cfg_block}"
-            f"\n\n建议下一步: {next_step}\n\n<!-- spec-guard-state: {key} -->"
-        )
-    else:
-        if plan_mode:
-            next_step = (
-                "Currently in read-only Plan Mode: complete discovery and finalize the plan for user approval "
-                "without writing repo files; write the capability map or first module spec as the first step after exiting Plan Mode."
-            )
-        else:
-            next_step = "confirm the first module requirement, then write the first module spec under `spec/` (workflow=lite: proceed without review stop)."
-        body = (
-            f"Current stage: **MAP_ONLY**\n\n- Capability map: present\n- Module specs: absent{cfg_block}"
-            f"\n\nSuggested next step: {next_step}\n\n<!-- spec-guard-state: {key} -->"
-        )
-    return body, False
-
-
 def hook_summary(
     root: Path,
     *,
@@ -376,21 +335,6 @@ def hook_summary(
             "没有读取权限" if zh else "no read permission"
         )
         return module_stage.unreadable_map(reason, zh), False
-
-    spec_dir = resolved / "spec"
-    has_module_specs = any(
-        p.name != "CAPABILITY-MAP.md" and (p.exists() or p.is_symlink())
-        for p in spec_dir.glob("*.md")
-    )
-    if not has_module_specs:
-        return _map_only_summary(
-            resolved,
-            host=norm_host,
-            state_extra=state_extra,
-            last_state=last_state,
-            plan_mode=plan_mode,
-            zh=zh,
-        )
 
     out = module_stage.describe(
         resolved,
