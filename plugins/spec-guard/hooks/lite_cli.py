@@ -122,8 +122,10 @@ def project_status(root: Path) -> dict:
     modules = []
     map_status = "absent"
     map_error = None
-    if map_path.is_file():
+    if map_path.exists() or map_path.is_symlink():
         try:
+            if not map_path.is_file():
+                raise MapError("能力图不是普通文件")
             parsed = parse_map(map_path)
             map_status = "present"
             for row in parsed.rows:
@@ -202,6 +204,10 @@ def delivery_check(
     """Summarize contract criteria, open todo items, 5-layer assets, and optional harness/TEST-PLAN state."""
     status = project_status(root)
     warnings = []
+    invalid_map = status["mapStatus"] == "invalid"
+    if invalid_map:
+        reason = module_stage.safe_fragment(status["mapError"])
+        warnings.append(f"能力图读取失败，无法确认完整交付范围：{reason}")
     if scope not in ("module", "milestone", "final"):
         warnings.append(f"无效 scope：{scope}，已回退为 module")
         scope = "module"
@@ -249,10 +255,11 @@ def delivery_check(
             has_plan = (resolved / "tasks" / mod_id / "plan.md").is_file()
             if has_plan and mod_todo["open"] == 0 and (mod_meta["status"] or "").upper() != "PASS":
                 status_drift.append(mod_id)
+    unknown_totals = invalid_map and (scope != "module" or not todo_present)
     todo_info = {
         "present": todo_present,
-        "done": total_done,
-        "open": total_open,
+        "done": None if unknown_totals else total_done,
+        "open": None if unknown_totals else total_open,
         "openItems": all_open_items,
     }
 
@@ -264,9 +271,9 @@ def delivery_check(
     harness_info = probe_harness_manifest(resolved)
     test_plan_info = probe_test_plan(resolved)
 
-    if todo_info["open"] > 0:
-        label = f"范围 `{scope}`" if scope != "module" else f"模块 `{target_module}`"
-        warnings.append(f"{label} 仍有 {todo_info['open']} 项未勾选 todo")
+    if total_open > 0:
+        label = f"范围 `{scope}`" if scope != "module" and not invalid_map else f"模块 `{target_module}`"
+        warnings.append(f"{label} 仍有 {total_open} 项未勾选 todo")
     if status_drift:
         warnings.append(f"能力图 Status 未同步为 PASS：{', '.join(status_drift[:5])}")
     if layers["依赖与配置"]:
@@ -412,7 +419,8 @@ def _print_delivery(data: dict) -> None:
         f"delivery-check: {data['project']} "
         f"(workflow={data['workflow']}, scope={data.get('scope', 'module')}, module={data['module'] or '-'})"
     )
-    print(f"changed files: {data['changedCount']} · todo open: {data['todo']['open']}")
+    open_count = data["todo"]["open"]
+    print(f"changed files: {data['changedCount']} · todo open: {open_count if open_count is not None else '未知'}")
     for bucket in ASSET_BUCKETS:
         items = data["layers"][bucket]
         if items:

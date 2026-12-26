@@ -67,6 +67,32 @@ class TableCountTests(unittest.TestCase):
         self.write(["# Map", "", "no table yet"])
         self.assertEqual(parse_map(self.path, validate_graph=False).rows, [])
 
+    def test_escaped_pipes_preserve_columns_and_backslashes_in_both_modes(self):
+        self.write([
+            "| Module id | Responsibility | Depends on | Milestone | Status |",
+            "| --- | --- | --- | --- | --- |",
+            r"| alpha | path\\|| M1 | PASS |",
+            r"| beta | decisions \| null \\\| tail | alpha | M2 | PENDING |",
+            "", "Build order: alpha → beta",
+        ])
+        for strict in (True, False):
+            with self.subTest(strict=strict):
+                parsed = parse_map(self.path, validate_graph=strict)
+                first, second = parsed.rows
+                self.assertEqual(parsed.order, ["alpha", "beta"])
+                self.assertEqual((first.responsibility, first.depends_on), (r"path\\", []))
+                self.assertEqual(second.responsibility, r"decisions \| null \\\| tail")
+                self.assertEqual(second.depends_on, ["alpha"])
+                if strict:
+                    self.assertEqual((second.milestone, second.status), ("M2", "PENDING"))
+
+    def test_escaped_pipe_at_end_is_content_but_bare_pipe_is_a_column(self):
+        self.write(["| Module id | Responsibility | Depends on | Note |", "|---|---|---|---|",
+                    r"| alpha | x | — | text \|", "", "Build order: alpha"])
+        self.assertTrue(parse_map(self.path).rows[0].normalized_row.endswith(r"text \|"))
+        self.write(HEADER + ["| alpha | x | null | — |", "", "Build order: alpha"])
+        self.assertIn("不完整", self.error())
+
     def test_worst_case_fits_the_stage_hint_limit(self):
         lines = []
         for index in range(120):
